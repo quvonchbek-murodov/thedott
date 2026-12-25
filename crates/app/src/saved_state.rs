@@ -8,6 +8,7 @@ use thedott_core::services::app_paths;
 use thedott_core::services::program_keeper::Place;
 
 use crate::session::Attempt;
+use crate::window_frame::WindowFrame;
 
 /// What was open when the app quit, kept in `~/Library/Application Support/thedott.dev/windows.json`.
 /// It holds paths, hosts and messages for agents, never passwords or the contents of files.
@@ -18,6 +19,7 @@ pub struct SavedWindow {
     pub active: usize,
     /// Terminals shown side by side, by their place in `terminals`.
     pub pairs: Vec<[usize; 2]>,
+    pub frame: Option<WindowFrame>,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]

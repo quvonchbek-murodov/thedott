@@ -21,7 +21,8 @@ use crate::session::Session;
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::views::{Workspace, palette};
-use crate::{actions, global_shortcut, menus, prompt, quit_request, terminal, theme};
+use crate::window_frame::WindowFrame;
+use crate::{actions, global_shortcut, menus, prompt, quit_request, terminal, theme, window_frame};
 
 type OpenWindow = (AnyWindowHandle, WeakEntity<Workspace>);
 
@@ -391,11 +392,22 @@ pub fn save_last_window(window: SavedWindow, cx: &mut App) {
     }
 }
 
+fn front_frame(cx: &App) -> Option<WindowFrame> {
+    let front = cx.active_window();
+    let mut open = cx.global::<Windows>().open.iter().rev();
+    let workspace = open.clone().find(|(window, _)| Some(*window) == front).or_else(|| open.next())?.1.upgrade()?;
+    workspace.read(cx).frame().cloned()
+}
+
 fn open_window(saved: Option<SavedWindow>, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1240.0), px(760.0)), cx);
+    let frame =
+        saved.as_ref().and_then(|saved| saved.frame.clone()).or_else(|| front_frame(cx).map(WindowFrame::moved));
+    let centered = || (None, Bounds::centered(None, window_frame::DEFAULT_SIZE, cx));
+    let (display_id, bounds) = frame.map_or_else(centered, |frame| frame.place(cx));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.0), px(360.0))),
+        window_min_size: Some(window_frame::MIN_SIZE),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some("thedott.dev".into()),
             appears_transparent: true,

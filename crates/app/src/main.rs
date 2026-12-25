@@ -13,6 +13,7 @@ mod terminal;
 mod theme;
 mod ui;
 mod views;
+mod window_frame;
 
 use thedott_core::services::{file_to_edit, host_follow, lent_server, program_keeper};
 

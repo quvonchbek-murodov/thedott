@@ -35,6 +35,7 @@ use crate::stores::Stores;
 use crate::terminal::{FinishedCommand, TerminalView};
 use crate::theme;
 use crate::ui::{self, card};
+use crate::window_frame::WindowFrame;
 
 /// Commands shorter than this end before the user has turned to something else.
 const LONG_COMMAND: Duration = Duration::from_secs(10);
@@ -60,6 +61,8 @@ pub struct Workspace {
     /// The keyboard was in the file being edited when the dialog appeared. What is typed next must not run in a shell.
     returns_to_editor: bool,
     is_close_confirmed: bool,
+    /// Stays as it was saved until the window is shown.
+    frame: Option<WindowFrame>,
     focus: FocusHandle,
 }
 
@@ -79,9 +82,11 @@ impl Workspace {
             }
         })
         .detach();
+        cx.observe_window_bounds(window, |this, window, cx| this.note_frame(window, cx)).detach();
         // The list of hosts in ~/.ssh/config may have changed while another app was in front.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.note_frame(window, cx);
                 this.stores.hosts.update(cx, |store, cx| {
                     store.reload_config();
                     cx.notify();
@@ -132,6 +137,7 @@ impl Workspace {
             shown_question: None,
             returns_to_editor: false,
             is_close_confirmed: false,
+            frame: saved.as_ref().and_then(|saved| saved.frame.clone()),
             focus: cx.focus_handle(),
         };
         match saved.filter(|saved| !saved.terminals.is_empty()) {
@@ -173,7 +179,17 @@ impl Workspace {
         let terminals = self.sessions.iter().map(|session| session.read(cx).saved(cx)).collect();
         let place = |session: &Entity<Session>| self.sessions.iter().position(|open| open == session);
         let pairs = self.pairs.iter().filter_map(|[left, right]| Some([place(left)?, place(right)?])).collect();
-        SavedWindow { terminals, active: self.active, pairs }
+        SavedWindow { terminals, active: self.active, pairs, frame: self.frame.clone() }
+    }
+
+    pub fn frame(&self) -> Option<&WindowFrame> {
+        self.frame.as_ref()
+    }
+
+    fn note_frame(&mut self, window: &Window, cx: &App) {
+        if let Some(frame) = WindowFrame::of(window, cx) {
+            self.frame = Some(frame);
+        }
     }
 
     pub fn session(&self) -> Option<&Entity<Session>> {

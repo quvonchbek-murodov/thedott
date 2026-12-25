@@ -53,11 +53,14 @@ impl GlobalShortcut {
             unsafe { UnregisterEventHotKey(previous) };
         }
         let Some((key, modifiers)) = self.keys() else { return true };
+        // Otherwise macOS doesn’t tell if another app has taken them, and other apps would still get them.
+        const EXCLUSIVE: u32 = 1;
         let mut registered = null_mut();
         let id = HotKeyId { signature: u32::from_be_bytes(*b"tdot"), id: 1 };
         // SAFETY: `registered` outlives the call, which only writes to it.
-        let status =
-            unsafe { RegisterEventHotKey(key, modifiers, id, GetApplicationEventTarget(), 0, &raw mut registered) };
+        let status = unsafe {
+            RegisterEventHotKey(key, modifiers, id, GetApplicationEventTarget(), EXCLUSIVE, &raw mut registered)
+        };
         CURRENT.store(registered, Ordering::Relaxed);
         status == 0
     }

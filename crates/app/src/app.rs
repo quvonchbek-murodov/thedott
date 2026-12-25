@@ -16,6 +16,9 @@ use crate::stores::Stores;
 use crate::views::{Workspace, palette};
 use crate::{actions, global_shortcut, menus, prompt, terminal, theme};
 
+/// How long the app may take to come to the front.
+const UNTIL_SHOWN: Duration = Duration::from_millis(400);
+
 /// Every open window, and what they share.
 struct Windows {
     stores: Stores,
@@ -122,19 +125,34 @@ fn follow_global_shortcut(cx: &mut App) {
     Settings::get(cx).global_shortcut.apply();
     cx.spawn(async move |cx| {
         while presses.next().await.is_some() {
-            cx.update(|cx| {
+            let is_hiding = cx.update(|cx| {
                 if cx.active_window().is_some() {
-                    return cx.hide();
+                    cx.hide();
+                    return true;
                 }
                 if cx.windows().is_empty() {
                     open_saved_windows(cx);
-                } else if cx.window_stack().is_some_and(|windows| windows.is_empty())
-                    && let Some(window) = cx.windows().first()
-                {
-                    // All are minimized. Fails only if the window has closed.
-                    let _ = window.update(cx, |_, window, _| window.activate_window());
                 }
                 cx.activate(true);
+                false
+            });
+            if is_hiding {
+                continue;
+            }
+            // Minimized windows stay so when the app comes to the front, and only then can they be told from hidden ones.
+            cx.background_executor().timer(UNTIL_SHOWN).await;
+            cx.update(|cx| {
+                let windows = cx.windows();
+                let is_shown = |window: &AnyWindowHandle, cx: &mut App| {
+                    window.update(cx, |_, window, _| window.visibility().is_visible()).unwrap_or(false)
+                };
+                if cx.active_window().is_none()
+                    && !windows.iter().any(|window| is_shown(window, cx))
+                    && let Some(window) = windows.first()
+                {
+                    // Fails only if the window has closed.
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                }
             });
         }
     })

@@ -438,8 +438,10 @@ impl Session {
                 }
                 if document.path == path {
                     document.path = destination.into();
+                    document.next_step = None;
                 } else if let Some(rest) = document.path.strip_prefix(&prefix) {
                     document.path = join(destination, rest);
+                    document.next_step = None;
                 }
                 cx.notify();
             });

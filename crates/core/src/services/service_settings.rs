@@ -51,11 +51,20 @@ pub fn next_step(path: &str, user: Option<&str>, files: &dyn FileService) -> Opt
         ("apache2", _) => checked("Apache", "apachectl configtest", "reload", "apache2"),
         ("httpd", _) => checked("Apache", "apachectl configtest", "reload", "httpd"),
         ("haproxy", "haproxy.cfg") => checked("HAProxy", "haproxy -c -f /etc/haproxy/haproxy.cfg", "reload", "haproxy"),
-        ("caddy", "Caddyfile") => checked("Caddy", "caddy validate --config /etc/caddy/Caddyfile", "reload", "caddy"),
+        ("caddy", "Caddyfile") => {
+            // `validate` would also create new log files, which Caddy can’t write to if they belong to `root`.
+            checked("Caddy", "caddy adapt --config /etc/caddy/Caddyfile >/dev/null", "reload", "caddy")
+        }
         ("keepalived", "keepalived.conf") => checked("Keepalived", "keepalived --config-test", "reload", "keepalived"),
         ("postfix", "main.cf" | "master.cf") => checked("Postfix", "postfix check", "reload", "postfix"),
-        ("bind", _) => checked("BIND", "named-checkconf", "reload", "named"),
-        ("", "dnsmasq.conf") | ("dnsmasq.d", _) => checked("dnsmasq", "dnsmasq --test", "restart", "dnsmasq"),
+        // Also loads the zones, which can be what was saved.
+        ("bind", _) => checked("BIND", "named-checkconf -z", "reload", "named"),
+        ("", "dnsmasq.conf") => checked("dnsmasq", "dnsmasq --test", "restart", "dnsmasq"),
+        ("dnsmasq.d", _) => {
+            // On Debian, only the arguments of the service name this folder, so the usual check leaves it out.
+            let check = format!("dnsmasq --test --conf-file={}", quoted(path));
+            checked("dnsmasq", &check, "restart", "dnsmasq")
+        }
         ("prometheus", "prometheus.yml") => {
             checked("Prometheus", "promtool check config /etc/prometheus/prometheus.yml", "reload", "prometheus")
         }

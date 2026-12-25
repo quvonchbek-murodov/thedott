@@ -138,14 +138,23 @@ fn terminals(workspace: &Workspace, cx: &mut Context<Workspace>) -> Vec<AnyEleme
         let color = current.color(cx).map(|color| theme::host_color(color, cx));
         let is_busy = current.terminal.read(cx).running_command().is_some();
         let status = current.program_status(cx).filter(|status| status.state != ProgramState::Idle);
+        let is_done = status.is_some_and(|status| status.state == ProgramState::Done);
         // Work that is done isn’t in order yet if the check says so.
-        let check = current.check().filter(|_| status.is_some_and(|status| status.state == ProgramState::Done));
+        let check = current.check().filter(|_| is_done);
         let status = status.map(|status| match check {
             Some(check) if check.is_running() => ("Done, checking…".into(), cx.theme().link),
             Some(check) if check.has_failed() => (format!("Check failed: {}", check.command), cx.theme().danger),
             _ if is_chat => (without_title(status.summary(""), &title), status_color(status, cx)),
             _ => (status.summary(current.task(cx)), status_color(status, cx)),
         });
+        let background = current.terminal.read(cx).background_work();
+        let status = match status {
+            Some((_, color)) if !background.is_empty() && is_done && check.is_none() => {
+                Some((format!("Done, {} in background", background.len()), color))
+            }
+            None if !background.is_empty() => Some((format!("{} in background", background.len()), cx.theme().link)),
+            status => status,
+        };
         // An agent that has nothing to do still has a conversation open.
         let task = current.task(cx);
         let shows_task = !is_chat && status.is_none() && !task.is_empty() && current.runs_agent(cx);
@@ -189,10 +198,15 @@ fn terminals(workspace: &Workspace, cx: &mut Context<Workspace>) -> Vec<AnyEleme
                     // What an agent says it is doing, or what its conversation is about.
                     .children(detail.map(|(text, color)| {
                         div()
+                            .id("detail")
                             .flex()
                             .gap_2()
                             .text_size(theme::SMALL_TEXT)
                             .text_color(color)
+                            .when(!background.is_empty(), |detail| {
+                                let names = format!("In the background:\n{}", background.join("\n"));
+                                detail.tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
+                            })
                             // The folder goes to a second line, which is out of sight, if it doesn’t fit beside it.
                             .child(
                                 div()

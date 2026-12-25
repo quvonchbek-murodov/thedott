@@ -12,7 +12,8 @@ use crate::services::{ProgramState, timestamp};
 /// How many days are searched for a new conversation, which may have been begun before midnight.
 const NEW_DAYS: usize = 2;
 
-/// Follows what a Codex on this Mac writes down about its turns, because it doesn’t report its state to the terminal.
+/// Follows what a Codex on this Mac writes down about its turns, because it only reports its state to
+/// the terminal since version 0.163.
 pub struct CodexTurns {
     /// In seconds. What was written down before that is about an earlier run.
     started: i64,

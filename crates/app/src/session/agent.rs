@@ -82,16 +82,12 @@ impl Session {
     pub(super) fn status_changed(&mut self, previous: Option<ProgramState>, cx: &mut Context<Self>) {
         let current = self.program_status(cx).cloned();
         let state = current.as_ref().map(|status| status.state);
+        self.stay_awake(cx);
         if state == previous {
-            // Another part of the program may have finished.
-            self.send_next(cx);
             return;
         }
         self.measure_context(cx);
         self.count_time(state, cx);
-        let is_working_here = state == Some(ProgramState::Working) && self.host().is_none();
-        // The Mac sleeps as usual if this fails.
-        self.keep_awake = (is_working_here && Settings::get(cx).stays_awake).then(|| KeepAwake::start().ok()).flatten();
         match (previous, state) {
             // Going on after a question is still the same turn.
             (Some(ProgramState::Blocked), Some(ProgramState::Working)) => {}
@@ -111,6 +107,15 @@ impl Session {
             }
             let summary = status.summary(self.task(cx));
             self.tell_user(summary, cx);
+        }
+    }
+
+    /// Keeps the Mac awake while a program here is at work, also if only in the background.
+    fn stay_awake(&mut self, cx: &App) {
+        let is_needed = self.terminal.read(cx).is_working() && self.host().is_none() && Settings::get(cx).stays_awake;
+        if is_needed != self.keep_awake.is_some() {
+            // The Mac sleeps as usual if this fails.
+            self.keep_awake = is_needed.then(|| KeepAwake::start().ok()).flatten();
         }
     }
 

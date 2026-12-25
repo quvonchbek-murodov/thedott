@@ -259,9 +259,9 @@ impl TerminalView {
         }
     }
 
-    /// What the programs in the terminal say they are doing, the most urgent first.
+    /// What the program in the terminal says it is doing.
     pub fn program_status(&self) -> Option<&ProgramStatus> {
-        self.statuses.most_urgent()
+        self.statuses.main()
     }
 
     /// Takes what is known about a program that doesn’t report its status.
@@ -276,6 +276,12 @@ impl TerminalView {
 
     pub fn is_working(&self) -> bool {
         self.statuses.is_working()
+    }
+
+    /// The names of what the program does in the background while it is ready for the user.
+    pub fn background_work(&self) -> Vec<String> {
+        let name = |part: &ProgramStatus| part.title.clone().or_else(|| part.message.clone());
+        self.statuses.background().map(|part| name(part).unwrap_or_else(|| "Without a name".into())).collect()
     }
 
     /// What the program calls its window, which is the task in some agents. Empty if it hasn’t said.
@@ -293,9 +299,9 @@ impl TerminalView {
     }
 
     fn update_statuses(&mut self, change: impl FnOnce(&mut ProgramStatuses), cx: &mut Context<Self>) {
-        let (previous, was_working) = (self.program_status().cloned(), self.statuses.is_working());
+        let (previous, background) = (self.program_status().cloned(), self.background_work());
         change(&mut self.statuses);
-        if self.program_status() != previous.as_ref() || self.statuses.is_working() != was_working {
+        if self.program_status() != previous.as_ref() || self.background_work() != background {
             cx.emit(TerminalViewEvent::StatusChanged(previous.map(|status| status.state)));
         }
     }

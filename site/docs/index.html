@@ -95,10 +95,11 @@
 <p>Start your agent as usual, on your Mac or on a server. The sidebar shows its task and whether it is working, done or waiting for you. On your Mac, a terminal is named after its folder. The title of the chat takes that place until the agent ends, unless you gave the terminal a name. On a server, the name of the server stays.</p>
 <p>Reviewing changes, tasks, checks and sending text work with every agent that runs in a terminal. The menu for a new task lists Claude Code, Codex, Gemini CLI, OpenCode, Aider, Amp, Copilot CLI, Crush, Cursor CLI, Goose, Grok Build, Pi and Qwen Code, and you can enter the command of another one. The rest depends on what an agent tells the app:</p>
 <table><tr><th>What works</th><th>Claude Code</th><th>Codex</th><th>Gemini CLI</th><th>Qwen Code</th><th>OpenCode 2</th></tr>
-<tr><td>State in the sidebar</td><td>Yes, from 2.1.295</td><td>Yes, on this Mac</td><td>Yes, unless its window title is off</td><td>Yes, unless its window title is off</td><td>Yes</td></tr>
+<tr><td>State in the sidebar</td><td>Yes, from 2.1.295</td><td>Yes, from 0.163 also on servers</td><td>Yes, unless its window title is off</td><td>Yes, unless its window title is off</td><td>Yes</td></tr>
 <tr><td>Search past conversations</td><td>Yes</td><td>Yes, unless compressed</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Recap, context size and usage</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, unless its window title is off or the same as another one’s</td></tr></table>
-<p>Codex only tells about a question while you look at another terminal or app. Until you do, it shows as working. After a turn in its plan mode, it always counts as waiting for you.</p>
+<p>An agent can be done and still have commands or other agents at work. The sidebar then shows how many there are. Point at the number to see their names. This needs an agent that reports them.</p>
+<p>Codex before 0.163 only shows its state on this Mac. It only tells about a question while you look at another terminal or app. After a turn in its plan mode, it always counts as waiting for you.</p>
 <p>Codex shares one background process between all terminals. The commands it runs get the variables of the terminal that started that process, such as <code>AWS_PROFILE</code> or <code>KUBECONFIG</code>. If the process is older than your terminal, a notice says so. <b>Start without it</b> puts a command at the prompt that starts Codex on its own.</p>
 <p>Agents are also recognized when you start them with <code>npx</code>, <code>bunx</code>, Node.js, a full path or from Nix.</p>
 <ul><li><kbd>⇧⌘A</kbd> goes to the next terminal that waits for you.</li>
@@ -161,7 +162,7 @@
 <h3>Clean up</h3><p><b>Agent › Worktrees…</b> lists all copies of the project and says which are merged, which have commits that aren’t, and which have changes nobody has committed. A branch counts as merged if merging it would change nothing, so squashed commits count too. Open or delete a copy there.</p>
 <h3>One task for several agents</h3><p>Choose “Give it to another agent too” and pick up to four more. The same agent can be there twice. Each works in its own copy, on a branch such as <code>codex/add-a-discount</code>, and does the whole task, so each also uses its own tokens.</p>
 <p><b>Agent › Compare Attempts…</b> puts the results side by side: what each agent is doing, which files it changed, and whether your check passes. <b>Merge</b> puts the <code>git merge</code> command at the prompt of the original folder. If an attempt isn’t committed yet, the button says Commit and opens the review.</p>
-<h3>Next messages</h3><p>Press <kbd>⌥⌘↩</kbd> to write what the agent should do next, while it is still working. Each message is sent when a turn ends. They wait while the agent has a question, after an error, while your check runs or has failed, and while you are typing something yourself. The number in the title bar shows how many are left. The agent has to report its state for this.</p>
+<h3>Next messages</h3><p>Press <kbd>⌥⌘↩</kbd> to write what the agent should do next, while it is still working. Each message is sent when a turn ends. Work that goes on in the background doesn’t hold them back. They wait while the agent has a question, after an error, while your check runs or has failed, and while you are typing something yourself. The number in the title bar shows how many are left. The agent has to report its state for this.</p>
 </section>
 
 <section id="pipeline">
@@ -275,7 +276,7 @@
 <pre tabindex="0"><code>printf '\e]7501;state=working:app=deploy\e\\'
 ./deploy.sh
 printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
-<p>The states are <code>idle</code>, <code>working</code>, <code>blocked</code>, <code>done</code>, <code>error</code> and <code>clear</code>.</p>
+<p>The states are <code>idle</code>, <code>working</code>, <code>blocked</code>, <code>done</code>, <code>error</code> and <code>clear</code>. Give the parts of a program their own <code>id</code>, and it can be done while they are still at work.</p>
 </section>
 
 <section id="settings">

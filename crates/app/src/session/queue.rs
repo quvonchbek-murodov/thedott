@@ -87,7 +87,7 @@ impl Session {
             Some(ProgramState::Working) => Some(Hold::Working),
             Some(ProgramState::Blocked) => Some(Hold::Asking),
             Some(ProgramState::Error) => Some(Hold::Failed),
-            _ if terminal.is_working() || self.queue.awaits_start => Some(Hold::Working),
+            _ if self.queue.awaits_start => Some(Hold::Working),
             _ if self.queue.is_paused => Some(Hold::Paused),
             _ if is_checking => Some(Hold::Checking),
             _ if self.check().is_some_and(|check| check.has_failed()) => Some(Hold::CheckFailed),

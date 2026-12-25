@@ -17,7 +17,7 @@ pub(super) struct CodexState {
     asked: Option<i64>,
 }
 
-/// Finds out what Codex is doing, which doesn’t say so itself.
+/// Finds out what a Codex before version 0.163 is doing. A later one says so itself, which then counts instead.
 impl Session {
     /// Call when a command has started.
     pub(super) fn follow_turns(&mut self, command: &str, cx: &mut Context<Self>) {

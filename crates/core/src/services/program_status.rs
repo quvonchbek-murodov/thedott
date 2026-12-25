@@ -89,6 +89,10 @@ impl ProgramStatus {
         }
     }
 
+    fn is_at_rest(&self) -> bool {
+        matches!(self.state, ProgramState::Idle | ProgramState::Done)
+    }
+
     /// How soon the user should know.
     fn urgency(&self) -> u8 {
         match self.state {
@@ -232,7 +236,7 @@ impl ProgramStatuses {
 
     /// Takes what a program shows in its title, which doesn’t tell being done from being at rest.
     pub fn infer_from_title(&mut self, state: ProgramState) {
-        let previous = self.records.iter().find(|(record, _)| record.is_empty()).map(|(_, status)| status.state);
+        let previous = self.own().map(|status| status.state);
         let state = match (previous, state) {
             // It has been at work, and the user may not have seen that it no longer is.
             (Some(ProgramState::Working | ProgramState::Done), ProgramState::Idle) => ProgramState::Done,
@@ -275,13 +279,34 @@ impl ProgramStatuses {
         !self.has_ended && !self.records.is_empty()
     }
 
-    /// Whether anything is still at work, even if another part is done.
+    /// Whether anything is still at work, also in the background.
     pub fn is_working(&self) -> bool {
         self.records.iter().any(|(_, status)| status.state == ProgramState::Working)
     }
 
-    /// The one the user should know about first.
-    pub fn most_urgent(&self) -> Option<&ProgramStatus> {
-        self.records.iter().map(|(_, status)| status).max_by_key(|status| status.urgency())
+    /// The one the user should know about first. What the program says about itself goes before what it says about its
+    /// parts, except if one of them needs the user, or has ended after the program came to rest.
+    pub fn main(&self) -> Option<&ProgramStatus> {
+        let own = self.own();
+        let is_at_rest = own.is_some_and(ProgramStatus::is_at_rest);
+        let matters = |id: &str, state| match state {
+            _ if own.is_none() || id.is_empty() => true,
+            ProgramState::Blocked => true,
+            ProgramState::Done | ProgramState::Error => is_at_rest,
+            ProgramState::Working | ProgramState::Idle => false,
+        };
+        let records = self.records.iter().filter(|(id, status)| matters(id, status.state));
+        records.map(|(_, status)| status).max_by_key(|status| status.urgency())
+    }
+
+    /// The parts that go on in the background while the program itself is ready for the user.
+    pub fn background(&self) -> impl Iterator<Item = &ProgramStatus> {
+        let is_at_rest = self.own().is_some_and(ProgramStatus::is_at_rest);
+        let parts = self.records.iter().filter(move |_| is_at_rest).map(|(_, status)| status);
+        parts.filter(|status| status.state == ProgramState::Working)
+    }
+
+    fn own(&self) -> Option<&ProgramStatus> {
+        self.records.iter().find(|(id, _)| id.is_empty()).map(|(_, status)| status)
     }
 }

@@ -81,6 +81,7 @@ impl CommandSearch {
         let place = if past.place.is_empty() { "This Mac" } else { &past.place };
         let detail = match file_name(&past.directory) {
             "" => place.to_string(),
+            folder if past.place == self.place => folder.to_string(),
             folder => format!("{place}  {folder}"),
         };
         let label = if past.is_pinned { "Unpin" } else { "Pin" };
@@ -92,6 +93,11 @@ impl CommandSearch {
                 cx.emit(CommandSearchEvent::Save(command.clone()));
             },
         ));
+        let pin = icon_button(("pin", index), pin, label).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_pin(index, cx);
+        }));
+        let (hovered_pin, lasting_pin) = if past.is_pinned { (None, Some(pin)) } else { (Some(pin), None) };
         palette::row(index, index == self.selected, cx)
             .group("row")
             .child(
@@ -107,24 +113,36 @@ impl CommandSearch {
                 failed.then(|| div().flex_none().text_size(theme::SMALL_TEXT).text_color(theme.danger).child("Failed")),
             )
             .child(
+                // The buttons take the place of the text, so that commands have the room otherwise.
                 div()
+                    .relative()
                     .flex_none()
-                    .max_w(px(220.0))
-                    .truncate()
-                    .text_size(theme::SMALL_TEXT)
-                    .text_color(theme.muted_foreground)
-                    .child(detail),
+                    .min_w(px(56.0))
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(px(220.0))
+                            .truncate()
+                            .text_size(theme::SMALL_TEXT)
+                            .text_color(theme.muted_foreground)
+                            .group_hover("row", |style| style.opacity(0.0))
+                            .child(detail),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .opacity(0.0)
+                            .group_hover("row", |style| style.opacity(1.0))
+                            .child(save)
+                            .children(hovered_pin),
+                    ),
             )
-            .child(div().flex_none().opacity(0.0).group_hover("row", |style| style.opacity(1.0)).child(save))
-            .child(
-                div()
-                    .flex_none()
-                    .when(!past.is_pinned, |pin| pin.opacity(0.0).group_hover("row", |style| style.opacity(1.0)))
-                    .child(icon_button(("pin", index), pin, label).on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_pin(index, cx);
-                    }))),
-            )
+            .children(lasting_pin)
             .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             .into_any_element()
     }

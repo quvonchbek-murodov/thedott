@@ -146,6 +146,9 @@
         },
         "variable.special": {
           "color": "#993c1d"
+        },
+        "variant": {
+          "color": "#b53333"
         }
       }
     }
@@ -297,6 +300,9 @@
         },
         "variable.special": {
           "color": "#f0997b"
+        },
+        "variant": {
+          "color": "#f09595"
         }
       }
     }

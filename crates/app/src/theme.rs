@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::component::highlighter::LanguageRegistry;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeConfig, ThemeMode};
 use gpui_kit::{App, Hsla, Pixels, SharedString, Window, font, px, rgb};
 use serde::Deserialize;
@@ -28,7 +29,18 @@ pub fn init(cx: &mut App) {
         theme.light_theme = Rc::new(themes.light);
         theme.dark_theme = Rc::new(themes.dark);
     });
+    color_removed_lines();
     sync(None, cx);
+}
+
+/// The built-in rules give them the color of keywords. No language uses the name “variant”, so it stands for red.
+fn color_removed_lines() {
+    let languages = LanguageRegistry::singleton();
+    if let Some(mut diff) = languages.language("diff") {
+        diff.highlights =
+            "[(addition) (new_file)] @string [(deletion) (old_file)] @variant (location) @attribute".into();
+        languages.register("diff", &diff);
+    }
 }
 
 /// Applies the chosen appearance, font and text size.

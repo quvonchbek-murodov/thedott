@@ -63,12 +63,17 @@ impl Session {
 
     /// The user doesn’t want to close the terminal after all, or another one that was to be closed with it.
     pub fn stay_open(&mut self) {
-        self.unfinished = None;
+        for (file, is_saved) in self.unfinished.take().unwrap_or_default() {
+            if is_saved {
+                file.finish();
+            }
+        }
     }
 
     /// Lets programs that wait for files go on doing so when the app is opened again.
     pub fn leave_waiting(&mut self, cx: &mut App) {
-        let mut waiting = self.unfinished.take().unwrap_or_default();
+        let unfinished = self.unfinished.take().unwrap_or_default();
+        let mut waiting: Vec<_> = unfinished.into_iter().map(|(file, _)| file).collect();
         waiting.extend(self.requests.iter_mut().filter_map(|request| request.waiting.take()));
         for document in &self.documents {
             waiting.append(&mut document.update(cx, |document, _| std::mem::take(&mut document.waiting)));
@@ -443,9 +448,9 @@ impl Session {
         let Some(index) = self.documents.iter().position(|open| open == document) else { return };
         self.documents.remove(index);
         let waiting = document.update(cx, |document, _| std::mem::take(&mut document.waiting));
-        let was_awaited = !waiting.is_empty();
+        let (was_awaited, is_saved) = (!waiting.is_empty(), !document.read(cx).is_dirty());
         match &mut self.unfinished {
-            Some(unfinished) => unfinished.extend(waiting),
+            Some(unfinished) => unfinished.extend(waiting.into_iter().map(|file| (file, is_saved))),
             None => waiting.into_iter().for_each(FileToEdit::finish),
         }
         // The decoded picture would stay in memory otherwise.

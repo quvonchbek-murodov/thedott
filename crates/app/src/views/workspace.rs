@@ -83,6 +83,7 @@ impl Workspace {
         })
         .detach();
         cx.observe_window_bounds(window, |this, window, cx| this.note_frame(window, cx)).detach();
+        cx.observe_window_display(window, |this, window, cx| this.note_frame(window, cx)).detach();
         // The list of hosts in ~/.ssh/config may have changed while another app was in front.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {

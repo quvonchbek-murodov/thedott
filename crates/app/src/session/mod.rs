@@ -129,8 +129,8 @@ pub struct Session {
     shared_connection: Option<Arc<SshConnection>>,
     connecting: Option<Task<()>>,
     requests: VecDeque<OpenRequest>,
-    /// While the terminal is being closed, the files that programs still wait for.
-    unfinished: Option<Vec<FileToEdit>>,
+    /// While the terminal is being closed, the files that programs still wait for, and whether they were saved.
+    unfinished: Option<Vec<(FileToEdit, bool)>>,
     opening: Option<Task<()>>,
     local_directory: Option<String>,
     server_directory: Option<String>,

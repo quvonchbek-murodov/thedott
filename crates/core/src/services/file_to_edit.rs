@@ -77,10 +77,12 @@ impl Drop for FileToEdit {
     }
 }
 
-/// What to set `EDITOR` to: a script in the app, see there. `None` if this program isn’t in one.
+/// What to set `EDITOR` to: a script in the app, see there. `None` if this program isn’t in one, or if there is a space
+/// in the path, because many programs would take what follows for an argument.
 pub fn command() -> Option<String> {
     let script = env::current_exe().ok()?.parent()?.parent()?.join("Resources/edit");
-    script.is_file().then(|| script.to_string_lossy().into_owned())
+    let path = script.to_str().filter(|path| !path.contains(char::is_whitespace))?;
+    script.is_file().then(|| path.into())
 }
 
 /// Opens files in the app and waits until the user is done with all of them. Returns the exit status.

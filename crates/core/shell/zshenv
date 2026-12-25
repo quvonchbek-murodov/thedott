@@ -6,6 +6,8 @@ if [[ -n "$THEDOTT_TMP" ]]; then
 fi
 [[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive ]]; then
+  # zsh takes any editor with "vi" in its path for vi, also if that is only in the name of the user’s folder.
+  [[ $EDITOR == *vi*/Contents/Resources/edit && $VISUAL != *vi* ]] && bindkey -e
   __thedott_ran=0
   __thedott_variables=
   # Only the shell on the Mac gets THEDOTT_SOCKETS.

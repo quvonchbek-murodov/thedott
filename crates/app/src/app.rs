@@ -506,18 +506,14 @@ fn quit(cx: &mut App) {
             if let Ok(Some(confirming)) = confirming
                 && !confirming.await
             {
-                cx.update(|cx| {
-                    for (session, _) in sessions(cx) {
-                        session.update(cx, |session, _| session.stay_open());
-                    }
-                });
-                return;
+                return cx.update(stay_open);
             }
         }
         if keeps_programs {
             match cx.background_executor().spawn(async { Keeper::start() }).await {
                 Ok(keeper) => cx.update(|cx| keep_programs(&keeper, &mut open, cx)),
                 Err(error) => {
+                    cx.update(stay_open);
                     let Some((window, _)) = windows.first() else { return };
                     // Fails only if the window has closed.
                     let _ = window.update(cx, |_, window, cx| {
@@ -536,6 +532,12 @@ fn quit(cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn stay_open(cx: &mut App) {
+    for (session, _) in sessions(cx) {
+        session.update(cx, |session, _| session.stay_open());
+    }
 }
 
 /// Writes down which commands end with the app, and leaves those alone that go on.

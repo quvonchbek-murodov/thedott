@@ -42,8 +42,8 @@ pub struct Group {
 const LEVEL: &str = "level";
 const SOURCE_NAME: &str = "container";
 const DAY: u32 = 24 * 60 * 60;
-/// How late a message may be, in seconds.
-const LATEST: u32 = 60 * 60;
+/// How late a message may be, in seconds. Longer, and jobs shortly before and after midnight would look like that.
+const LATEST: u32 = 5 * 60;
 const MOST_NAMES: usize = 20;
 /// Among so few messages, all values may differ by chance.
 const FEW: usize = 10;
@@ -455,7 +455,7 @@ pub fn moments(entries: &[Entry]) -> Vec<Option<u32>> {
     let (mut day, mut last) = (0, 0);
     let moments = entries.iter().map(|entry| {
         let second = entry.second()?;
-        if day > 0 && last < LATEST && second >= DAY - LATEST {
+        if day > 0 && last + DAY <= second + LATEST {
             return Some(day - DAY + second);
         }
         if second + DAY / 2 < last {

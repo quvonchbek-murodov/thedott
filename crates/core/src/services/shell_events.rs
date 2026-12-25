@@ -96,6 +96,8 @@ static REQUESTS: [(&[u8], Piece); 6] = [
     (b"\x1b[>0q", Piece::Name),
 ];
 const RESET: &[u8] = b"\x1bc";
+/// How programs in screen and tmux begin to name their window. Some do it everywhere.
+const TITLE: &[u8] = b"\x1bk";
 /// Notifications show a line or two.
 const NOTIFICATION_LIMIT: usize = 300;
 
@@ -155,6 +157,13 @@ impl ShellScanner {
                     self.held.push(START[0]);
                     rest = before;
                 }
+                State::Complete(end) if self.held.starts_with(TITLE) => {
+                    // The terminal library would show it as text, but knows another way to say the same.
+                    output.extend_from_slice(b"\x1b]2;");
+                    output.extend_from_slice(&self.held[TITLE.len()..end]);
+                    output.push(b'\x07');
+                    self.held.clear();
+                }
                 State::Complete(end) => {
                     let is_picture = terminal_pictures::REPORTS.iter().any(|it| self.held.starts_with(it.as_bytes()));
                     let start = if is_picture { 1 } else { START.len() };
@@ -202,6 +211,7 @@ impl ShellScanner {
                 };
             }
             Some(b']' | b'_') => {}
+            Some(b'k') => return short_state(held),
             Some(_) if begins(held, terminal_capabilities::QUESTION) => return short_state(held),
             Some(_) => return State::Other,
         }
@@ -236,6 +246,7 @@ fn short_state(held: &[u8]) -> State {
     match held {
         [_, _, .., b'\x1b', b'\\'] => State::Complete(held.len() - 2),
         [_, _, .., b'\x1b', _] => State::Broken,
+        [_, b'k', .., b'\x07'] => State::Complete(held.len() - 1),
         [_, .., last] if last.is_ascii_control() && *last != START[0] => State::Other,
         _ if held.len() > SHORT_LIMIT => State::Other,
         _ => State::Partial,

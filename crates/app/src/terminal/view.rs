@@ -300,8 +300,11 @@ impl TerminalView {
 
     fn update_statuses(&mut self, change: impl FnOnce(&mut ProgramStatuses), cx: &mut Context<Self>) {
         let (previous, background) = (self.program_status().cloned(), self.background_work());
+        let was_working = self.is_working();
         change(&mut self.statuses);
-        if self.program_status() != previous.as_ref() || self.background_work() != background {
+        let is_same = self.program_status() == previous.as_ref() && self.background_work() == background;
+        // The Mac stays awake until the last part is done, also if the program itself has failed or asks something.
+        if !is_same || self.is_working() != was_working {
             cx.emit(TerminalViewEvent::StatusChanged(previous.map(|status| status.state)));
         }
     }

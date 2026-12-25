@@ -204,6 +204,8 @@ impl TerminalView {
         if self.accept_suggestion(keystroke, cx) {
             return cx.stop_propagation();
         }
+        let is_typing = !keystroke.modifiers.control && !keystroke.modifiers.platform;
+        let held_text = keystroke.key_char.clone().filter(|_| event.is_held && is_typing);
         if let Some(bytes) = keys::bytes(keystroke, mode) {
             if bytes == b"\r"
                 && let Some((command, risk)) = self.risky_line()
@@ -212,6 +214,10 @@ impl TerminalView {
                 return cx.stop_propagation();
             }
             self.write(bytes, cx);
+            cx.stop_propagation();
+        } else if let Some(text) = held_text {
+            // The Mac offers accents for a held key instead of repeating it, but editors move with keys such as `j`.
+            self.write(text, cx);
             cx.stop_propagation();
         }
     }

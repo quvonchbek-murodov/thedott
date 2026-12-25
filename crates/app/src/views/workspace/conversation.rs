@@ -23,10 +23,20 @@ impl Workspace {
         }
         let agent = self.agent_in_front(cx);
         let search = cx.new(|cx| ConversationSearch::new(agent, window, cx));
-        cx.subscribe_in(&search, window, |this, _, event: &ConversationSearchEvent, window, cx| {
+        let session = self.session().cloned();
+        cx.subscribe_in(&search, window, move |this, _, event: &ConversationSearchEvent, window, cx| {
             this.dismiss(window, cx);
-            if let ConversationSearchEvent::Copy(text) = event {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            match event {
+                ConversationSearchEvent::Copy(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                }
+                ConversationSearchEvent::Type(text) => {
+                    let index = this.sessions.iter().position(|open| Some(open) == session.as_ref());
+                    if let Some(index) = index.filter(|index| this.sessions[*index].read(cx).runs_agent(cx)) {
+                        this.type_for_agent(index, text, window, cx);
+                    }
+                }
+                ConversationSearchEvent::Dismiss => {}
             }
         })
         .detach();

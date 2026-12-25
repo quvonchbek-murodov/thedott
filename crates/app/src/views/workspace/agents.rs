@@ -121,7 +121,13 @@ impl Workspace {
     }
 
     /// Returns whether the text is there.
-    fn type_for_agent(&mut self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn type_for_agent(
+        &mut self,
+        index: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.show(index, window, cx);
         // A letter in the text could be taken as the answer.
         if self.sessions[index].read(cx).is_asking(cx) {

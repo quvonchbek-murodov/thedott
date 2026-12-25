@@ -19,8 +19,13 @@ pub const NOT_FOUND_DETAIL: &str = "Start Claude Code, Codex, Gemini CLI, OpenCo
 
 pub enum ConversationSearchEvent {
     Copy(String),
+    /// Put it in the agent’s input.
+    Type(String),
     Dismiss,
 }
+
+/// What becomes of the chosen message.
+type Choice = fn(String) -> ConversationSearchEvent;
 
 /// Finds what was said in the conversation with the agent in one terminal.
 pub struct ConversationSearch {
@@ -34,7 +39,7 @@ pub struct ConversationSearch {
     scroll: ScrollHandle,
     finding: Option<Task<()>>,
     /// Return was pressed before the matches were there.
-    is_copying: bool,
+    waiting: Option<Choice>,
     _reading: Task<()>,
 }
 
@@ -45,8 +50,14 @@ impl ConversationSearch {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search what you and the agent said"));
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => this.update_matches(cx),
-            InputEvent::PressEnter { .. } if this.finding.is_some() => this.is_copying = true,
-            InputEvent::PressEnter { .. } => this.copy(this.selected, cx),
+            InputEvent::PressEnter { secondary, .. } => {
+                let choice: Choice =
+                    if *secondary { ConversationSearchEvent::Type } else { ConversationSearchEvent::Copy };
+                match this.finding {
+                    Some(_) => this.waiting = Some(choice),
+                    None => this.choose(this.selected, choice, cx),
+                }
+            }
             _ => {}
         })
         .detach();
@@ -76,14 +87,14 @@ impl ConversationSearch {
             selected: 0,
             scroll: ScrollHandle::new(),
             finding: None,
-            is_copying: false,
+            waiting: None,
             _reading: reading,
         }
     }
 
     /// Looks through everything that was said, which can take a moment.
     fn update_matches(&mut self, cx: &mut Context<Self>) {
-        self.is_copying = false;
+        self.waiting = None;
         let Some(messages) = self.messages.clone() else { return cx.notify() };
         let query = self.input.read(cx).value().to_string();
         let finding = cx.background_executor().spawn(async move { messages.find(&query, SHOWN) });
@@ -94,9 +105,8 @@ impl ConversationSearch {
                 this.finding = None;
                 this.matches = matches;
                 this.select(0, cx);
-                if this.is_copying {
-                    this.is_copying = false;
-                    this.copy(0, cx);
+                if let Some(choice) = this.waiting.take() {
+                    this.choose(0, choice, cx);
                 }
             });
         }));
@@ -108,10 +118,10 @@ impl ConversationSearch {
         cx.notify();
     }
 
-    fn copy(&self, index: usize, cx: &mut Context<Self>) {
+    fn choose(&self, index: usize, choice: Choice, cx: &mut Context<Self>) {
         let message = self.matches.get(index).and_then(|found| self.messages.as_ref()?.get(found.index));
         if let Some(message) = message {
-            cx.emit(ConversationSearchEvent::Copy(message.text.clone()));
+            cx.emit(choice(message.text.clone()));
         }
     }
 
@@ -124,7 +134,7 @@ impl ConversationSearch {
             .child(detail().w(px(80.0)).child(name))
             .child(div().flex_1().min_w_0().truncate().child(found.excerpt.clone()))
             .children(message.time().map(|time| detail().child(time)))
-            .on_click(cx.listener(move |this, _, _, cx| this.copy(index, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, ConversationSearchEvent::Copy, cx)));
         Some(row.into_any_element())
     }
 
@@ -157,6 +167,12 @@ impl Render for ConversationSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Copy the whole message", cx))
+            .child(palette::panel(
+                &self.input,
+                &self.scroll,
+                rows,
+                "↩ Copy the whole message     ⌘↩ Put it in the agent’s input",
+                cx,
+            ))
     }
 }

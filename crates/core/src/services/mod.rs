@@ -1,4 +1,5 @@
 pub mod administrator;
+pub mod agent_leftovers;
 pub mod agent_recap;
 pub mod agent_sessions;
 pub mod agent_setup;
@@ -42,6 +43,7 @@ pub mod kubectl;
 pub mod lent_server;
 pub mod log_lines;
 mod migration_hints;
+pub mod old_versions;
 pub mod open_requests;
 pub mod overview;
 mod package_files;

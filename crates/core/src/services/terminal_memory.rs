@@ -17,23 +17,36 @@ pub struct TerminalMemory {
 /// Adds up everything that was started from terminals, each given by any process in it. An agent’s helpers count too,
 /// such as its MCP servers, as long as what started them still runs.
 pub fn look(terminals: &[i32]) -> Vec<TerminalMemory> {
-    let mut children: HashMap<i32, Vec<(i32, String)>> = HashMap::new();
+    let children = children();
+    terminals.iter().map(|process| memory(*process, &children)).collect()
+}
+
+/// What each process has started that still runs, by number and name.
+pub(super) type Children = HashMap<i32, Vec<(i32, String)>>;
+
+pub(super) fn children() -> Children {
+    let mut children = Children::new();
     for process in processes::all() {
         if let Some(running) = processes::running(process) {
             children.entry(running.parent).or_default().push((process, running.name));
         }
     }
-    terminals.iter().map(|process| memory(*process, &children)).collect()
+    children
 }
 
-fn memory(process: i32, children: &HashMap<i32, Vec<(i32, String)>>) -> TerminalMemory {
+fn memory(process: i32, children: &Children) -> TerminalMemory {
     // SAFETY: This only asks the system about a number.
     let shell = unsafe { libc::getsid(process) };
     let Some(running) = (shell > 1).then(|| processes::running(shell)).flatten() else {
         return TerminalMemory::default();
     };
+    memory_from(shell, running.name, children)
+}
+
+/// What a process takes up with everything that it has started.
+pub(super) fn memory_from(process: i32, name: String, children: &Children) -> TerminalMemory {
     let mut programs: HashMap<String, (usize, u64)> = HashMap::new();
-    let mut waiting = vec![(shell, running.name)];
+    let mut waiting = vec![(process, name)];
     let mut seen = HashSet::new();
     while let Some((process, name)) = waiting.pop() {
         // A number can be given to a new process while this looks.

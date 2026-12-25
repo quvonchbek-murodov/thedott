@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 use thedott_core::models::PortForward;
 use thedott_core::services::SshConnection;
+use thedott_core::services::agent_leftovers::{self, Leftover};
 use thedott_core::services::broken_programs::BrokenProgram;
 use thedott_core::services::kubectl::Environment;
 use thedott_core::services::overview::{Observer, Overview};
@@ -32,6 +33,8 @@ pub struct Monitor {
     /// Those that are open on this Mac, by a process in each, and what was last found out about them.
     terminals: Vec<(EntityId, i32)>,
     terminal_memory: HashMap<EntityId, TerminalMemory>,
+    /// Agents that still run on this Mac without a terminal.
+    leftovers: Vec<Leftover>,
     last_drawn: Instant,
     _looking: Task<()>,
 }
@@ -39,6 +42,7 @@ pub struct Monitor {
 impl Monitor {
     fn new(connection: Option<Arc<SshConnection>>, environment: Environment, cx: &mut Context<Self>) -> Self {
         let mut observer = Observer::new(connection.clone());
+        let is_local = connection.is_none();
         let looking = cx.spawn(async move |this, cx| {
             loop {
                 let state =
@@ -55,11 +59,13 @@ impl Monitor {
                     let Ok(terminals) = this.read_with(cx, |this, _| this.terminals.clone()) else { return };
                     let look = cx.background_executor().spawn(async move {
                         let (ids, processes): (Vec<_>, Vec<_>) = terminals.into_iter().unzip();
-                        ids.into_iter().zip(terminal_memory::look(&processes)).collect()
+                        let memory = ids.into_iter().zip(terminal_memory::look(&processes)).collect();
+                        (memory, if is_local { agent_leftovers::look() } else { Vec::new() })
                     });
-                    let memory = look.await;
+                    let (memory, leftovers) = look.await;
                     let shown = this.update(cx, |this, cx| {
                         this.terminal_memory = memory;
+                        this.leftovers = leftovers;
                         match result {
                             Ok(mut overview) => {
                                 // The shell may have chosen another Docker in the meantime.
@@ -88,6 +94,7 @@ impl Monitor {
             sorts_by_memory: false,
             terminals: Vec::new(),
             terminal_memory: HashMap::new(),
+            leftovers: Vec::new(),
             last_drawn: Instant::now(),
             _looking: looking,
         }
@@ -156,6 +163,10 @@ impl Monitor {
     /// What everything that was started in a terminal takes up.
     pub fn terminal_memory(&self, session: EntityId) -> Option<&TerminalMemory> {
         self.terminal_memory.get(&session)
+    }
+
+    pub fn leftovers(&self) -> &[Leftover] {
+        &self.leftovers
     }
 
     // Ports

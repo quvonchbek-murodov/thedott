@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 /// The most that the system gives a program.
 const ARGUMENTS_LIMIT: usize = 1024 * 1024;
+/// `PROC_FLAG_CONTROLT` in `sys/proc_info.h`.
+const HAS_TERMINAL: u32 = 0x80;
 
 /// Something that runs on this Mac.
 pub(super) struct Running {
@@ -14,6 +16,8 @@ pub(super) struct Running {
     pub parent: i32,
     /// In seconds since 1970.
     pub started: i64,
+    /// Whether it can still be reached in a terminal.
+    pub has_terminal: bool,
 }
 
 /// `None` if there is no such process, or it is another user’s.
@@ -26,6 +30,7 @@ pub(super) fn running(process: i32) -> Option<Running> {
         group: i32::try_from(info.pbi_pgid).ok()?,
         parent: i32::try_from(info.pbi_ppid).ok()?,
         started: i64::try_from(info.pbi_start_tvsec).ok()?,
+        has_terminal: info.pbi_flags & HAS_TERMINAL != 0,
     })
 }
 
@@ -37,6 +42,15 @@ pub(super) fn memory(process: i32) -> Option<u64> {
         let status = libc::proc_pid_rusage(process, libc::RUSAGE_INFO_V4, (&raw mut answer).cast());
         (status == 0).then_some(answer.ri_phys_footprint)
     }
+}
+
+/// The file of the program that runs, without links.
+pub(super) fn program(process: i32) -> Option<PathBuf> {
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: The place for the answer is as large as said.
+    let length = unsafe { libc::proc_pidpath(process, path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
+    Some(PathBuf::from(OsStr::from_bytes(&path)))
 }
 
 /// The folder that a process works in.

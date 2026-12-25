@@ -23,6 +23,12 @@ pub fn clock(time: SystemTime) -> Option<String> {
     Some(format!("{:02}:{:02}", local.tm_hour, local.tm_min))
 }
 
+/// The time of the day here to the second, as `ps` writes it.
+pub(crate) fn exact_clock(time: SystemTime) -> Option<String> {
+    let local = local(time)?;
+    Some(format!("{:02}:{:02}:{:02}", local.tm_hour, local.tm_min, local.tm_sec))
+}
+
 /// The time of the day here, after the day unless that is today, such as `on Mon 28 Dec at 14:32`.
 pub fn day_and_clock(time: SystemTime) -> Option<String> {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

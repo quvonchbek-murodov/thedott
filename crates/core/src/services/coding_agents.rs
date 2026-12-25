@@ -121,7 +121,7 @@ pub(super) fn start_in(command: &str) -> Option<Start> {
 }
 
 /// The agent that these words start, and how many of them it takes for that.
-fn launched(words: &[String]) -> Option<(&'static CodingAgent, usize)> {
+pub(super) fn launched(words: &[String]) -> Option<(&'static CodingAgent, usize)> {
     let second = words.get(1).map(String::as_str);
     match (file_name(words.first()?), second) {
         ("npx" | "bunx" | "pnpx", _) => packaged(words, 1),

@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::{HostColor, SshHost};
+use thedott_core::services::agent_leftovers::Leftover;
 use thedott_core::services::app_paths;
 use thedott_core::services::broken_programs::BrokenProgram;
 use thedott_core::services::cron::CronJob;
@@ -183,6 +184,24 @@ impl MonitorPane {
         });
         let rows: Vec<_> = rows.collect();
         (!rows.is_empty()).then(|| section("Memory of your terminals", None, cx).children(rows))
+    }
+
+    /// Agents that go on after their terminal has closed, and take up memory without anybody noticing.
+    fn leftovers(&self, leftovers: &[Leftover], cx: &App) -> impl IntoElement + use<> {
+        let rows = leftovers.iter().enumerate().map(|(index, leftover)| {
+            let folder = leftover.folder.as_deref().map(|path| without_disguises(&app_paths::abbreviate_home(path)));
+            let place = folder.as_ref().map(|folder| format!(" in {folder}")).unwrap_or_default();
+            let running = duration(leftover.running);
+            let detail = format!("Runs{place} for {running}. Its terminal is gone, so nobody can use it");
+            row(("leftover", index), detail, cx)
+                .child(div().flex_none().child(leftover.agent))
+                // The end tells which folder it is.
+                .child(small(folder.unwrap_or_default(), cx).flex_1().min_w_0().truncate().text_ellipsis_start())
+                .child(small(running, cx))
+                .child(number(size(leftover.memory)))
+                .child(self.command_button("End", ("end-leftover", index), leftover.stop_command(), cx))
+        });
+        section("Left behind by agents", None, cx).children(rows)
     }
 
     fn ports(&self, ports: &[ListeningPort], cx: &App) -> impl IntoElement + use<> {
@@ -434,6 +453,7 @@ impl RenderOnce for MonitorPane {
                 })
                 .when(!overview.findings.is_empty(), |list| list.child(self.findings(&overview.findings, cx)))
                 .children(self.terminals(cx))
+                .when(!monitor.leftovers().is_empty(), |list| list.child(self.leftovers(monitor.leftovers(), cx)))
                 .when(!overview.tmux_sessions.is_empty(), |list| {
                     list.child(self.tmux_sessions(&overview.tmux_sessions, cx))
                 })

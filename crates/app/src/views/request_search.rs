@@ -180,6 +180,10 @@ impl RequestSearch {
                 };
                 div().px_2().py_1p5().child(problem_notice(problem, propose, cx)).into_any_element()
             }
+            // The notes below say why.
+            Some(Ok(found)) if found.requests.is_empty() && !found.notes.is_empty() => {
+                palette::empty("There is nothing to show", cx)
+            }
             Some(Ok(found)) if found.requests.is_empty() => {
                 palette::empty("You have no open pull requests, and nobody waits for your review", cx)
             }

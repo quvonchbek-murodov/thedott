@@ -12,6 +12,7 @@ use alacritty_terminal::index::Point as GridPoint;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::base::input::{Copy, Paste, Search, SelectAll};
+use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::services::program_resume::{ResumeCommand, ResumeReports, TOKEN_VARIABLE};
@@ -24,7 +25,7 @@ use super::element::{Frame, TerminalElement};
 use super::emulator::{Emulator, EmulatorEvent, Process};
 use super::find_bar::FindBar;
 use super::links::Link;
-use super::palette::{Palette, rgb_of};
+use super::palette::Palette;
 use crate::settings::Settings;
 
 pub enum TerminalViewEvent {
@@ -131,6 +132,12 @@ pub fn bind_keys(cx: &mut App) {
 
 impl TerminalView {
     pub fn new(history: Entity<CommandHistory>, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<Theme>(|this, cx| {
+            if let Some(emulator) = &this.emulator {
+                emulator.set_palette(Palette::new(cx));
+            }
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             emulator: None,
@@ -168,7 +175,8 @@ impl TerminalView {
         let last_prompt = self.records.keys().next_back().copied().unwrap_or(0);
         let scrollback = Settings::get(cx).scrollback;
         self.resume_reports = ResumeReports::new(process.environment.get(TOKEN_VARIABLE).cloned());
-        self.emulator = Some(Emulator::start(process, self.emulator.take(), last_prompt, scrollback, sender)?);
+        let palette = Palette::new(cx);
+        self.emulator = Some(Emulator::start(process, self.emulator.take(), last_prompt, scrollback, palette, sender)?);
         self.hovered_link = None;
         self.awaits_command = false;
         self._reader = Some(cx.spawn(async move |this, cx| {
@@ -217,10 +225,6 @@ impl TerminalView {
             EmulatorEvent::Reset => self.update_statuses(ProgramStatuses::reset, cx),
             EmulatorEvent::Copy(text) if !text.is_empty() => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             EmulatorEvent::Copy(_) => {}
-            EmulatorEvent::ColorRequest(index, format) => {
-                let color = Palette::new(cx).at(index, emulator.term.lock().colors());
-                emulator.write(format(rgb_of(color)));
-            }
             // Only a program that prints reports of its own starts a command while another one runs.
             EmulatorEvent::Shell { event: ShellEvent::Execute { .. }, .. } if !self.awaits_command => {}
             EmulatorEvent::Shell { event, is_server, prompt } => {

@@ -21,6 +21,8 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use thedott_core::services::program_status::{SUPPORT_REPLY, StatusReport};
 use thedott_core::services::shell_events::{Piece, ShellEvent, ShellScanner};
 
+use super::palette::{Palette, rgb_of};
+
 /// Ends what a program may have left on when it crashed or its connection broke: reports of the mouse, of keys and of the
 /// focus, which the shell would take for typing.
 const AFTER_PROGRAM: &[u8] = b"\x1b[?1004l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
@@ -59,7 +61,6 @@ pub enum EmulatorEvent {
     Notification(Option<String>),
     Reset,
     Copy(String),
-    ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send>),
     /// The program has ended with this status.
     Exited(u32),
 }
@@ -117,6 +118,16 @@ impl GridSize {
 struct Outlets {
     events: UnboundedSender<EmulatorEvent>,
     input: Sender<Vec<u8>>,
+    replies: Vec<Reply>,
+    /// What programs are told about the colors.
+    palette: Palette,
+}
+
+/// An answer that waits until the output before it has been handled. Programs often ask for a color and then something
+/// that every terminal answers, so an answer that came late would count as none and be taken for typing.
+enum Reply {
+    Text(String),
+    Color(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send>),
 }
 
 /// Answers what programs ask the terminal.
@@ -127,21 +138,19 @@ pub struct Listener {
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        let outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
-            Event::PtyWrite(text) => drop(outlets.input.send(text.into_bytes())),
+            Event::PtyWrite(text) => outlets.replies.push(Reply::Text(text)),
             Event::TextAreaSizeRequest(format) => {
                 let size = *self.size.lock().unwrap_or_else(PoisonError::into_inner);
-                drop(outlets.input.send(format(size.window_size()).into_bytes()));
+                outlets.replies.push(Reply::Text(format(size.window_size())));
             }
             Event::Title(title) => drop(outlets.events.unbounded_send(EmulatorEvent::Title(title))),
             Event::ResetTitle => drop(outlets.events.unbounded_send(EmulatorEvent::Title(String::new()))),
             // Reading the clipboard is not answered: a server must not see what was copied elsewhere.
             Event::ClipboardStore(_, text) => drop(outlets.events.unbounded_send(EmulatorEvent::Copy(text))),
             Event::Bell => drop(outlets.events.unbounded_send(EmulatorEvent::Notification(None))),
-            Event::ColorRequest(index, format) => {
-                drop(outlets.events.unbounded_send(EmulatorEvent::ColorRequest(index, format)));
-            }
+            Event::ColorRequest(index, format) => outlets.replies.push(Reply::Color(index, format)),
             _ => {}
         }
     }
@@ -167,6 +176,7 @@ impl Emulator {
         previous: Option<Self>,
         prompt: u64,
         scrollback: usize,
+        palette: Palette,
         events: UnboundedSender<EmulatorEvent>,
     ) -> Result<Self> {
         // The first frame corrects this to the space there is.
@@ -197,7 +207,7 @@ impl Emulator {
             }
         })?;
 
-        let current = Outlets { events: events.clone(), input: input.clone() };
+        let current = Outlets { events: events.clone(), input: input.clone(), replies: Vec::new(), palette };
         let (term, outlets, size) = match &previous {
             Some(previous) => {
                 *previous.outlets.lock().unwrap_or_else(PoisonError::into_inner) = current;
@@ -215,6 +225,7 @@ impl Emulator {
         let wakeup_sent = Arc::new(AtomicBool::new(false));
         let output = OutputReader {
             term: term.clone(),
+            outlets: outlets.clone(),
             events: events.clone(),
             input: input.clone(),
             wakeup_sent: wakeup_sent.clone(),
@@ -244,6 +255,10 @@ impl Emulator {
         *self.size.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn set_palette(&self, palette: Palette) {
+        self.outlets.lock().unwrap_or_else(PoisonError::into_inner).palette = palette;
+    }
+
     /// The number of the process in front, which is the shell while it waits.
     pub fn front_process(&self) -> Option<i32> {
         self.master.process_group_leader()
@@ -269,6 +284,7 @@ impl Drop for Emulator {
 
 struct OutputReader {
     term: SharedTerm,
+    outlets: Arc<Mutex<Outlets>>,
     events: UnboundedSender<EmulatorEvent>,
     input: Sender<Vec<u8>>,
     wakeup_sent: Arc<AtomicBool>,
@@ -305,7 +321,10 @@ impl OutputReader {
         if unsafe { libc::poll(&mut poll, 1, remaining.as_millis() as i32 + 1) } != 0 {
             return false;
         }
-        self.processor.stop_sync(&mut *self.term.lock());
+        let mut term = self.term.lock();
+        self.processor.stop_sync(&mut *term);
+        self.reply(&term);
+        drop(term);
         self.wake();
         true
     }
@@ -323,6 +342,7 @@ impl OutputReader {
                         self.processor = Processor::new();
                         self.processor.advance(&mut *term, FORGET_KEY_REPORTS);
                     }
+                    self.reply(&term);
                 }
                 Piece::PromptStart => term.set_hyperlink(Some(self.prompt_link(""))),
                 Piece::InputStart => term.set_hyperlink(Some(self.prompt_link(INPUT_SUFFIX))),
@@ -344,6 +364,19 @@ impl OutputReader {
         }
         drop(term);
         self.wake();
+    }
+
+    /// Sends the answers to what the output has asked.
+    fn reply(&self, term: &Term<Listener>) {
+        let mut outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
+        for reply in std::mem::take(&mut outlets.replies) {
+            let text = match reply {
+                Reply::Text(text) => text,
+                Reply::Color(index, format) => format(rgb_of(outlets.palette.at(index, term.colors()))),
+            };
+            // Fails only after the program has ended.
+            drop(outlets.input.send(text.into_bytes()));
+        }
     }
 
     fn send(&self, event: EmulatorEvent) {

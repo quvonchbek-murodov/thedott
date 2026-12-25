@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use super::{AgentSession, END, Source, entries, inside, is_id, open_file, part, read_latest, text, title as title_of};
-use crate::services::app_paths;
+use crate::services::{app_paths, processes};
 
 /// How much is read at the start of a conversation, which can be very long.
 const START: u64 = 128 * 1024;
@@ -71,7 +71,10 @@ fn id_in(process: i32) -> Option<String> {
     let contents = fs::read(folder().join(format!("sessions/{process}.json"))).ok()?;
     let session: Value = serde_json::from_slice(&contents).ok()?;
     let is_same = session.get("pid").and_then(Value::as_i64) == Some(process.into());
-    text(&session, "sessionId").filter(|id| is_same && is_id(id))
+    // One that crashed leaves its note behind, and its number can be given to another process.
+    let started = processes::running(process)?.started as f64;
+    let is_current = session.get("startedAt").and_then(Value::as_f64).is_none_or(|time| time / 1000.0 >= started);
+    text(&session, "sessionId").filter(|id| is_same && is_current && is_id(id))
 }
 
 /// The file of the conversation that the Claude Code with this process number is in.

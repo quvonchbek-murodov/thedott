@@ -16,7 +16,7 @@ use std::time::SystemTime;
 use regex::bytes::{Regex, RegexBuilder};
 use serde_json::Value;
 
-use crate::services::plain_text::without_disguises;
+use crate::services::plain_text::{cut, without_disguises};
 
 pub(super) use claude::folder as claude_folder;
 pub(super) use gemini::{folder as gemini_folder, state_in_title as gemini_state};
@@ -84,10 +84,7 @@ impl AgentSession {
         let mut lines = lines.filter(|line| line_pattern.is_match(line));
         lines.find_map(|line| {
             let entry: Value = serde_json::from_slice(&line).ok()?;
-            (self.source.said)(&entry).into_iter().find_map(|text| {
-                let lowercase = text.to_lowercase();
-                words.iter().all(|word| lowercase.contains(word)).then(|| around(&text, &pattern))
-            })
+            (self.source.said)(&entry).into_iter().find_map(|text| excerpt(&text, words, &pattern))
         })
     }
 }
@@ -158,6 +155,14 @@ impl RunningAgent {
         ends.find_map(|end| last_size(part(&mut file, length.saturating_sub(end), end)?)).flatten()
     }
 
+    /// The conversation, if it is beyond doubt which one it is.
+    pub(super) fn certain_conversation(&self) -> Option<Conversation> {
+        match self.command {
+            Some("gemini") => gemini::certain_conversation_in(self.process).map(Conversation::Gemini),
+            _ => self.conversation(),
+        }
+    }
+
     pub(super) fn conversation(&self) -> Option<Conversation> {
         match self.command {
             Some("gemini") => return gemini::conversation_in(self.process).map(Conversation::Gemini),
@@ -202,15 +207,22 @@ fn title(text: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-fn pattern(word: &str) -> Option<Regex> {
+pub(super) fn pattern(word: &str) -> Option<Regex> {
     RegexBuilder::new(&regex::escape(word)).case_insensitive(true).build().ok()
+}
+
+/// The part of a text around what was looked for, if every word is in there. `pattern` finds one of them.
+pub(super) fn excerpt(text: &str, words: &[String], pattern: &Regex) -> Option<String> {
+    let lowercase = text.to_lowercase();
+    words.iter().all(|word| lowercase.contains(word)).then(|| around(text, pattern))
 }
 
 fn around(text: &str, pattern: &Regex) -> String {
     let place = pattern.find(text.as_bytes()).map_or(0, |found| found.start());
     let before = text[..text.floor_char_boundary(place)].char_indices().rev().take(LETTERS_BEFORE).last();
     let start = before.map_or(0, |(index, _)| index);
-    let shown = title(&text[start..]).unwrap_or_default();
+    // A long log can follow, of which only the start is shown.
+    let shown = title(&cut(&text[start..], 4 * LONGEST_TITLE)).unwrap_or_default();
     if start == 0 { shown } else { format!("…{shown}") }
 }
 

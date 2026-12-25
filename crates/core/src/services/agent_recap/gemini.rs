@@ -26,7 +26,7 @@ impl Reader for GeminiReader {
         }
         // Older versions write down everything again when they have made it shorter.
         if let Some(messages) = entry.get("$set").and_then(|set| set.get("messages")).and_then(Value::as_array) {
-            recap.take_back(self.turns.len());
+            recap.forget();
             *self = Self::default();
             for message in messages {
                 self.add(recap, message, super::time(message));
@@ -37,7 +37,7 @@ impl Reader for GeminiReader {
             let id = text(entry, "id");
             if id.is_none() || !self.turns.contains(&id) {
                 self.turns.push(id);
-                recap.begin(Turn { request: clean(&request), images: images(entry), ..Turn::default() }, time);
+                recap.begin(&request, Turn { images: images(entry), ..Turn::default() }, time);
             }
             return;
         }
@@ -45,10 +45,10 @@ impl Reader for GeminiReader {
             return;
         }
         recap.work(time);
-        let Some(turn) = recap.turn() else { return };
         if let Some(answer) = answer(entry) {
-            turn.answer = clean(&answer);
+            recap.say(&answer, text(entry, "id"), time);
         }
+        let Some(turn) = recap.turn() else { return };
         for call in entry.get("toolCalls").and_then(Value::as_array).into_iter().flatten() {
             let has_worked = text(call, "status").as_deref() == Some("success");
             if has_worked && text(call, "id").is_none_or(|id| self.counted.insert(id)) {

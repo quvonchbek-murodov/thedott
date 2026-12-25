@@ -1,6 +1,7 @@
 mod claude;
 mod codex;
 mod gemini;
+mod messages;
 mod opencode;
 mod qwen;
 
@@ -12,6 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
+pub use messages::{Found, Message, Messages, messages};
+
+use self::messages::as_written;
 use crate::models::file_item::file_name;
 use crate::services::agent_sessions::{Conversation, RunningAgent, text};
 use crate::services::app_paths;
@@ -22,6 +26,8 @@ use crate::services::{risky_commands, secrets};
 /// How much is read at the end of a conversation, which can be very long.
 const END: u64 = 32 * 1024 * 1024;
 const TURNS: usize = 100;
+/// How far back an answer is looked for that an agent writes down again.
+const REWRITTEN: usize = 50;
 /// How many letters of a text are kept. A log that was pasted can be much longer.
 const LONGEST_TEXT: usize = 20_000;
 const LONGEST_COMMAND: usize = 500;
@@ -188,15 +194,22 @@ impl Recap {
 
 /// What was said and done in an agent. Blocks until done, and has no turns if nothing was said yet or that isn’t known.
 pub fn recap(agent: &RunningAgent, is_cancelled: &AtomicBool) -> Recap {
-    let recap = match agent.conversation() {
-        Some(Conversation::Claude(path)) => read(&path, claude::ClaudeReader::default(), is_cancelled),
-        Some(Conversation::Codex(path)) => read(&path, codex::CodexReader, is_cancelled),
-        Some(Conversation::Gemini(path)) => read(&path, gemini::GeminiReader::default(), is_cancelled),
-        Some(Conversation::OpenCode(place)) => opencode::read(&place, is_cancelled),
-        Some(Conversation::Qwen(path)) => read(&path, qwen::QwenReader::default(), is_cancelled),
-        None => None,
-    };
-    recap.unwrap_or_default()
+    let read = agent.conversation().and_then(|conversation| read(&conversation, false, is_cancelled));
+    let mut recap = read.map(|builder| builder.recap).unwrap_or_default();
+    recap.turns.retain(|turn| !turn.is_command || !turn.is_empty());
+    recap
+}
+
+/// `None` if it was cancelled or can’t be read.
+fn read(conversation: &Conversation, keeps_messages: bool, is_cancelled: &AtomicBool) -> Option<Builder> {
+    let builder = Builder { keeps_messages, ..Builder::default() };
+    match conversation {
+        Conversation::Claude(path) => read_file(path, claude::ClaudeReader::default(), builder, is_cancelled),
+        Conversation::Codex(path) => read_file(path, codex::CodexReader, builder, is_cancelled),
+        Conversation::Gemini(path) => read_file(path, gemini::GeminiReader::default(), builder, is_cancelled),
+        Conversation::OpenCode(place) => opencode::read(place, builder, is_cancelled),
+        Conversation::Qwen(path) => read_file(path, qwen::QwenReader::default(), builder, is_cancelled),
+    }
 }
 
 /// Understands the lines of one agent.
@@ -205,11 +218,12 @@ trait Reader {
     fn add(&mut self, recap: &mut Builder, entry: &Value, time: Option<i64>);
 }
 
-fn read(path: &Path, mut reader: impl Reader, is_cancelled: &AtomicBool) -> Option<Recap> {
+fn read_file(path: &Path, mut reader: impl Reader, mut builder: Builder, is_cancelled: &AtomicBool) -> Option<Builder> {
     let mut file = File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(END);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut builder = Builder { recap: Recap { turns: Vec::new(), is_cut: start > 0 }, last: None };
+    builder.recap.is_cut = start > 0;
+    builder.is_start_missing = start > 0;
     for line in BufReader::with_capacity(256 * 1024, file.take(END)).split(b'\n') {
         if is_cancelled.load(Ordering::Relaxed) {
             return None;
@@ -219,8 +233,7 @@ fn read(path: &Path, mut reader: impl Reader, is_cancelled: &AtomicBool) -> Opti
             reader.add(&mut builder, &entry, time(&entry));
         }
     }
-    builder.recap.turns.retain(|turn| !turn.is_command || !turn.is_empty());
-    Some(builder.recap)
+    Some(builder)
 }
 
 /// When a line was written, in seconds.
@@ -228,25 +241,73 @@ fn time(entry: &Value) -> Option<i64> {
     seconds(&text(entry, "timestamp")?)
 }
 
+#[derive(Default)]
 struct Builder {
     recap: Recap,
+    /// Everything that was said, if it is wanted.
+    messages: Vec<Message>,
+    keeps_messages: bool,
+    /// Whether there was more before what was read.
+    is_start_missing: bool,
     /// When something last happened, in seconds.
     last: Option<i64>,
 }
 
 impl Builder {
-    fn begin(&mut self, turn: Turn, time: Option<i64>) {
+    /// Begins a turn with a request as it was written.
+    fn begin(&mut self, request: &str, turn: Turn, time: Option<i64>) {
         self.last = time;
+        if self.keeps_messages {
+            let (text, is_command) = (as_written(request), turn.is_command);
+            self.messages.push(Message { is_request: true, text, time, id: None, is_command });
+        }
         if self.recap.turns.len() == TURNS {
             self.recap.turns.remove(0);
             self.recap.is_cut = true;
         }
-        self.recap.turns.push(Turn { time: time.and_then(local_time), ..turn });
+        self.recap.turns.push(Turn { time: time.and_then(local_time), request: clean(request), ..turn });
+    }
+
+    /// Takes the last thing the agent said. One with the same id is replaced.
+    fn say(&mut self, answer: &str, id: Option<String>, time: Option<i64>) {
+        if let Some(turn) = self.turn() {
+            turn.answer = clean(answer);
+        }
+        if !self.keeps_messages {
+            return;
+        }
+        let text = as_written(answer);
+        let answers = self.messages.iter_mut().rev().take(REWRITTEN).take_while(|message| !message.is_request);
+        match answers.filter(|_| id.is_some()).find(|message| message.id == id) {
+            Some(message) => message.text = text,
+            None => self.messages.push(Message { is_request: false, text, time, id, is_command: false }),
+        }
+    }
+
+    /// Adds another part to the last thing the agent said.
+    fn say_more(&mut self, part: &str) {
+        if let Some(turn) = self.turn() {
+            turn.answer = format!("{}\n\n{}", turn.answer, clean(part));
+        }
+        if let Some(message) = self.messages.last_mut() {
+            message.text.push_str("\n\n");
+            message.text.push_str(&as_written(part));
+        }
     }
 
     /// Forgets the last turns, which the user has undone.
     fn take_back(&mut self, count: usize) {
         self.recap.turns.truncate(self.recap.turns.len().saturating_sub(count));
+        let Some(others) = count.checked_sub(1) else { return };
+        let mut requests = self.messages.iter().enumerate().rev().filter(|(_, message)| message.is_request);
+        let place = requests.nth(others).map_or(0, |(place, _)| place);
+        self.messages.truncate(place);
+    }
+
+    /// Forgets everything, also what was said before the first turn that was read.
+    fn forget(&mut self) {
+        self.recap.turns.clear();
+        self.messages.clear();
     }
 
     fn turn(&mut self) -> Option<&mut Turn> {

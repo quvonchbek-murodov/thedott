@@ -86,6 +86,15 @@ fn content(entry: &Value) -> Option<String> {
 /// The file of the conversation in a running Gemini CLI. It doesn’t say which one that is, so it has to be the one in
 /// this folder that was written to since then, and nobody else’s.
 pub(super) fn conversation_in(process: i32) -> Option<PathBuf> {
+    find_conversation(process, false)
+}
+
+/// The same, but nothing if another Gemini CLI that has quit by now could have written it.
+pub(super) fn certain_conversation_in(process: i32) -> Option<PathBuf> {
+    find_conversation(process, true)
+}
+
+fn find_conversation(process: i32, has_to_be_certain: bool) -> Option<PathBuf> {
     let own = processes::running(process)?;
     let directory = processes::folder(process)?;
     let is_here = |project: &PathBuf| {
@@ -127,14 +136,33 @@ pub(super) fn conversation_in(process: i32) -> Option<PathBuf> {
         files.retain(|(_, file)| started_by(file) == Some(own.started));
         return (files.len() == 1).then(|| files.remove(0).1);
     }
+    if has_to_be_certain {
+        let [(_, file)] = &files[..] else { return None };
+        let is_begun_here = begun(file).is_some_and(|begun| (own.started..own.started + STARTING).contains(&begun));
+        let is_resumed = || Some(id_in(file)? == resumed_id(&processes::arguments(process)?)?);
+        if !is_begun_here && is_resumed() != Some(true) {
+            return None;
+        }
+    }
     files.into_iter().max().map(|(_, file)| file)
 }
 
 /// The command that goes on with what the Gemini CLI with this process number is doing.
 pub(super) fn continue_command(process: i32) -> Option<String> {
-    let start = part(&mut File::open(conversation_in(process)?).ok()?, 0, START)?;
-    let id = text(&entries(&start).next()?, "sessionId").filter(|id| is_id(id))?;
-    Some(format!("{RESUME_COMMAND} {id}"))
+    Some(format!("{RESUME_COMMAND} {}", id_in(&conversation_in(process)?)?))
+}
+
+fn id_in(file: &Path) -> Option<String> {
+    let start = part(&mut File::open(file).ok()?, 0, START)?;
+    text(&entries(&start).next()?, "sessionId").filter(|id| is_id(id))
+}
+
+/// The conversation that Gemini CLI was started with. It can also be given a number or `latest`, which say less.
+fn resumed_id(arguments: &[String]) -> Option<String> {
+    let place = arguments.iter().position(|argument| argument == "--resume" || argument == "-r");
+    let next = place.and_then(|place| arguments.get(place + 1)).map(String::as_str);
+    let id = next.or_else(|| arguments.iter().find_map(|argument| argument.strip_prefix("--resume=")))?;
+    is_id(id).then(|| id.into())
 }
 
 /// When a conversation was begun, in seconds since 1970.

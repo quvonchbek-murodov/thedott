@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{Builder, Reader, Turn, clean};
+use super::{Builder, Reader, Turn};
 use crate::services::agent_sessions::codex::{answer, is_type, item, request};
 use crate::services::agent_sessions::text;
 use crate::services::shell_integration::quoted;
@@ -28,7 +28,7 @@ impl Reader for CodexReader {
         }
         let images = images(event);
         if let Some(request) = request(event).or_else(|| (images > 0).then(String::new)) {
-            return recap.begin(Turn { request: clean(&request), images, ..Turn::default() }, time);
+            return recap.begin(&request, Turn { images, ..Turn::default() }, time);
         }
         let is_over = is_type(event, "task_complete") || is_type(event, "turn_complete");
         let is_interrupted = is_type(event, "turn_aborted");
@@ -38,11 +38,11 @@ impl Reader for CodexReader {
             return;
         }
         recap.work(time);
+        if let Some(answer) = answer {
+            recap.say(&answer, None, time);
+        }
         let Some(turn) = recap.turn() else { return };
         turn.is_interrupted |= is_interrupted;
-        if let Some(answer) = answer {
-            turn.answer = clean(&answer);
-        }
         changes.into_iter().flatten().for_each(|(path, _)| turn.add_file(path));
         if let Some(command) = command.filter(|command| !is_declined(command)) {
             turn.add_command(command.get("command").and_then(command_in));

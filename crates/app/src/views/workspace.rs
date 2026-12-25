@@ -1,5 +1,6 @@
 mod agents;
 mod attempts;
+mod conversation;
 mod delivery;
 mod dialogs;
 mod notice;
@@ -602,6 +603,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_agent_task))
             .on_action(cx.listener(Self::show_session_search))
             .on_action(cx.listener(Self::show_recap))
+            .on_action(cx.listener(Self::show_conversation_search))
+            .on_action(cx.listener(Self::copy_last_answer))
             .on_action(cx.listener(Self::show_check))
             .on_action(cx.listener(Self::show_pipeline))
             .on_action(cx.listener(Self::show_plan))

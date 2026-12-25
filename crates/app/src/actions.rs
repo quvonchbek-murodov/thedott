@@ -37,6 +37,7 @@ actions!(
         CompareAttempts,
         ResumeSession,
         ShowRecap,
+        SearchConversation,
         ShowUsage,
         ShowAgentSetup,
         ShowWorktrees,
@@ -56,6 +57,7 @@ actions!(
         NextCommand,
         GoToLatestOutput,
         CopyLastOutput,
+        CopyLastAnswer,
         FilterOutput,
         ClearTerminal, //
         Minimize,

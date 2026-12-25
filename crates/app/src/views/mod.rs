@@ -5,6 +5,7 @@ mod check_dialog;
 mod cluster_pane;
 mod command_search;
 mod compare_dialog;
+mod conversation_search;
 mod docker_pane;
 mod editor_pane;
 mod file_search;

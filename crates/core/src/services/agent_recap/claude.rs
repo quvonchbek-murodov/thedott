@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::{Builder, Question, Reader, Turn, clean};
 use crate::services::agent_sessions::text;
+use crate::services::plain_text::is_hidden;
 
 #[derive(Default)]
 pub(super) struct ClaudeReader {
@@ -11,6 +12,8 @@ pub(super) struct ClaudeReader {
     asked: HashMap<String, Value>,
     /// The message that the last answer is from.
     message: Option<String>,
+    /// The parts of that message.
+    said: HashSet<String>,
 }
 
 impl Reader for ClaudeReader {
@@ -30,8 +33,8 @@ impl Reader for ClaudeReader {
                     if let Some(turn) = recap.turn() {
                         turn.is_interrupted = true;
                     }
-                } else if let Some(turn) = request(entry, content) {
-                    self.begin(recap, turn, time);
+                } else if let Some((request, turn)) = request(entry, content) {
+                    self.begin(recap, &request, turn, time);
                 } else {
                     // Such a note can wake Claude up long after it was done.
                     recap.pause(time);
@@ -43,8 +46,8 @@ impl Reader for ClaudeReader {
                     text(attachment, "type").as_deref() == Some("queued_command")
                         && text(attachment, "commandMode").is_none_or(|mode| mode == "prompt")
                 });
-                if let Some(turn) = queued.and_then(|queued| request(queued, queued.get("prompt")?)) {
-                    self.begin(recap, turn, time);
+                if let Some((request, turn)) = queued.and_then(|queued| request(queued, queued.get("prompt")?)) {
+                    self.begin(recap, &request, turn, time);
                 }
             }
             Some("assistant") => {
@@ -58,10 +61,10 @@ impl Reader for ClaudeReader {
 }
 
 impl ClaudeReader {
-    fn begin(&mut self, recap: &mut Builder, turn: Turn, time: Option<i64>) {
+    fn begin(&mut self, recap: &mut Builder, request: &str, turn: Turn, time: Option<i64>) {
         self.asked.clear();
         self.message = None;
-        recap.begin(turn, time);
+        recap.begin(request, turn, time);
     }
 
     fn answer(&mut self, recap: &mut Builder, message: &Value, time: Option<i64>) {
@@ -70,21 +73,26 @@ impl ClaudeReader {
             return;
         }
         recap.work(time);
-        let Some(turn) = recap.turn() else { return };
         let Some(content) = message.get("content") else { return };
-        let said = clean(&texts(content).join("\n\n"));
-        if !said.is_empty() {
+        let mut parts_said = texts(content);
+        parts_said.retain(|part| !part.chars().all(|c| c.is_whitespace() || is_hidden(c)));
+        if !parts_said.is_empty() {
             let id = text(message, "id");
             // The parts of a message are on lines of their own.
-            if id.is_some() && self.message == id {
-                if !turn.answer.contains(&said) {
-                    turn.answer = format!("{}\n\n{said}", turn.answer);
-                }
-            } else {
-                turn.answer = said;
+            let is_same = id.is_some() && self.message == id;
+            if !is_same {
+                self.said.clear();
+            }
+            parts_said.retain(|part| self.said.insert(part.clone()));
+            let said = parts_said.join("\n\n");
+            if !is_same {
+                recap.say(&said, None, time);
+            } else if !said.is_empty() {
+                recap.say_more(&said);
             }
             self.message = id;
         }
+        let Some(turn) = recap.turn() else { return };
         for tool in parts(content, "tool_use") {
             let Some(id) = text(tool, "id") else { continue };
             // A line that is written again says nothing new.
@@ -141,19 +149,19 @@ impl ClaudeReader {
     }
 }
 
-/// What the user asked, or `None` if Claude Code or another agent wrote it.
-fn request(source: &Value, content: &Value) -> Option<Turn> {
+/// What the user asked and a turn for it, or `None` if Claude Code or another agent wrote it.
+fn request(source: &Value, content: &Value) -> Option<(String, Turn)> {
     let origin = source.get("origin").and_then(|origin| text(origin, "kind"));
     if is_set(source, "isMeta") || origin.is_some_and(|origin| origin != "human") {
         return None;
     }
     let texts = texts(content);
     if let Some(command) = texts.iter().find_map(|text| command(text)) {
-        return Some(Turn { request: clean(&command), is_command: true, ..Turn::default() });
+        return Some((command, Turn { is_command: true, ..Turn::default() }));
     }
     let own: Vec<_> = texts.into_iter().filter(|text| !is_note(text)).collect();
-    let (request, images) = (clean(&own.join("\n")), parts(content, "image").count());
-    (!request.is_empty() || images > 0).then(|| Turn { request, images, ..Turn::default() })
+    let (request, images) = (own.join("\n"), parts(content, "image").count());
+    (!clean(&request).is_empty() || images > 0).then(|| (request, Turn { images, ..Turn::default() }))
 }
 
 /// A command of Claude Code as it was typed.

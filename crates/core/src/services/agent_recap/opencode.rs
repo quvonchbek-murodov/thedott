@@ -1,11 +1,19 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
-use super::{Builder, LONGEST_TEXT, Question, Recap, TURNS, Turn, clean};
+use super::{Builder, LONGEST_TEXT, Question, TURNS, Turn, clean};
 use crate::services::agent_sessions::opencode::Place;
 use crate::services::agent_sessions::text;
+use crate::services::plain_text::cut;
+
+/// The most that is taken from the database at once.
+const LONGEST_REPLY: u64 = 64 * 1024 * 1024;
+/// How many requests the messages go back. Fewer if that is too much.
+const REQUESTS: [usize; 4] = [1000, 100, 10, 1];
+/// How many letters of a message are kept, which is longer than any that an agent writes.
+const LONGEST_MESSAGE: usize = 1_000_000;
 
 /// The messages from the last requests on, without what the user has undone: `packages/schema/src/session-message.ts`,
 /// as of version 2.6.
@@ -44,26 +52,37 @@ const IN_TABLE: &str = "FROM session_part AS part JOIN shown AS message ON messa
     WHERE part.session_id = '{id}' AND part.type IN ('text', 'tool') AND json_valid(part.data);";
 
 /// What was said and done in a conversation, or `None` if it was cancelled or can’t be read.
-pub(super) fn read(place: &Place, is_cancelled: &AtomicBool) -> Option<Recap> {
+pub(super) fn read(place: &Place, mut builder: Builder, is_cancelled: &AtomicBool) -> Option<Builder> {
+    let (requests, letters) =
+        if builder.keeps_messages { (&REQUESTS[..], LONGEST_MESSAGE) } else { (&[TURNS][..], LONGEST_TEXT) };
+    let (most, mut entries) =
+        requests.iter().find_map(|most| Some((*most, entries(place, *most, letters, is_cancelled)?)))?;
+    entries.sort_by_key(|entry| (number(entry, "seq"), number(entry, "place")));
+    let asked = entries.iter().filter(|entry| text(entry, "type").as_deref() == Some("user")).count();
+    builder.is_start_missing = asked > most;
+    for entry in &entries {
+        add(&mut builder, entry);
+    }
+    Some(builder)
+}
+
+/// What the database tells from the last requests on, or `None` if that is too much, or it was cancelled.
+fn entries(place: &Place, most: usize, letters: usize, is_cancelled: &AtomicBool) -> Option<Vec<Value>> {
     let part = |data: &str, place: &str| PART.replace("{part}", data).replace("{place}", place);
     let (in_message, in_table) = (part("part.value", "part.key"), part("part.data", "part.ordinal"));
     let question = format!("{SHOWN}{MESSAGES}{SHOWN}{in_message}{IN_MESSAGE}{SHOWN}{in_table}{IN_TABLE}")
-        .replace("{most}", &(TURNS + 1).to_string())
         // One more, so that it can be told whether there was more.
-        .replace("{letters}", &(LONGEST_TEXT + 1).to_string());
+        .replace("{most}", &(most + 1).to_string())
+        .replace("{letters}", &(letters + 1).to_string());
+    let mut rows = BufReader::new(place.ask(&question)?.take(LONGEST_REPLY));
     let mut entries = Vec::new();
-    for row in BufReader::new(place.ask(&question)?).lines().map_while(Result::ok) {
+    for row in rows.by_ref().lines().map_while(Result::ok) {
         if is_cancelled.load(Ordering::Relaxed) {
             return None;
         }
         entries.extend(serde_json::from_str::<Value>(&row));
     }
-    entries.sort_by_key(|entry| (number(entry, "seq"), number(entry, "place")));
-    let mut builder = Builder { recap: Recap::default(), last: None };
-    for entry in &entries {
-        add(&mut builder, entry);
-    }
-    Some(builder.recap)
+    (rows.into_inner().limit() > 0).then_some(entries)
 }
 
 fn number(entry: &Value, key: &str) -> Option<i64> {
@@ -80,8 +99,8 @@ fn add(recap: &mut Builder, entry: &Value) {
     let kind = text(entry, "type").unwrap_or_default();
     if kind == "user" {
         let images = entry.get("images").and_then(Value::as_u64).and_then(|count| count.try_into().ok()).unwrap_or(0);
-        let request = clean(&text(entry, "text").unwrap_or_default());
-        recap.begin(Turn { request, images, ..Turn::default() }, time);
+        let request = cut(&text(entry, "text").unwrap_or_default(), LONGEST_MESSAGE);
+        recap.begin(&request, Turn { images, ..Turn::default() }, time);
         return;
     }
     if kind == "assistant" || kind == "idle" {
@@ -93,11 +112,13 @@ fn add(recap: &mut Builder, entry: &Value) {
         recap.work(seconds(entry, "begun"));
         recap.pause(time);
     }
+    if kind == "text"
+        && let Some(said) = text(entry, "text")
+    {
+        recap.say(&cut(&said, LONGEST_MESSAGE), None, time.or_else(|| seconds(entry, "begun")));
+    }
     let Some(turn) = recap.turn() else { return };
     match kind.as_str() {
-        "text" => {
-            turn.answer = text(entry, "text").map_or_else(|| std::mem::take(&mut turn.answer), |said| clean(&said))
-        }
         "idle" => turn.is_interrupted = text(entry, "outcome").as_deref() == Some("interrupted"),
         "tool" if text(entry, "status").as_deref() == Some("completed") => add_call(turn, entry),
         _ => {}

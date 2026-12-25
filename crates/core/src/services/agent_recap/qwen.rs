@@ -21,11 +21,11 @@ impl Reader for QwenReader {
     fn add(&mut self, recap: &mut Builder, entry: &Value, time: Option<i64>) {
         if let Some(request) = request(entry) {
             self.turns += 1;
-            recap.begin(Turn { request: clean(&request), images: images(entry), ..Turn::default() }, time);
+            recap.begin(&request, Turn { images: images(entry), ..Turn::default() }, time);
         } else if is_type(entry, "assistant") {
             recap.work(time);
-            if let (Some(turn), Some(answer)) = (recap.turn(), answer(entry)) {
-                turn.answer = clean(&answer);
+            if let Some(answer) = answer(entry) {
+                recap.say(&answer, None, time);
             }
             for call in parts(entry).filter_map(|part| part.get("functionCall")) {
                 self.calls.extend(text(call, "id").map(|id| (id, call.clone())));
@@ -46,9 +46,12 @@ impl Reader for QwenReader {
         } else if is_type(entry, "system") && text(entry, "subtype").as_deref() == Some("rewind") {
             // The user went back to just after the entry that this one follows. If that wasn’t read, it was before all
             // of the turns.
-            let place = text(entry, "parentUuid").and_then(|id| self.places.get(&id).copied()).unwrap_or(0);
-            recap.take_back(self.turns - place);
-            self.turns = place;
+            let place = text(entry, "parentUuid").and_then(|id| self.places.get(&id).copied());
+            match place {
+                Some(place) => recap.take_back(self.turns - place),
+                None => recap.forget(),
+            }
+            self.turns = place.unwrap_or(0);
         }
         self.places.extend(text(entry, "uuid").map(|id| (id, self.turns)));
     }

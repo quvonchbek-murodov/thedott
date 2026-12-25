@@ -298,12 +298,13 @@ impl Log {
         &self.conditions
     }
 
-    /// Shows only messages with this value of the field that is counted.
-    pub fn require(&mut self, value: String, cx: &mut Context<Self>) {
-        if let Some((name, _)) = self.counted.take() {
-            self.conditions.push((name, value));
-            self.choose(cx);
+    /// Shows only messages that have this value in the field of this name.
+    pub fn require(&mut self, condition: (String, String), cx: &mut Context<Self>) {
+        self.counted = None;
+        if !self.conditions.contains(&condition) {
+            self.conditions.push(condition);
         }
+        self.choose(cx);
     }
 
     pub fn drop_condition(&mut self, index: usize, cx: &mut Context<Self>) {

@@ -70,12 +70,14 @@ static KLOG: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^([IWEF])\d{4} (\d\d:\d\d:\d\d(?:\.\d{1,3})?)\d*\s+\d+ ([^\]\s]+)\] (.*)$"));
 static PAIR: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)"#));
 /// How web servers write: `203.0.113.5 - - [24/Dec/2026:13:05:01 +0100] "GET /cart?id=1 HTTP/1.1" 200 512 "…" "curl/8"`.
+/// Some put the name of the site before it, and what was asked for can be anything.
 static ACCESS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r#"^(\S+) \S+ (.+?) \[\d\d/[A-Z][a-z]{2}/\d{4}:(\d\d:\d\d:\d\d) [+-]\d{4}\] "([A-Z]+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "((?:[^"\\]|\\.)*)")?"#,
+        r#"^(?:(\S+:\d+) )?(\S+) \S+ (\S.*?) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ](\d\d:\d\d:\d\d)(?: [+-]\d{4})?\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "([^"]*)" "((?:[^"\\]|\\.)*)")?"#,
     )
 });
-static HTTP_STATUS: LazyLock<Regex> = LazyLock::new(|| pattern(r#"HTTP/[\d.]+" (\d)\d\d\b"#));
+/// A request as many frameworks write it: `"GET /cart HTTP/1.1" 200`.
+static REQUEST: LazyLock<Regex> = LazyLock::new(|| pattern(r#""([A-Z]+) (\S+) HTTP/[\d.]+" (\d{3})\b"#));
 static VARYING: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b|\b0x[0-9a-fA-F]+\b|\b[0-9a-f]{12,}\b|\d+(?:[.:]\d+)*",
@@ -203,6 +205,10 @@ fn understand(line: &str) -> Entry {
     if !is_structured {
         entry.message = rest.into();
         entry.level = level_of_text(rest);
+        if let Some(parts) = REQUEST.captures(rest) {
+            let fields = [("method", &parts[1]), ("path", path_of(&parts[2])), ("status", &parts[3])];
+            entry.fields = fields.map(|(name, value)| (name.into(), value.into())).into();
+        }
     }
     if entry.message.is_empty() {
         entry.message = rest.into();
@@ -213,17 +219,28 @@ fn understand(line: &str) -> Entry {
 fn read_access(text: &str, entry: &mut Entry) -> bool {
     let Some(parts) = ACCESS.captures(text) else { return false };
     let part = |index: usize| parts.get(index).map_or("", |part| part.as_str());
-    let (method, target, status) = (part(4), part(5), part(6));
-    // What is asked for with it differs each time, and would hide which page it is.
-    let path = target.split('?').next().unwrap_or_default();
-    entry.time = Some(part(3).into());
-    entry.level = level_of_status(&status[..1]);
-    entry.message = format!("{status} {method} {target}");
-    let fields = [("client", part(1)), ("user", part(2)), ("method", method), ("path", path), ("status", status)];
-    let fields = fields.into_iter().chain([("size", part(7)), ("referrer", part(8)), ("agent", part(9))]);
+    let (request, status) = (part(5), part(6));
+    let mut words = request.split(' ');
+    // Scanners and broken clients send something else.
+    let (method, target) = match (words.next(), words.next()) {
+        (Some(method), Some(target)) if method.chars().all(|c| c.is_ascii_uppercase()) => (method, target),
+        _ => ("", ""),
+    };
+    entry.time = Some(part(4).into());
+    entry.level = level_of_status(status);
+    entry.message =
+        if method.is_empty() { format!("{status} {request}") } else { format!("{status} {method} {target}") };
+    let fields = [("host", part(1)), ("client", part(2)), ("user", part(3)), ("method", method)];
+    let fields = fields.into_iter().chain([("path", path_of(target)), ("status", status), ("size", part(7))]);
+    let fields = fields.chain([("referrer", part(8)), ("agent", part(9))]);
     let fields = fields.filter(|(_, value)| !value.is_empty() && *value != "-");
     entry.fields = fields.map(|(name, value)| (name.into(), value.into())).collect();
     true
+}
+
+/// What is asked for with it differs each time, and would hide which page it is.
+fn path_of(target: &str) -> &str {
+    target.split('?').next().unwrap_or_default()
 }
 
 fn read_json(text: &str, entry: &mut Entry) -> bool {
@@ -232,14 +249,23 @@ fn read_json(text: &str, entry: &mut Entry) -> bool {
     }
     let Ok(Value::Object(object)) = serde_json::from_str(text) else { return false };
     for (key, value) in object {
-        let value = match value {
-            Value::String(text) => text,
-            Value::Null => continue,
-            other => other.to_string(),
-        };
-        set(entry, key, value);
+        match value {
+            // Many put what belongs to a request together.
+            Value::Object(parts) => {
+                parts.into_iter().for_each(|(part, value)| set_json(entry, format!("{key}.{part}"), value));
+            }
+            value => set_json(entry, key, value),
+        }
     }
     true
+}
+
+fn set_json(entry: &mut Entry, key: String, value: Value) {
+    match value {
+        Value::String(text) => set(entry, key, text),
+        Value::Null => {}
+        other => set(entry, key, other.to_string()),
+    }
 }
 
 fn read_pairs(text: &str, entry: &mut Entry) -> bool {
@@ -317,11 +343,10 @@ fn level_named(name: &str) -> Option<Level> {
     }
 }
 
-/// Of the first digit.
-fn level_of_status(digit: &str) -> Option<Level> {
-    Some(match digit {
-        "5" => Level::Error,
-        "4" => Level::Warning,
+fn level_of_status(status: &str) -> Option<Level> {
+    Some(match status.as_bytes().first() {
+        Some(b'5') => Level::Error,
+        Some(b'4') => Level::Warning,
         _ => Level::Info,
     })
 }
@@ -330,8 +355,8 @@ fn level_of_text(text: &str) -> Option<Level> {
     if text.starts_with("panic: ") || text.starts_with("Traceback ") {
         return Some(Level::Error);
     }
-    if let Some(status) = HTTP_STATUS.captures(text) {
-        return level_of_status(&status[1]);
+    if let Some(status) = REQUEST.captures(text) {
+        return level_of_status(&status[3]);
     }
     text.split_whitespace().take(LEVEL_WORDS).find_map(|word| {
         let name = word.trim_matches(|character: char| !character.is_alphanumeric());
@@ -416,11 +441,14 @@ pub fn values(entries: &[Entry], chosen: impl Iterator<Item = usize>, name: &str
 }
 
 /// When each message came, in seconds since the start of the first day. Logs only tell the time of the day here, so one
-/// that is much earlier than the one before is from the next day.
+/// that is much earlier than the one before is from the next day. Afterwards, late ones from the day before may follow.
 pub fn moments(entries: &[Entry]) -> Vec<Option<u32>> {
     let (mut day, mut last) = (0, 0);
     let moments = entries.iter().map(|entry| {
         let second = entry.second()?;
+        if second > last + DAY / 2 && day > 0 {
+            return Some(day - DAY + second);
+        }
         if second + DAY / 2 < last {
             day += DAY;
         }

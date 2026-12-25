@@ -179,7 +179,7 @@ impl LogPane {
             let is_left_out = period.is_some_and(|(from, to)| part.1 <= from || to <= part.0);
             let errors_text = if *errors > 0 { format!(", {errors} of them errors") } else { String::new() };
             let tooltip = format!("{all} from {} to {}{errors_text}", clock(part.0), clock(part.1));
-            let log = self.log.clone();
+            let (log, is_empty) = (self.log.clone(), *all == 0);
             div()
                 .id(("log-step", index))
                 .h_full()
@@ -193,7 +193,7 @@ impl LogPane {
                 .when(*errors > 0, |bar| bar.child(div().h(height(*errors)).bg(danger)))
                 .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                 .on_click(move |_, _, cx| {
-                    let period = (period != Some(part)).then_some(part);
+                    let period = (period != Some(part) && !is_empty).then_some(part);
                     log.update(cx, |log, cx| log.set_period(period, cx));
                 })
         });
@@ -209,11 +209,11 @@ impl LogPane {
     }
 
     /// How often each value of a field comes. Clicking one shows its messages.
-    fn values(&self, values: &[(String, usize)], cx: &App) -> impl IntoElement + use<> {
+    fn values(&self, name: &str, values: &[(String, usize)], cx: &App) -> impl IntoElement + use<> {
         let most = values.first().map_or(1, |(_, count)| *count);
         let hover = cx.theme().list_hover;
         let rows = values.iter().take(MOST_VALUES).enumerate().map(|(index, (value, count))| {
-            let (log, chosen) = (self.log.clone(), value.clone());
+            let (log, chosen) = (self.log.clone(), (name.to_string(), value.clone()));
             let part = *count as f32 / most as f32;
             let shown = if value.is_empty() { "(empty)".into() } else { without_disguises(value) };
             div()
@@ -284,7 +284,8 @@ impl RenderOnce for LogPane {
         self.log.update(cx, |log, cx| log.drawn(cx));
         let log = self.log.read(cx);
         let is_empty = log.counts().0 == 0;
-        let values = log.counted().filter(|_| !is_empty).map(|(_, values)| self.values(values, cx).into_any_element());
+        let values =
+            log.counted().filter(|_| !is_empty).map(|(name, values)| self.values(name, values, cx).into_any_element());
         let rows = {
             let log = self.log.clone();
             move |index: usize, _: &mut Window, cx: &mut App| row(&log, index, cx)
@@ -352,15 +353,26 @@ fn row(log: &Entity<Log>, index: usize, cx: &App) -> AnyElement {
                 count => format!("+{count} lines"),
             })
         }));
-    div().w_full().child(line).children(is_opened.then(|| details(entry, cx))).into_any_element()
+    div()
+        .w_full()
+        .child(line)
+        .children(is_opened.then(|| div().id(("log-details", index)).child(details(entry, log, cx))))
+        .into_any_element()
 }
 
-fn details(entry: &Entry, cx: &App) -> impl IntoElement + use<> {
+fn details(entry: &Entry, log: &Entity<Log>, cx: &App) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
-    let fields = entry.fields.iter().map(|(name, value)| {
+    let hover = cx.theme().list_hover;
+    let fields = entry.fields.iter().enumerate().map(|(index, (name, value))| {
+        let (log, condition) = (log.clone(), (name.clone(), value.clone()));
         div()
+            .id(("log-field", index))
             .flex()
             .gap_3()
+            .rounded(px(4.0))
+            .hover(|row| row.bg(hover))
+            .tooltip(|window, cx| Tooltip::new("Show only messages with this").build(window, cx))
+            .on_click(move |_, _, cx| log.update(cx, |log, cx| log.require(condition.clone(), cx)))
             .child(div().w(px(140.0)).flex_none().truncate().text_color(muted).child(name.clone()))
             .child(div().flex_1().min_w_0().child(value.clone()))
     });
@@ -380,13 +392,14 @@ fn details(entry: &Entry, cx: &App) -> impl IntoElement + use<> {
                 .flex()
                 .flex_col()
                 .gap_0p5()
+                // The fields of JSON are all there is. Elsewhere, something can stand between or after them.
+                .children((!entry.text.ends_with('}')).then(|| div().child(entry.text.clone())))
                 .children(fields)
                 .children(entry.more.iter().take(MOST_LINES).map(|line| div().child(line.clone())))
                 .children((entry.more.len() > MOST_LINES).then(|| {
                     let left_out = entry.more.len() - MOST_LINES;
                     div().text_color(muted).child(format!("{left_out} more lines. Copy gets all of them."))
-                }))
-                .children((entry.fields.is_empty() && entry.more.is_empty()).then(|| div().child(entry.text.clone()))),
+                })),
         )
         .child(icon_button("copy-entry", IconName::Copy, "Copy").on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));

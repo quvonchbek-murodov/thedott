@@ -62,12 +62,13 @@ impl Session {
             TerminalViewEvent::Risky { command, risk } => self.confirm_risk(command.clone(), risk, window, cx),
             TerminalViewEvent::Exited { status, command } => {
                 // An agent on a server ends with the connection.
-                let agent = command.as_deref().and_then(coding_agents::agent_in);
+                let command = command.as_deref().unwrap_or_default();
+                let agent = coding_agents::agent_in(command);
                 if agent.is_some() {
                     self.pause_queue();
                 }
-                if let Some(command) = agent.and_then(|agent| agent.resume_command) {
-                    self.proposed_command = Some(command.into());
+                if let Some(own) = agent.and_then(|agent| agent.resume_command) {
+                    self.proposed_command = Some(coding_agents::as_started(command, own));
                 }
                 self.ended(*status, window, cx);
                 // A closed local shell has nothing left to show; a server tab stays so the user can reconnect.

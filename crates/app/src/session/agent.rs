@@ -252,7 +252,8 @@ impl Session {
     /// The command that goes on with what the running agent was doing.
     pub(super) fn resume_command(&self, cx: &App) -> Option<String> {
         let terminal = self.terminal.read(cx);
-        let agent = coding_agents::agent_in(terminal.running_command()?)?;
+        let command = terminal.running_command()?;
+        let agent = coding_agents::agent_in(command)?;
         // Several may be at work in the same folder, so the agent is asked for the very same conversation.
         let reported = || Some(self.reported_resume(cx)?.text(self.local_directory.as_deref()));
         let kept = || {
@@ -262,7 +263,8 @@ impl Session {
             let found = self.continue_command.as_ref().filter(|(process, _)| *process == front);
             quick().or_else(|| found.map(|(_, command)| command.clone()))
         };
-        reported().or_else(kept).or_else(|| agent.resume_command.map(String::from))
+        let own = || kept().or_else(|| agent.resume_command.map(String::from));
+        reported().or_else(|| Some(coding_agents::as_started(command, &own()?)))
     }
 
     /// The files around the shell, or `None` while there is no access to them.

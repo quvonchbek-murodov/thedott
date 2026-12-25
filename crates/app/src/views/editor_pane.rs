@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::input::{Editor, EditorState, Enter};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -106,6 +106,7 @@ impl RenderOnce for EditorPane {
         let document = self.document.read(cx);
         let editor =
             |state: &Entity<EditorState>| Editor::new(state).h(relative(1.0)).appearance(false).bordered(false);
+        let document_editor = document.editor.clone();
         let content = match (document.picture.clone(), &document.changes, &document.reading) {
             (Some(picture), ..) => {
                 let muted = cx.theme().muted_foreground;
@@ -143,7 +144,18 @@ impl RenderOnce for EditorPane {
                 .size_full()
                 .child(Runbook::new(self.session.clone(), reading.clone()))
                 .into_any_element(),
-            (None, None, None) => editor(&document.editor).into_any_element(),
+            (None, None, None) => {
+                let document = self.document.clone();
+                div()
+                    .size_full()
+                    .capture_action(move |key: &Enter, window, cx| {
+                        if !key.secondary && document.update(cx, |document, cx| document.break_line(window, cx)) {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(editor(&document_editor))
+                    .into_any_element()
+            }
         };
         let position = match document.picture {
             Some(_) => format!("{} KB", document.info.size.div_ceil(1024)),

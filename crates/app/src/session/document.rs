@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use futures::lock::Mutex;
-use gpui_kit::component::input::{EditorState, InputEvent, Position};
+use gpui_kit::component::input::{EditorState, InputEvent, Position, RopeExt};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -288,6 +288,35 @@ impl Document {
             }
         }
         cx.notify();
+    }
+
+    /// Moves the text after the cursor to a line of its own, with the indentation it had. The editor itself would take the
+    /// indentation of the line below if that is deeper, which changes what a YAML file means. Returns whether it did.
+    pub fn break_line(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The field for searching has the keyboard while it is open.
+        if !self.editor.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.editor.update(cx, |editor, cx| {
+            let (cursor, text) = (editor.cursor(), editor.text());
+            let row = text.offset_to_point(cursor).row;
+            let (start, end) = (text.line_start_offset(row), text.line_end_offset(row));
+            let before = text.slice(start..cursor).to_string();
+            let after = text.slice(cursor..end).to_string();
+            // Around these, the editor knows better.
+            let is_block =
+                before.trim_end().ends_with(['{', '(', '[', ':']) || after.trim().starts_with(['}', ')', ']']);
+            if after.trim().is_empty()
+                || is_block
+                || editor.selections().len() != 1
+                || !editor.selected_range().is_empty()
+            {
+                return false;
+            }
+            let indentation: String = before.chars().take_while(|character| character.is_whitespace()).collect();
+            editor.insert(format!("\n{indentation}"), window, cx);
+            true
+        })
     }
 
     /// The line the cursor is on, counted from 1.

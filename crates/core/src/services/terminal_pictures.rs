@@ -20,7 +20,7 @@ const LARGEST: usize = 200_000_000;
 /// The numbers that are given to pictures without one, far from those that programs choose.
 const FIRST_OWN_ID: u32 = 0x7000_0000;
 
-const BASE64: GeneralPurpose = GeneralPurpose::new(
+pub(super) const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );

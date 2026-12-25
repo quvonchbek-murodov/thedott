@@ -73,6 +73,7 @@ pub mod shared_codex;
 pub mod shell_events;
 pub mod shell_integration;
 pub mod snippet_store;
+mod split_notifications;
 pub mod ssh_command_parser;
 pub mod ssh_config_parser;
 pub mod ssh_connection;

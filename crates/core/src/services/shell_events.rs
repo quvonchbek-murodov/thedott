@@ -1,6 +1,7 @@
 use crate::services::plain_text::without_disguises;
 use crate::services::program_status::{self, StatusReport};
 use crate::services::shell_integration::report_key;
+use crate::services::split_notifications::NotificationReader;
 use crate::services::{terminal_capabilities, terminal_pictures};
 
 /// What the shell reports through its integration script.
@@ -84,7 +85,7 @@ const LIMIT: usize = 64 * 1024;
 const SHORT_LIMIT: usize = 4096;
 
 /// How the reports begin that are taken out of the output.
-const REPORTS: [&str; 6] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]777;"];
+const REPORTS: [&str; 7] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]99;", "\x1b]777;"];
 /// Requests that the terminal library doesn’t know.
 static REQUESTS: [(&[u8], Piece); 6] = [
     (b"\x1b[?996n", Piece::Appearance(AppearanceRequest::Current)),
@@ -102,6 +103,7 @@ const NOTIFICATION_LIMIT: usize = 300;
 #[derive(Default)]
 pub struct ShellScanner {
     held: Vec<u8>,
+    notifications: NotificationReader,
 }
 
 impl ShellScanner {
@@ -162,8 +164,15 @@ impl ShellScanner {
                     let piece = match () {
                         _ if is_picture => Some(Piece::Picture(report)),
                         _ if is_question => Some(Piece::Answer(terminal_capabilities::answer(&report[2..]))),
-                        _ => parse(&report),
+                        _ => match report.strip_prefix("99;") {
+                            Some(part) => self.notifications.read(part),
+                            None => parse(&report),
+                        },
                     };
+                    if matches!(piece, Some(Piece::Event { event: ShellEvent::Prompt { .. }, .. })) {
+                        // Whatever a program has begun, nobody finishes it any more.
+                        self.notifications = NotificationReader::default();
+                    }
                     if let Some(piece) = piece {
                         if !output.is_empty() {
                             pieces.push(Piece::Output(std::mem::take(&mut output)));
@@ -293,7 +302,7 @@ fn parse(report: &str) -> Option<Piece> {
     Some(Piece::Event { event, is_server: scope == "server" })
 }
 
-fn notification(text: &str) -> Option<Piece> {
+pub(super) fn notification(text: &str) -> Option<Piece> {
     let text: String = without_disguises(text).trim().chars().take(NOTIFICATION_LIMIT).collect();
     (!text.is_empty()).then_some(Piece::Notification(text))
 }

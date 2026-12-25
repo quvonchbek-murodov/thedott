@@ -317,6 +317,15 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <section id="new">
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.9.0</h3>
+<ul><li><b>Important:</b> commits from the changes panel no longer leave the repository broken when you leave out some of the changed files. If you committed like this with an earlier version, run <code>git fsck</code> there. If it reports a missing tree and the files are still in the folder, <code>git add -A &amp;&amp; git write-tree</code> can usually bring it back.</li>
+<li>You can quit the app while agents, commands and connections go on, and find everything as you left it. The Dock asks too, instead of ending them.</li>
+<li><kbd>⌥⌘E</kbd> searches the conversation with an agent, and <kbd>⌥⌘C</kbd> copies its last answer as it was written.</li>
+<li>Keys of your choice show or hide the app from any other one.</li>
+<li>After you save the settings of nginx, SSH, Docker Compose and others, a button puts the command that checks and reloads them at the prompt.</li>
+<li>The overview of your Mac shows how much memory each terminal takes up.</li>
+<li>The changes panel works quickly with thousands of files.</li>
+<li>Many fixes for how programs draw, for keys and for colors in the terminal.</li></ul>
 <h3>0.8.1</h3>
 <ul><li>Programs that fill the screen with color, such as <code>mc</code>, are easy to read: backgrounds have deeper colors in the dark look, and text on them has more contrast in both looks.</li>
 <li>Quick open lists the app’s commands before you type.</li>

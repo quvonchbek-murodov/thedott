@@ -53,6 +53,8 @@ const LEAVE_PROGRAM: &[u8] =
 
 /// Nobody tells how a program ended that isn’t a child of the app. For `ssh`, this makes the app look whether the
 /// connection is still there.
+/// Says which terminal this is, also to programs on a server, which don’t get `TERM_PROGRAM`.
+const NAME_REPLY: &str = concat!("\x1bP>|thedott.dev ", env!("CARGO_PKG_VERSION"), "\x1b\\");
 const UNKNOWN_STATUS: u32 = 255;
 
 pub enum EmulatorEvent {
@@ -526,6 +528,7 @@ impl OutputReader {
                 Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
                 Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
                 Piece::Appearance(request) => self.answer_appearance(request),
+                Piece::Name => self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(NAME_REPLY),
                 Piece::Reset => {
                     self.answer_appearance(AppearanceRequest::Follow(false));
                     self.send(EmulatorEvent::Reset);

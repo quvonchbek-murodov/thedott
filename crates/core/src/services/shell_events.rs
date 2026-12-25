@@ -54,6 +54,8 @@ pub enum Piece {
     Notification(String),
     /// A program asks about the dark and the light look.
     Appearance(AppearanceRequest),
+    /// A program asks which terminal this is.
+    Name,
     /// A program has put the terminal back to how it started. The output before this holds the request.
     Reset,
 }
@@ -76,11 +78,14 @@ const LIMIT: usize = 64 * 1024;
 
 /// How the reports begin that are taken out of the output.
 const REPORTS: [&str; 6] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]777;"];
-const APPEARANCE_REQUESTS: [(&[u8], AppearanceRequest); 4] = [
-    (b"\x1b[?996n", AppearanceRequest::Current),
-    (b"\x1b[?2031$p", AppearanceRequest::Support),
-    (b"\x1b[?2031h", AppearanceRequest::Follow(true)),
-    (b"\x1b[?2031l", AppearanceRequest::Follow(false)),
+/// Requests that the terminal library doesn’t know.
+static REQUESTS: [(&[u8], Piece); 6] = [
+    (b"\x1b[?996n", Piece::Appearance(AppearanceRequest::Current)),
+    (b"\x1b[?2031$p", Piece::Appearance(AppearanceRequest::Support)),
+    (b"\x1b[?2031h", Piece::Appearance(AppearanceRequest::Follow(true))),
+    (b"\x1b[?2031l", Piece::Appearance(AppearanceRequest::Follow(false))),
+    (b"\x1b[>q", Piece::Name),
+    (b"\x1b[>0q", Piece::Name),
 ];
 const RESET: &[u8] = b"\x1bc";
 /// Notifications show a line or two.
@@ -109,12 +114,12 @@ impl ShellScanner {
             self.held.push(byte);
             match self.state() {
                 State::Partial => {}
-                State::Appearance(request) => {
+                State::Request(request) => {
                     self.held.clear();
                     if !output.is_empty() {
                         pieces.push(Piece::Output(std::mem::take(&mut output)));
                     }
-                    pieces.push(Piece::Appearance(request));
+                    pieces.push(request);
                 }
                 State::Other => {
                     // An escape may directly follow one that turned out not to be ours.
@@ -150,8 +155,8 @@ impl ShellScanner {
 
     fn state(&self) -> State {
         let held = &self.held;
-        if let Some((sequence, request)) = APPEARANCE_REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
-            return if held.len() == sequence.len() { State::Appearance(*request) } else { State::Partial };
+        if let Some((sequence, request)) = REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
+            return if held.len() == sequence.len() { State::Request(request.clone()) } else { State::Partial };
         }
         let is_ours = REPORTS.iter().any(|prefix| {
             let shared = held.len().min(prefix.len());
@@ -173,7 +178,7 @@ impl ShellScanner {
 enum State {
     Partial,
     Other,
-    Appearance(AppearanceRequest),
+    Request(Piece),
     /// The report ends before this index.
     Complete(usize),
 }

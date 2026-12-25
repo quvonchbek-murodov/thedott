@@ -83,9 +83,44 @@ struct TextStyleKey {
     color: Hsla,
     is_bold: bool,
     is_italic: bool,
-    underline: Option<Hsla>,
-    is_wavy: bool,
+    underline: Option<(Hsla, Underline)>,
     is_struck: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Underline {
+    Single,
+    Double,
+    Wavy,
+    Dotted,
+    Dashed,
+}
+
+impl Underline {
+    fn of(flags: Flags) -> Self {
+        [
+            (Flags::DOUBLE_UNDERLINE, Self::Double),
+            (Flags::UNDERCURL, Self::Wavy),
+            (Flags::DOTTED_UNDERLINE, Self::Dotted),
+            (Flags::DASHED_UNDERLINE, Self::Dashed),
+        ]
+        .into_iter()
+        .find_map(|(flag, underline)| flags.contains(flag).then_some(underline))
+        .unwrap_or(Self::Single)
+    }
+
+    /// The parts of one cell that are drawn, as start and width, and how far below the usual line. They fit those of the
+    /// next cell.
+    fn parts(self, cell: Pixels) -> Vec<(Pixels, Pixels, Pixels)> {
+        let zero = px(0.0);
+        match self {
+            // The text draws these itself.
+            Self::Single | Self::Wavy => Vec::new(),
+            Self::Double => vec![(zero, cell, px(-1.0)), (zero, cell, px(1.0))],
+            Self::Dotted => (0..2).map(|part| (cell * (part as f32 / 2.0), px(1.5), zero)).collect(),
+            Self::Dashed => vec![(cell * 0.2, cell * 0.6, zero)],
+        }
+    }
 }
 
 #[derive(Default)]
@@ -317,13 +352,13 @@ fn draw(
         }
         let is_link = view.hovered_link.as_ref().is_some_and(|link| link.start <= at && at <= link.end);
         let underline = (flags.intersects(Flags::ALL_UNDERLINES) || is_link)
-            .then(|| content_cell.underline_color().map_or(foreground, |color| palette.resolve(color, content.colors)));
+            .then(|| content_cell.underline_color().map_or(foreground, |color| palette.resolve(color, content.colors)))
+            .map(|color| (color, Underline::of(flags)));
         let style = TextStyleKey {
             color: foreground,
             is_bold: flags.contains(Flags::BOLD),
             is_italic: flags.contains(Flags::ITALIC),
             underline,
-            is_wavy: flags.contains(Flags::UNDERCURL),
             is_struck: flags.contains(Flags::STRIKEOUT),
         };
         let character = if content_cell.c.is_control() { ' ' } else { content_cell.c };
@@ -368,32 +403,40 @@ fn draw(
             },
             color: style.color,
             background_color: None,
-            underline: style.underline.map(|color| UnderlineStyle {
-                color: Some(color),
-                thickness: px(1.0),
-                wavy: style.is_wavy,
-            }),
+            underline: style.underline.filter(|(_, kind)| matches!(kind, Underline::Single | Underline::Wavy)).map(
+                |(color, kind)| UnderlineStyle {
+                    color: Some(color),
+                    thickness: px(1.0),
+                    wavy: kind == Underline::Wavy,
+                },
+            ),
             strikethrough: style.is_struck.then(|| StrikethroughStyle { color: Some(style.color), thickness: px(1.0) }),
         };
         text_system.shape_line(text.into(), font_size, &[run], width)
     };
     for run in runs {
         let width = run.is_fixed.then_some(cell.width);
-        drawing.lines.push((run.origin, shape(run.text, run.style, width)));
+        let (origin, length, underline) = (run.origin, run.length, run.style.underline);
+        let line = shape(run.text, run.style, width);
+        if let Some((color, kind)) = underline {
+            // Where the text would have its own line.
+            let y = origin.y + (cell.height + line.ascent - line.descent) / 2.0 + line.descent * 0.618;
+            let columns = if run.is_fixed { length } else { (line.width() / cell.width).round() as usize };
+            for column in 0..columns {
+                let start = origin.x + cell.width * column as f32;
+                drawing.fills.extend(kind.parts(cell.width).into_iter().map(|(x, width, below)| {
+                    fill(Bounds::new(point(start + x, y + below), size(width, px(1.0))), color)
+                }));
+            }
+        }
+        drawing.lines.push((origin, line));
     }
 
     // Cursor
     let cursor_origin = position(content.cursor.point);
     let cursor_width = if cursor_character.1.contains(Flags::WIDE_CHAR) { cell.width * 2.0 } else { cell.width };
     let cursor_bounds = Bounds::new(cursor_origin, size(cursor_width, cell.height));
-    let plain = |color| TextStyleKey {
-        color,
-        is_bold: false,
-        is_italic: false,
-        underline: None,
-        is_wavy: false,
-        is_struck: false,
-    };
+    let plain = |color| TextStyleKey { color, is_bold: false, is_italic: false, underline: None, is_struck: false };
     let is_visible = grid.contains(&cursor_bounds.origin);
     if let Some((rest, free)) = suggestion {
         let mut rest: String = if rest.chars().count() > free {
@@ -411,7 +454,7 @@ fn draw(
     if !view.composing.is_empty() && is_visible {
         let line = shape(
             view.composing.clone(),
-            TextStyleKey { underline: Some(palette.foreground), ..plain(palette.foreground) },
+            TextStyleKey { underline: Some((palette.foreground, Underline::Single)), ..plain(palette.foreground) },
             None,
         );
         let area = Bounds::new(cursor_origin, size(line.width(), cell.height));

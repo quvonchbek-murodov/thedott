@@ -7,6 +7,7 @@ mod notice;
 mod panes;
 mod snippets;
 mod title_bar;
+mod used_space;
 mod worktrees;
 
 use std::sync::Arc;
@@ -626,6 +627,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::show_usage))
             .on_action(cx.listener(Self::show_agent_setup))
             .on_action(cx.listener(Self::show_worktrees))
+            .on_action(cx.listener(Self::show_used_space))
             .on_action(cx.listener(Self::send_selection))
             .on_action(cx.listener(Self::show_queue))
             .on_action(cx.listener(Self::compare_attempts))

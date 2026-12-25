@@ -75,6 +75,7 @@ pub mod text_search;
 pub mod timestamp;
 pub mod tmux;
 pub mod unsaved_changes;
+pub mod used_space;
 pub mod user_tool;
 mod workflow_hints;
 pub mod worktree_ports;

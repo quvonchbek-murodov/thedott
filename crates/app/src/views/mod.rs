@@ -32,6 +32,7 @@ mod sidebar;
 mod snippet_dialog;
 mod snippet_editor;
 mod snippet_search;
+mod space_dialog;
 mod usage_dialog;
 mod workspace;
 mod worktrees_dialog;

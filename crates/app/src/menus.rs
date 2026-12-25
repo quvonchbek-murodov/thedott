@@ -61,6 +61,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::submenu(Menu::new("Go to Terminal").items(terminals)),
             MenuItem::separator(),
             MenuItem::action("Overview", ToggleOverview),
+            MenuItem::action("What Takes Up Space…", ShowUsedSpace),
             MenuItem::action("Docker", ShowDocker),
             MenuItem::action("Cluster", ShowCluster),
             MenuItem::action("Run on Several Hosts…", RunOnHosts),

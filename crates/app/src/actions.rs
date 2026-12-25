@@ -41,6 +41,7 @@ actions!(
         ShowUsage,
         ShowAgentSetup,
         ShowWorktrees,
+        ShowUsedSpace,
         ShowCheck,
         ShowPipeline,
         ReviewPlan,

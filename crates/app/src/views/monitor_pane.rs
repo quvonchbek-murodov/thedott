@@ -105,7 +105,21 @@ impl MonitorPane {
         let processor = meter("Processor", value, detail, cx).child(self.graph(cx));
         let memory = overview.memory.map(|memory| space_meter("Memory".into(), memory, cx));
         let disks = overview.disks.iter().take(MAX_DISKS);
-        let disks = disks.map(|disk| space_meter(format!("Disk {}", disk.path), disk.space, cx));
+        let disks = disks.enumerate().map(|(index, disk)| {
+            let (workspace, path) = (self.workspace.clone(), disk.path.clone());
+            space_meter(format!("Disk {}", disk.path), disk.space, cx)
+                .id(("disk", index))
+                .cursor_pointer()
+                .hover(|meter| meter.opacity(0.7))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("Shows what takes up space").build(window, cx)
+                })
+                .on_click(move |_, window, cx| {
+                    let path = path.clone();
+                    // Fails only if the window has closed.
+                    let _ = workspace.update(cx, |workspace, cx| workspace.show_space_of(Some(path), window, cx));
+                })
+        });
         div().flex_none().flex().flex_wrap().gap_x_6().gap_y_4().child(processor).children(memory).children(disks)
     }
 

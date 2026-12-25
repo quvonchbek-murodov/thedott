@@ -23,9 +23,13 @@ use thedott_core::services::shell_events::{Piece, ShellEvent, ShellScanner};
 
 use super::palette::{Palette, rgb_of};
 
-/// Ends what a program may have left on when it crashed or its connection broke: reports of the mouse, of keys and of the
-/// focus, which the shell would take for typing.
-const AFTER_PROGRAM: &[u8] = b"\x1b[?1004l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+/// Ends what a program may have left on when it crashed or its connection broke: the second screen, reports of the mouse,
+/// of keys and of the focus, which the shell would take for typing, a hidden cursor, long lines that are cut off, scrolling
+/// only part of the screen, and the character set for drawing lines. The cursor is kept in place, because setting the part
+/// that scrolls moves it.
+const AFTER_PROGRAM: &[u8] =
+    b"\x1b[?1049l\x1b[?1004l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[?7h\
+      \x1b7\x1b[r\x1b[?6l\x1b8\x1b[?6l\x0f\x1b(B";
 
 /// Takes back every request of programs to report keys.
 const FORGET_KEY_REPORTS: &[u8] = b"\x1b[<65535u";

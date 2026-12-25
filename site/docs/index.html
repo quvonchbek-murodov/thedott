@@ -258,6 +258,7 @@
 <p><b>Changed in the last 24 hours</b> lists the deployments that got a new version or were restarted, and what differs from the version before: the image, limits, health checks and variables. Variables are named without their values. If a deployment has a problem, its last rollout stands beside it and is also sent to the agent.</p>
 <p>If <b>Argo CD</b> or <b>Flux</b> runs in the cluster, you see which applications, kustomizations and Helm releases differ from git or failed, and why. <b>Look at git now</b> puts the command at the prompt that makes the tool check again. It changes a note on the object, nothing else, but the tool may then apply what is in git.</p>
 <p>If the cluster has a metrics server, you see what each pod uses. Pods that use 90% or more of the memory they may have come first, because Kubernetes ends them when they reach the limit.</p>
+<p><b>Other clusters</b> lists the rest of your kubeconfig. <b>Look for problems</b> asks each of them once with your login and shows what is broken there, and <b>Switch</b> puts the command at the prompt that changes to one. The others are never asked on their own.</p>
 <p>Turn on “Ask before risky commands” for clusters such as production. The question names the cluster.</p>
 <p>It refreshes every 10 seconds or slower while you can see it. After an error it stops until you choose Try again. If your login opens a browser, run a <code>kubectl</code> command in the terminal first. It is made for up to about 2,000 pods at once, so choose a namespace in larger clusters.</p>
 </section>

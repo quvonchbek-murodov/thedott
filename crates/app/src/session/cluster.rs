@@ -1,19 +1,24 @@
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::{Either, select};
+use futures::stream;
 use gpui_kit::*;
 use thedott_core::services::cluster::Cluster;
-use thedott_core::services::kubectl::{Context as ClusterContext, Kubectl};
+use thedott_core::services::kubectl::{Context as ClusterContext, Glance, Kubectl};
 
 use super::{Session, SessionEvent};
 
 const INTERVAL: Duration = Duration::from_secs(10);
 /// A big cluster isn’t kept busy for more than one part in this many of the time.
 const REST: u32 = 5;
+
+/// How many other clusters are looked at together.
+const AT_ONCE: usize = 4;
 
 /// What is looked at. It is only for this view and doesn’t change the kubeconfig.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +39,7 @@ pub struct ClusterMonitor {
     namespaces: Vec<String>,
     /// The one they belong to.
     listed: Option<String>,
+    others: Others,
     error: Option<String>,
     is_looking: bool,
     /// It isn’t asked again after an error until the user wants that.
@@ -46,9 +52,34 @@ pub struct ClusterMonitor {
     _looking: Task<()>,
 }
 
+/// What is known about another cluster.
+pub enum GlanceState {
+    Looking,
+    Found(Glance),
+    Failed(String),
+}
+
+/// The clusters that the shell doesn’t work with at the moment.
+#[derive(Default)]
+struct Others {
+    contexts: Vec<ClusterContext>,
+    is_shown: bool,
+    /// By the names of the contexts.
+    glances: HashMap<String, GlanceState>,
+    is_cancelled: Arc<AtomicBool>,
+    looking: Option<Task<()>>,
+}
+
+impl Drop for Others {
+    fn drop(&mut self) {
+        self.is_cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 /// What a look has found. The namespaces are only listed once for each context.
 struct Found {
     context: Option<ClusterContext>,
+    others: Vec<ClusterContext>,
     cluster: Option<Cluster>,
     namespaces: Option<Vec<String>>,
     error: Option<String>,
@@ -65,6 +96,7 @@ impl ClusterMonitor {
             cluster: None,
             namespaces: Vec::new(),
             listed: None,
+            others: Others::default(),
             error: None,
             is_looking: true,
             is_stopped: false,
@@ -145,6 +177,7 @@ impl ClusterMonitor {
             self.listed = None;
         }
         self.context = found.context;
+        self.others.contexts = found.others;
         // After an error, what was there before is still worth something.
         if found.cluster.is_some() {
             self.cluster = found.cluster;
@@ -182,8 +215,57 @@ impl ClusterMonitor {
             (self.kubectl, self.scope) = (kubectl, Scope::Usual);
             (self.context, self.cluster, self.listed) = (None, None, None);
             self.namespaces.clear();
+            let is_shown = std::mem::take(&mut self.others).is_shown;
+            self.others.is_shown = is_shown;
             self.look_now(cx);
         }
+    }
+
+    pub fn toggle_others(&mut self, cx: &mut Context<Self>) {
+        self.others.is_shown = !self.others.is_shown;
+        cx.notify();
+    }
+
+    /// Looks once for what is broken in the other clusters. That may log in to each of them.
+    pub fn look_at_others(&mut self, cx: &mut Context<Self>) {
+        let contexts = self.others.contexts.clone();
+        self.others.glances = contexts.iter().map(|context| (context.name.clone(), GlanceState::Looking)).collect();
+        let kubectl = Kubectl { is_cancelled: self.others.is_cancelled.clone(), ..self.kubectl.clone() };
+        self.others.looking = Some(cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let glances = contexts.into_iter().map(|context| {
+                let kubectl = kubectl.clone();
+                let glance = async move { (kubectl.glance(&context), context.name) };
+                executor.spawn(glance)
+            });
+            let mut glances = stream::iter(glances).buffer_unordered(AT_ONCE);
+            while let Some((glance, name)) = glances.next().await {
+                let state = glance.map_or_else(|error| GlanceState::Failed(error.to_string()), GlanceState::Found);
+                let updated = this.update(cx, |this, cx| {
+                    this.others.glances.insert(name, state);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    pub fn has_others(&self) -> bool {
+        !self.others.contexts.is_empty()
+    }
+
+    /// The other clusters with what was found there, once the user wants to see them.
+    pub fn others(&self) -> Option<impl Iterator<Item = (&ClusterContext, Option<&GlanceState>)>> {
+        let glances = &self.others.glances;
+        let others = self.others.contexts.iter().map(|context| (context, glances.get(&context.name)));
+        self.others.is_shown.then_some(others)
+    }
+
+    pub fn is_looking_at_others(&self) -> bool {
+        self.others.looking.as_ref().is_some_and(|looking| !looking.is_ready())
     }
 
     pub fn show_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
@@ -237,9 +319,9 @@ impl ClusterMonitor {
 
 /// Reads the kubeconfig each time, because the user may switch to another cluster at any time.
 fn look(kubectl: &Kubectl, scope: &Scope, listed: Option<&str>) -> Found {
-    let mut found = Found { context: None, cluster: None, namespaces: None, error: None };
-    match kubectl.context() {
-        Ok(context) => found.context = context,
+    let mut found = Found { context: None, others: Vec::new(), cluster: None, namespaces: None, error: None };
+    match kubectl.contexts() {
+        Ok(contexts) => (found.context, found.others) = (contexts.current, contexts.others),
         Err(error) => found.error = Some(error.to_string()),
     }
     let Some(current) = &found.context else { return found };

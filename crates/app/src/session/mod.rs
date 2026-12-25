@@ -46,7 +46,7 @@ use thedott_core::services::{
 pub use attempt::Attempt;
 use aws::Aws;
 pub use check::{Check, CheckState};
-pub use cluster::{ClusterMonitor, Scope};
+pub use cluster::{ClusterMonitor, GlanceState, Scope};
 pub use docker::DockerMonitor;
 pub use document::{Document, Reading};
 use documents::OpenRequest;

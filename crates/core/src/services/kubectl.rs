@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -7,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::services::client_certificate::{self, ClientCertificate};
 use crate::services::cluster::{Cluster, PodPage, namespaces};
 use crate::services::cluster_checks;
+use crate::services::cluster_problems::Severity;
 use crate::services::gitops::{self, Extensions};
 use crate::services::plain_text::{one_line, percent_encoded, without_disguises};
 use crate::services::rollouts::Versions;
@@ -197,6 +199,25 @@ impl Context {
     }
 }
 
+/// All that the kubeconfig has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contexts {
+    pub current: Option<Context>,
+    pub others: Vec<Context>,
+}
+
+/// What is wrong in a cluster, for a list of several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+    /// The names of workloads, pods and nodes that don’t work.
+    pub broken: Vec<String>,
+    pub pods: usize,
+    /// Whether there are more pods than were looked at.
+    pub is_cut: bool,
+    /// The only namespace that was looked at, if the user may not see all.
+    pub namespace: Option<String>,
+}
+
 /// Reads from clusters with the `kubectl` of this Mac or a server, as in the user’s shell there. It never changes
 /// anything, and nobody can be asked for a password here.
 #[derive(Clone, Default)]
@@ -210,13 +231,18 @@ pub struct Kubectl {
 impl Kubectl {
     /// The context and namespace that commands use without options. Blocks briefly.
     pub fn context(&self) -> Result<Option<Context>, FileError> {
+        Ok(self.contexts()?.current)
+    }
+
+    /// The current context and all others. Blocks briefly.
+    pub fn contexts(&self) -> Result<Contexts, FileError> {
         let script =
             format!("{}exec kubectl config view -o {} </dev/null\n", self.environment.script(), quoted(CONTEXTS));
         let output =
             script::run_within(self.connection.as_deref(), &script, LIMIT, CONFIG_PATIENCE, &self.is_cancelled);
         let output =
             output.map_err(explained)?.ok_or_else(|| message("kubectl took too long to read its settings."))?;
-        Ok(context(&String::from_utf8_lossy(&output)))
+        Ok(contexts(&String::from_utf8_lossy(&output)))
     }
 
     /// Looks at one namespace or all of them. Blocks until done.
@@ -233,6 +259,53 @@ impl Kubectl {
                 false => format!("Your client certificate for this cluster {expired}. {error}"),
             })
         })
+    }
+
+    /// Looks only for what is broken. Blocks until done.
+    pub fn glance(&self, context: &Context) -> Result<Glance, FileError> {
+        let look = |namespace: Option<&str>| {
+            let within = namespace.map(|name| format!("/namespaces/{name}")).unwrap_or_default();
+            let pods = format!("/api/v1{within}/pods?limit={PAGE}");
+            let nodes = format!("/api/v1/nodes?limit={PAGE}");
+            let output = self.ask(&context.name, &[("pods", pods.clone()), ("nodes", nodes)], PATIENCE)?;
+            let parts = Parts::of(&output);
+            let mut page = PodPage::read(parts.answer("pods")?)?;
+            let mut cluster = Cluster::default();
+            while let Some(next) = page.next.take() {
+                cluster.add_pods(page);
+                page = PodPage::default();
+                let address = format!("{pods}&continue={}", percent_encoded(&next));
+                let rest = (cluster.pod_count() < MAX_PODS)
+                    .then(|| {
+                        PodPage::read(
+                            Parts::of(&self.ask(&context.name, &[("pods", address)], PATIENCE).ok()?)
+                                .answer("pods")
+                                .ok()?,
+                        )
+                        .ok()
+                    })
+                    .flatten();
+                match rest {
+                    Some(rest) => page = rest,
+                    None => cluster.is_cut = true,
+                }
+            }
+            cluster.add_pods(page);
+            cluster.finish(&parts);
+            Ok(cluster)
+        };
+        let usual = context.namespace.as_deref().unwrap_or("default");
+        let (cluster, namespace) = match look(None) {
+            Err(FileError::Message(error)) if error.contains("orbidden") => (look(Some(usual))?, Some(usual.into())),
+            cluster => (cluster?, None),
+        };
+        let nodes = cluster.nodes.iter().filter(|node| !node.problems.is_empty()).map(|node| node.name.clone());
+        let problems = cluster.problems.iter().filter(|problem| problem.severity == Severity::Broken);
+        let mut broken: Vec<_> = nodes.chain(problems.map(|problem| problem.name().to_string())).collect();
+        // One workload can be broken in several ways.
+        let mut seen = HashSet::new();
+        broken.retain(|name| seen.insert(name.clone()));
+        Ok(Glance { broken, pods: cluster.pod_count(), is_cut: cluster.is_cut, namespace })
     }
 
     fn look_within(&self, context: &str, namespace: Option<&str>) -> Result<Cluster, FileError> {
@@ -447,13 +520,21 @@ fn shortened(text: &str) -> String {
 }
 
 /// Reads the name of the current context, and then every context with its namespace.
-fn context(text: &str) -> Option<Context> {
+fn contexts(text: &str) -> Contexts {
     let mut lines = text.lines();
-    // A name that can’t be shown can’t be put into a command either.
-    let name = lines.next().filter(|name| !name.is_empty() && without_disguises(name) == *name)?;
-    let namespace = lines.filter_map(|line| line.rsplit_once('\t')).find(|(other, _)| *other == name);
-    let namespace = namespace.map(|(_, namespace)| namespace).filter(|namespace| is_name(namespace));
-    Some(Context { name: name.into(), namespace: namespace.map(String::from) })
+    let current = lines.next().unwrap_or_default();
+    let context = |name: &str, namespace: Option<&str>| {
+        // A name that can’t be shown can’t be put into a command either.
+        let is_shown = !name.is_empty() && without_disguises(name) == name;
+        let namespace = namespace.filter(|namespace| is_name(namespace)).map(String::from);
+        is_shown.then(|| Context { name: name.into(), namespace })
+    };
+    let all = lines.filter_map(|line| line.rsplit_once('\t'));
+    let (chosen, others): (Vec<_>, Vec<_>) = all.partition(|(name, _)| *name == current);
+    Contexts {
+        current: context(current, chosen.first().map(|(_, namespace)| *namespace)),
+        others: others.into_iter().filter_map(|(name, namespace)| context(name, Some(namespace))).collect(),
+    }
 }
 
 /// Whether this can be the name of something in a cluster, where names are parts of addresses.

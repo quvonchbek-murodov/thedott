@@ -2,7 +2,7 @@ use crate::services::cluster::Workload;
 use crate::services::risky_commands::{
     self, AimedRisk, Target, all_commands, is_chain_certain, is_rehearsal, named, plain_words, value, without_wrappers,
 };
-use crate::services::shell_integration::quoted;
+use crate::services::shell_integration::{quoted, word};
 
 /// Programs that work with the current context, also under the names that many give them.
 const TOOLS: [&str; 18] = [
@@ -32,6 +32,11 @@ pub fn uses_cluster(line: &str) -> bool {
         let name = without_wrappers(words).first().map(|name| name.rsplit('/').next().unwrap_or(name));
         name.is_some_and(|name| TOOLS.contains(&name) || carries_kubectl(name))
     })
+}
+
+/// Makes all terminals with this kubeconfig work with another cluster.
+pub fn switch(context: &str) -> String {
+    format!("kubectl config use-context {}", word(context))
 }
 
 /// All that a line could break in clusters, in the order it would.

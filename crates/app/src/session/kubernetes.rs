@@ -114,6 +114,9 @@ impl Session {
         if cluster_commands::uses_cluster(command) {
             self.shell_mut().uses_cluster = true;
             self.read_context(cx);
+            if let Some(cluster) = &self.cluster {
+                cluster.update(cx, |cluster, cx| cluster.refresh(cx));
+            }
         } else if self.connection.is_some() && is_old {
             self.read_context(cx);
         }

@@ -15,10 +15,12 @@ use thedott_core::services::gitops::DeliveryState;
 use thedott_core::services::rollouts::Rollout;
 
 use super::monitor_pane::{action, row, section, size, small};
-use crate::session::{ClusterMonitor, Scope, Session};
+use crate::session::{ClusterMonitor, GlanceState, Scope, Session};
 use crate::theme;
 use crate::ui::{self, icon_button};
 
+/// Each of them is asked, so this is also for those.
+const MAX_CLUSTERS: usize = 30;
 const MAX_PROBLEMS: usize = 40;
 const MAX_NODES: usize = 20;
 const MAX_FINDINGS: usize = 30;
@@ -72,6 +74,64 @@ impl ClusterPane {
             }))
     }
 
+    fn others_button(&self, cx: &App) -> Option<Button> {
+        let monitor = self.monitor.read(cx);
+        let toggled = self.monitor.clone();
+        monitor.has_others().then(|| {
+            Button::new("other-clusters")
+                .small()
+                .label(if monitor.others().is_some() { "Hide other clusters" } else { "Other clusters" })
+                .on_click(move |_, _, cx| toggled.update(cx, |monitor, cx| monitor.toggle_others(cx)))
+        })
+    }
+
+    /// The other clusters of the kubeconfig, and whether something is broken there.
+    fn others(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let monitor = self.monitor.read(cx);
+        let rows = monitor.others()?.take(MAX_CLUSTERS).enumerate().map(|(index, (context, glance))| {
+            let is_protected = self.session.read(cx).is_context_protected(&context.name, cx);
+            let (color, text) = match glance {
+                None => (cx.theme().muted_foreground, String::new()),
+                Some(GlanceState::Looking) => (cx.theme().muted_foreground, "Looking…".into()),
+                Some(GlanceState::Failed(error)) => (cx.theme().muted_foreground, error.clone()),
+                Some(GlanceState::Found(glance)) if glance.broken.is_empty() => {
+                    let place = glance.namespace.as_ref().map(|name| format!(" in {name}")).unwrap_or_default();
+                    let more = if glance.is_cut { "the first " } else { "" };
+                    let text = format!("Nothing is broken{place}. Looked at {more}{} pods", glance.pods);
+                    (theme::host_color(HostColor::Green, cx), text)
+                }
+                Some(GlanceState::Found(glance)) => (cx.theme().danger, {
+                    let place =
+                        if glance.is_cut { format!(" in the first {} pods", glance.pods) } else { String::new() };
+                    format!("{} broken{place}: {}", glance.broken.len(), glance.broken.join(", "))
+                }),
+            };
+            let tooltip = [context.name.as_str(), &text].into_iter().filter(|text| !text.is_empty());
+            let tooltip = tooltip.collect::<Vec<_>>().join("\n");
+            row(("other-cluster", index), tooltip, cx)
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(220.0))
+                        .truncate()
+                        .when(is_protected, |name| name.text_color(protected_color(cx)))
+                        .child(context.short_name().to_string()),
+                )
+                .child(div().flex_1().min_w_0().truncate().text_size(theme::SMALL_TEXT).text_color(color).child(text))
+                .child(self.command_button(
+                    "Switch",
+                    ("switch-cluster", index),
+                    cluster_commands::switch(&context.name),
+                ))
+        });
+        let looked = self.monitor.clone();
+        let look = action("Look for problems", "look-at-clusters")
+            .disabled(monitor.is_looking_at_others())
+            .tooltip("Asks each of these clusters once, with your login")
+            .on_click(move |_, _, cx| looked.update(cx, |monitor, cx| monitor.look_at_others(cx)));
+        Some(section("Other clusters", Some(look.into_any_element()), cx).flex_none().children(rows))
+    }
+
     /// The namespace to look at, and whether to ask before risky commands.
     fn choices(&self, context: &str, cx: &App) -> impl IntoElement + use<> {
         let is_protected = self.session.read(cx).is_context_protected(context, cx);
@@ -91,6 +151,7 @@ impl ClusterPane {
             .gap_x_4()
             .gap_y_2()
             .child(self.namespace_menu(cx))
+            .children(self.others_button(cx))
             .child(div().flex().items_center().gap_2().child(protect).child("Ask before risky commands"))
     }
 
@@ -528,6 +589,8 @@ impl RenderOnce for ClusterPane {
                 .gap_4()
                 .overflow_y_scroll()
                 .children(context.as_ref().map(|context| self.choices(context, cx)))
+                .when(context.is_none(), |pane| pane.children(self.others_button(cx).map(|button| div().child(button))))
+                .children(self.others(cx))
                 .children(error)
                 .children(cluster.map(|cluster| self.summary(cluster, cx)))
                 .children(notes.collect::<Vec<_>>())

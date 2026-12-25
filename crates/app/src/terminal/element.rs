@@ -452,17 +452,29 @@ fn draw(
     let cursor_bounds = Bounds::new(cursor_origin, size(cursor_width, cell.height));
     let plain = |color| TextStyleKey { color, is_bold: false, is_italic: false, underline: None, is_struck: false };
     let is_visible = grid.contains(&cursor_bounds.origin);
+    let blinks = term.cursor_style().blinking
+        && content.cursor.shape != CursorShape::Hidden
+        && is_visible
+        && is_focused
+        && window.is_window_active()
+        && view.composing.is_empty()
+        && !cx.reduce_motion();
+    let cursor_shape = if blinks && view.is_cursor_hidden() { CursorShape::Hidden } else { content.cursor.shape };
     if let Some((rest, free)) = suggestion {
         let mut rest: String = if rest.chars().count() > free {
             rest.chars().take(free.saturating_sub(1)).chain(['…']).collect()
         } else {
             rest
         };
-        if let Some(first) = rest.chars().next() {
+        let mut origin = cursor_origin;
+        // Only a block covers the first letter and draws it itself.
+        if cursor_shape == CursorShape::Block
+            && let Some(first) = rest.chars().next()
+        {
             cursor_character.0 = first;
             rest.remove(0);
+            origin.x += cell.width;
         }
-        let origin = cursor_origin + point(cell.width, px(0.0));
         drawing.lines.push((origin, shape(rest, plain(palette.foreground.opacity(0.4)), None)));
     }
     if !view.composing.is_empty() && is_visible {
@@ -476,7 +488,7 @@ fn draw(
         drawing.cursor_lines.push((cursor_origin, line));
     } else if is_visible {
         let color = palette.at(NamedColor::Cursor as usize, content.colors);
-        match content.cursor.shape {
+        match cursor_shape {
             CursorShape::Hidden => {}
             CursorShape::Block if is_focused => {
                 drawing.cursor.push(fill(cursor_bounds, color));
@@ -504,6 +516,7 @@ fn draw(
     };
     let history = term.history_size();
     drop(term);
+    view.set_blinking(blinks, cx);
     let mut frame =
         Frame { bounds, grid, cell, display_offset, cursor: cursor_bounds, blocks, hovered_block: None, header: None };
     frame.hovered_block = view.hovered_block(&frame);

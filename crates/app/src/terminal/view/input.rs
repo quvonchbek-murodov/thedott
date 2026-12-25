@@ -107,7 +107,9 @@ impl TerminalView {
     }
 
     /// Tells a program that asked for it whether the user is looking at it. Some agents only send notifications if not.
-    pub fn report_focus(&self, has_focus: bool) {
+    pub fn report_focus(&mut self, has_focus: bool) {
+        // A terminal that is out of sight isn’t drawn, which would end it otherwise.
+        self.blinking = None;
         if let Some(emulator) = &self.emulator
             && emulator.term.lock().mode().contains(TermMode::FOCUS_IN_OUT)
         {
@@ -177,6 +179,7 @@ impl TerminalView {
             cx.emit(TerminalViewEvent::Answered);
         }
         self.awaits_echo = true;
+        self.blinking = None;
         self.update_statuses(ProgramStatuses::mark_seen, cx);
         cx.notify();
     }

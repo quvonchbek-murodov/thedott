@@ -5,7 +5,8 @@ pub(super) const QUESTION: &[u8] = b"\x1bP+q";
 /// Programs ask for a handful at once.
 const LARGEST_COUNT: usize = 64;
 
-/// What neovim, vim, fish and the tools of kitty ask for, and what else xterm’s entry in terminfo leaves out. Nothing is in here that the terminal doesn’t do. `None` for what it simply has.
+/// What neovim, vim, fish and the tools of kitty ask for, and what else xterm’s entry in terminfo leaves out.
+/// Nothing is in here that the terminal doesn’t do. `None` for what it simply has.
 const CAPABILITIES: [(&str, Option<&str>); 26] = [
     // The same as in `TERM`.
     ("TN", Some("xterm-256color")),

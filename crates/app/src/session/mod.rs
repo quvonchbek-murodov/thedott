@@ -214,8 +214,14 @@ impl Session {
         cx.subscribe_in(&terminal, window, Self::terminal_event).detach();
         // These also tell when another window or app comes to the front.
         let focus = terminal.focus_handle(cx);
-        cx.on_focus_in(&focus, window, |this, _, cx| this.terminal.read(cx).report_focus(true)).detach();
-        cx.on_focus_out(&focus, window, |this, _, _, cx| this.terminal.read(cx).report_focus(false)).detach();
+        cx.on_focus_in(&focus, window, |this, _, cx| {
+            this.terminal.update(cx, |terminal, _| terminal.report_focus(true))
+        })
+        .detach();
+        cx.on_focus_out(&focus, window, |this, _, _, cx| {
+            this.terminal.update(cx, |terminal, _| terminal.report_focus(false))
+        })
+        .detach();
         cx.on_release(|this, cx| this.stop(cx)).detach();
         Self {
             kind,

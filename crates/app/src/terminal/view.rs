@@ -1,3 +1,4 @@
+mod blinking;
 mod commands;
 mod find;
 mod input;
@@ -24,6 +25,7 @@ use thedott_core::services::{CommandHistory, ProgramState, ProgramStatus, Progra
 pub use commands::{CommandRecord, FinishedCommand};
 use picking::Picking;
 
+use self::blinking::Blinking;
 use super::element::{Frame, TerminalElement};
 use super::emulator::{Emulator, EmulatorEvent, Process};
 use super::find_bar::FindBar;
@@ -110,6 +112,8 @@ pub struct TerminalView {
     continues_line: bool,
     /// Whether the last prompt came from a server.
     is_prompt_on_server: bool,
+    /// Typing sets this to `None`, after which the cursor blinks anew.
+    blinking: Option<Blinking>,
     _reader: Option<Task<()>>,
 }
 
@@ -170,6 +174,7 @@ impl TerminalView {
             has_draft: false,
             continues_line: false,
             is_prompt_on_server: false,
+            blinking: None,
             _reader: None,
         }
     }

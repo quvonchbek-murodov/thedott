@@ -154,7 +154,8 @@ impl TerminalView {
             return cx.notify();
         }
         if let Some(button) = self.pressed_button.take_if(|button| *button == event.button).and_then(button_code)
-            && let Some(mode) = self.mouse_mode(event.modifiers)
+            // The program was told of the press, so it needs the end of it even if Shift is down by now.
+            && let Some(mode) = self.mouse_mode(Modifiers::default())
         {
             self.report_mouse(button, false, event.position, event.modifiers, mode);
         }

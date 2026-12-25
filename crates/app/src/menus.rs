@@ -65,6 +65,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Docker", ShowDocker),
             MenuItem::action("Cluster", ShowCluster),
             MenuItem::action("Run on Several Hosts…", RunOnHosts),
+            MenuItem::action("Check an Address…", CheckAddress),
             MenuItem::action("Review Terraform Plan…", ReviewPlan),
             MenuItem::separator(),
             MenuItem::action("Previous Command", PreviousCommand),

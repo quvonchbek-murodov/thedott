@@ -12,12 +12,13 @@ use thedott_core::services::{
 
 use super::Workspace;
 use crate::actions::{
-    ResumeSession, SearchCommands, SearchFiles, ShowCheck, ShowQuickOpen, ShowRecap, ShowSettings, ShowShortcuts,
-    ShowUsage,
+    CheckAddress, ResumeSession, SearchCommands, SearchFiles, ShowCheck, ShowQuickOpen, ShowRecap, ShowSettings,
+    ShowShortcuts, ShowUsage,
 };
 use crate::prompt;
 use crate::session::{Session, SessionKind};
 use crate::settings::Settings;
+use crate::views::address_dialog::AddressDialog;
 use crate::views::agent_dialog::Purpose;
 use crate::views::check_dialog::{CheckDialog, CheckDialogEvent};
 use crate::views::command_search::{CommandSearch, CommandSearchEvent};
@@ -413,6 +414,15 @@ impl Workspace {
         }
         let usage = cx.new(|cx| UsageDialog::new(window, cx));
         self.show_closing_dialog(usage, window, cx);
+    }
+
+    pub(super) fn show_address_check(&mut self, _: &CheckAddress, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<AddressDialog>(window, cx) {
+            return;
+        }
+        let connection = self.session().and_then(|session| session.read(cx).connection().cloned());
+        let dialog = cx.new(|cx| AddressDialog::new(connection, window, cx));
+        self.show_closing_dialog(dialog, window, cx);
     }
 
     pub(super) fn show_file_search(&mut self, _: &SearchFiles, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,3 +1,4 @@
+mod address_dialog;
 mod agent_dialog;
 mod agent_setup_dialog;
 mod attempts_dialog;

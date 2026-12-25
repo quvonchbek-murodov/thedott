@@ -1,3 +1,4 @@
+pub mod address_check;
 pub mod administrator;
 pub mod agent_leftovers;
 pub mod agent_recap;

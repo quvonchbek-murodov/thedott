@@ -12,8 +12,8 @@ use thedott_core::services::timestamp;
 
 use super::Workspace;
 use crate::actions::{
-    QueueMessage, ResumeSession, ReviewChanges, RunOnHosts, SearchCommands, SearchFiles, ShowAgentSetup, ShowCheck,
-    ShowCluster, ShowDocker, ShowLentLog, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowTimeline, ShowUsage,
+    CheckAddress, QueueMessage, ResumeSession, ReviewChanges, RunOnHosts, SearchCommands, SearchFiles, ShowAgentSetup,
+    ShowCheck, ShowCluster, ShowDocker, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowTimeline, ShowUsage,
     ShowUsedSpace, ShowWorktrees, ToggleFiles, ToggleOverview, ToggleSidebar,
 };
 use crate::session::Session;
@@ -332,13 +332,13 @@ fn tools_button() -> impl IntoElement {
             .menu("Resume session…", Box::new(ResumeSession))
             .menu("Agent usage…", Box::new(ShowUsage))
             .menu("What agents get here…", Box::new(ShowAgentSetup))
-            .menu("What agents did on servers…", Box::new(ShowLentLog))
             .separator()
             .menu("Overview", Box::new(ToggleOverview))
             .menu("What takes up space…", Box::new(ShowUsedSpace))
             .menu("Docker", Box::new(ShowDocker))
             .menu("Cluster", Box::new(ShowCluster))
             .menu("Run on several hosts…", Box::new(RunOnHosts))
+            .menu("Check an address…", Box::new(CheckAddress))
             .separator()
             .menu("Search commands…", Box::new(SearchCommands))
             .menu("Timeline…", Box::new(ShowTimeline))

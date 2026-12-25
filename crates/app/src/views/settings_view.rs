@@ -228,7 +228,7 @@ impl Render for SettingsView {
             ))
             .child(Self::setting(
                 "Remember commands",
-                "For ⌘R and suggestions. Stays on this Mac, and leaves out commands that seem to hold a password or key.",
+                "For ⌘R, suggestions and the timeline. Stays on this Mac, and leaves out commands that seem to hold a password or key.",
                 div().flex().items_center().gap_2().children(clear).child(Self::switch(
                     "remember-commands",
                     settings.remembers_commands,

@@ -235,6 +235,7 @@
 <h2>Several hosts</h2>
 <p>Press <kbd>⇧⌘H</kbd>, or right-click a folder of hosts and choose “Run on these hosts…”. Hosts with the same answer are shown together.</p>
 <p>A host needs a key, or a terminal that is already connected to it, because there is nowhere to type a password. Programs that ask questions don’t work here. If you stop while a command is running, it may have done part of its work.</p>
+<h3>Check an address</h3><p><b>Terminal › Check an Address…</b> asks a web address once and shows the status, the redirects, what the time went into and until when the certificate is valid. In the terminal of a server, it is asked from there too, so you see at once whether something only fails for you. If there is no answer, it says why. It needs <code>curl</code> on the server.</p>
 <h3>Following logs</h3><p>For a command that doesn’t end, such as <code>tail -F /var/log/app.log</code> or <code>journalctl -f</code>, choose <b>Follow in a terminal</b>. A new terminal opens with a command, and you press Return. Each line starts with the name of its host. <kbd>⌥⌘F</kbd> filters all hosts together, and Control-C stops. You can follow up to 50 hosts at once. A host that can’t be reached gets a line that says why.</p>
 </section>
 

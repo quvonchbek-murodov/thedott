@@ -41,7 +41,10 @@ pub fn card(cx: &App) -> Div {
 /// A dialog in the middle of the window, with everything behind it dimmed.
 pub fn dialog(width: Pixels, content: impl IntoElement, cx: &App) -> impl IntoElement {
     // Scrolls in a window that is too low for it.
-    overlay(popup(cx).id("dialog").w(width).max_h_full().gap_4().p_5().overflow_y_scroll().child(content), cx)
+    overlay(
+        popup(cx).id("dialog").w(width).max_w_full().max_h_full().gap_4().p_5().overflow_y_scroll().child(content),
+        cx,
+    )
 }
 
 /// A long dialog, whose buttons stay in view while the rest scrolls.
@@ -53,7 +56,12 @@ pub fn dialog_with_buttons(
 ) -> impl IntoElement {
     let content = div().id("dialog").flex_1().min_h_0().p_5().pb_0().overflow_y_scroll().child(content);
     overlay(
-        popup(cx).w(width).max_h_full().child(content).child(div().flex_none().px_5().pt_3().pb_5().child(buttons)),
+        popup(cx)
+            .w(width)
+            .max_w_full()
+            .max_h_full()
+            .child(content)
+            .child(div().flex_none().px_5().pt_3().pb_5().child(buttons)),
         cx,
     )
 }

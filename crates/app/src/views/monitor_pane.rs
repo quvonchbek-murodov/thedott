@@ -260,12 +260,7 @@ impl MonitorPane {
         let rows = findings.iter().enumerate().map(|(index, finding)| {
             let color = if finding.is_urgent { cx.theme().danger } else { theme::host_color(HostColor::Orange, cx) };
             let command = finding.command.clone();
-            row(("finding", index), finding.text.clone(), cx)
-                .h_auto()
-                .min_h_7()
-                .py_0p5()
-                .child(div().size_1p5().flex_none().rounded_full().bg(color))
-                .child(div().flex_1().min_w_0().line_clamp(2).child(finding.text.clone()))
+            finding_row(("finding", index), &finding.text, color, cx)
                 .children(command.map(|(label, command)| self.command_button(label, ("finding-show", index), command)))
         });
         let session = self.session.read(cx);
@@ -454,6 +449,16 @@ pub(super) fn row(id: impl Into<ElementId>, detail: String, cx: &App) -> Statefu
         .rounded(theme::CONTROL_RADIUS)
         .hover(move |style| style.bg(hover))
         .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
+}
+
+/// A sentence of a few lines with a dot at the first.
+pub(super) fn finding_row(id: impl Into<ElementId>, text: &str, color: Hsla, cx: &App) -> Stateful<Div> {
+    row(id, text.to_string(), cx)
+        .h_auto()
+        .min_h_7()
+        .py_1()
+        .child(div().self_start().mt(px(7.0)).size_1p5().flex_none().rounded_full().bg(color))
+        .child(div().flex_1().min_w_0().line_clamp(3).child(text.to_string()))
 }
 
 pub(super) fn small(text: String, cx: &App) -> Div {

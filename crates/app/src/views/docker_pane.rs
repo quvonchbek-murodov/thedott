@@ -10,7 +10,7 @@ use thedott_core::services::docker::{Container, Containers, Project, Storage, Us
 use thedott_core::services::overview::ContainerState;
 use thedott_core::services::shell_integration::quoted;
 
-use super::monitor_pane::{action, container_color, level_color, row, section, size, small};
+use super::monitor_pane::{action, container_color, finding_row, level_color, row, section, size, small};
 use crate::session::{DockerMonitor, Session};
 use crate::theme;
 use crate::ui::{self, icon_button};
@@ -231,12 +231,7 @@ impl DockerPane {
         let rows = findings.into_iter().take(MAX_FINDINGS).enumerate().map(|(index, finding)| {
             let color = if finding.is_urgent { cx.theme().danger } else { theme::host_color(HostColor::Orange, cx) };
             let command = finding.command;
-            row(("docker-finding", index), finding.text.clone(), cx)
-                .h_auto()
-                .min_h_7()
-                .py_0p5()
-                .child(div().size_1p5().flex_none().rounded_full().bg(color))
-                .child(div().flex_1().min_w_0().line_clamp(3).child(finding.text))
+            finding_row(("docker-finding", index), &finding.text, color, cx)
                 .children(command.map(|(label, command)| self.command_button(label, ("finding-help", index), command)))
         });
         Some(section("Easily missed", note, cx).children(rows))

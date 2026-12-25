@@ -26,6 +26,7 @@ pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyEle
     let theme = cx.theme();
     ui::popup(cx)
         .w(px(600.0))
+        .max_w_full()
         .max_h(px(440.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(

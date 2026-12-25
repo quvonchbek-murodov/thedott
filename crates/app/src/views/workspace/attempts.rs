@@ -48,7 +48,12 @@ impl Workspace {
         self.show_dialog(dialog, cx);
     }
 
-    pub(super) fn show_session(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::views) fn show_session(
+        &mut self,
+        session: &Entity<Session>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.sessions.iter().position(|open| open == session) {
             self.show(index, window, cx);
         }

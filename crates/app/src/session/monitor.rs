@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,6 +8,7 @@ use thedott_core::services::SshConnection;
 use thedott_core::services::broken_programs::BrokenProgram;
 use thedott_core::services::kubectl::Environment;
 use thedott_core::services::overview::{Observer, Overview};
+use thedott_core::services::terminal_memory::{self, TerminalMemory};
 
 use super::Session;
 use crate::prompt;
@@ -28,6 +29,9 @@ pub struct Monitor {
     /// The use of the processors, the oldest first.
     history: VecDeque<f32>,
     sorts_by_memory: bool,
+    /// Those that are open on this Mac, by a process in each, and what was last found out about them.
+    terminals: Vec<(EntityId, i32)>,
+    terminal_memory: HashMap<EntityId, TerminalMemory>,
     last_drawn: Instant,
     _looking: Task<()>,
 }
@@ -47,7 +51,15 @@ impl Monitor {
                     });
                     let (returned, environment, result) = look.await;
                     observer = returned;
+                    // They are known once it has been drawn, which is after the first look has begun.
+                    let Ok(terminals) = this.read_with(cx, |this, _| this.terminals.clone()) else { return };
+                    let look = cx.background_executor().spawn(async move {
+                        let (ids, processes): (Vec<_>, Vec<_>) = terminals.into_iter().unzip();
+                        ids.into_iter().zip(terminal_memory::look(&processes)).collect()
+                    });
+                    let memory = look.await;
                     let shown = this.update(cx, |this, cx| {
+                        this.terminal_memory = memory;
                         match result {
                             Ok(mut overview) => {
                                 // The shell may have chosen another Docker in the meantime.
@@ -74,6 +86,8 @@ impl Monitor {
             error: None,
             history: VecDeque::new(),
             sorts_by_memory: false,
+            terminals: Vec::new(),
+            terminal_memory: HashMap::new(),
             last_drawn: Instant::now(),
             _looking: looking,
         }
@@ -127,9 +141,21 @@ impl Monitor {
         cx.notify();
     }
 
-    /// Has to be called whenever it is drawn, or it stops looking.
-    pub fn mark_drawn(&mut self) {
+    /// Has to be called whenever it is drawn, or it stops looking. `terminals` are those of this Mac, by a process in
+    /// each.
+    pub fn mark_drawn(&mut self, terminals: Vec<(EntityId, i32)>) {
         self.last_drawn = Instant::now();
+        self.terminals = terminals;
+    }
+
+    /// Whether this is about this Mac.
+    pub fn is_local(&self) -> bool {
+        self.connection.is_none()
+    }
+
+    /// What everything that was started in a terminal takes up.
+    pub fn terminal_memory(&self, session: EntityId) -> Option<&TerminalMemory> {
+        self.terminal_memory.get(&session)
     }
 
     // Ports

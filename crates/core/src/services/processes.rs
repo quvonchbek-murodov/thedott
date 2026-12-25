@@ -29,6 +29,16 @@ pub(super) fn running(process: i32) -> Option<Running> {
     })
 }
 
+/// What Activity Monitor shows as its memory, in bytes.
+pub(super) fn memory(process: i32) -> Option<u64> {
+    // SAFETY: The answer is plain numbers, for which all zeros is valid, and it is of the kind that is asked for.
+    unsafe {
+        let mut answer: libc::rusage_info_v4 = std::mem::zeroed();
+        let status = libc::proc_pid_rusage(process, libc::RUSAGE_INFO_V4, (&raw mut answer).cast());
+        (status == 0).then_some(answer.ri_phys_footprint)
+    }
+}
+
 /// The folder that a process works in.
 pub(super) fn folder(process: i32) -> Option<PathBuf> {
     let info: libc::proc_vnodepathinfo = ask(process, libc::PROC_PIDVNODEPATHINFO)?;

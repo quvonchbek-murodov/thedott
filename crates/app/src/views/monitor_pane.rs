@@ -20,6 +20,7 @@ use crate::actions::ShowDocker;
 use crate::session::{Monitor, Session};
 use crate::theme;
 use crate::ui::{self, icon_button};
+use crate::views::workspace::Workspace;
 
 /// From here on something needs a look, and from here on it is urgent.
 const HIGH: f32 = 0.8;
@@ -34,6 +35,8 @@ const MAX_CERTIFICATES: usize = 10;
 const MAX_TMUX_SESSIONS: usize = 40;
 /// Certificates are usually renewed well before this many days are left.
 const FEW_DAYS: i64 = 14;
+/// A shell that waits takes up less.
+const LITTLE_MEMORY: u64 = 20 * 1024 * 1024;
 const GRAPH_HEIGHT: f32 = 22.0;
 /// The status gives way before the name does.
 const CONTAINER_NAME_WIDTH: Pixels = px(130.0);
@@ -44,11 +47,19 @@ const PORT_NAME_WIDTH: Pixels = px(80.0);
 pub struct MonitorPane {
     session: Entity<Session>,
     monitor: Entity<Monitor>,
+    /// All of this window.
+    terminals: Vec<Entity<Session>>,
+    workspace: WeakEntity<Workspace>,
 }
 
 impl MonitorPane {
-    pub fn new(session: Entity<Session>, monitor: Entity<Monitor>) -> Self {
-        Self { session, monitor }
+    pub fn new(
+        session: Entity<Session>,
+        monitor: Entity<Monitor>,
+        terminals: Vec<Entity<Session>>,
+        workspace: WeakEntity<Workspace>,
+    ) -> Self {
+        Self { session, monitor, terminals, workspace }
     }
 
     fn header(&self, cx: &App) -> impl IntoElement + use<> {
@@ -133,6 +144,33 @@ impl MonitorPane {
                 .child(self.command_button("End", ("end", process.id as usize), command, cx))
         });
         section("Processes", Some(ui::segments(order.into(), cx).into_any_element()), cx).children(rows)
+    }
+
+    /// What each terminal takes up with everything that was started in it, the largest first.
+    fn terminals(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let monitor = self.monitor.read(cx);
+        let measured =
+            |session: &Entity<Session>| Some((session.clone(), monitor.terminal_memory(session.entity_id())?));
+        let mut terminals: Vec<_> = self.terminals.iter().filter_map(measured).collect();
+        terminals.retain(|(_, memory)| memory.total >= LITTLE_MEMORY);
+        terminals.sort_by_key(|(_, memory)| std::cmp::Reverse(memory.total));
+        let rows = terminals.into_iter().enumerate().map(|(index, (session, memory))| {
+            let programs = memory.programs.iter().map(|(name, count, bytes)| {
+                let count = if *count > 1 { format!(" ×{count}") } else { String::new() };
+                format!("{name}{count} {}", size(*bytes))
+            });
+            let (title, workspace) = (session.read(cx).label(cx), self.workspace.clone());
+            row(("terminal", index), programs.collect::<Vec<_>>().join(", "), cx)
+                .cursor_pointer()
+                .child(div().flex_1().min_w_0().truncate().child(title))
+                .child(number(size(memory.total)).pr_1p5())
+                .on_click(move |_, window, cx| {
+                    // Fails only if the window has closed.
+                    let _ = workspace.update(cx, |workspace, cx| workspace.show_session(&session, window, cx));
+                })
+        });
+        let rows: Vec<_> = rows.collect();
+        (!rows.is_empty()).then(|| section("Memory of your terminals", None, cx).children(rows))
     }
 
     fn ports(&self, ports: &[ListeningPort], cx: &App) -> impl IntoElement + use<> {
@@ -362,7 +400,12 @@ impl MonitorPane {
 
 impl RenderOnce for MonitorPane {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.monitor.update(cx, |monitor, _| monitor.mark_drawn());
+        let is_local = self.monitor.read(cx).is_local();
+        let terminals = self.terminals.iter().filter(|session| is_local && session.read(cx).is_on_this_mac());
+        let processes = terminals
+            .filter_map(|session| Some((session.entity_id(), session.read(cx).terminal.read(cx).front_process()?)));
+        let processes = processes.collect();
+        self.monitor.update(cx, |monitor, _| monitor.mark_drawn(processes));
         let header = self.header(cx);
         let monitor = self.monitor.read(cx);
         let content = monitor.overview().map(|overview| {
@@ -376,6 +419,7 @@ impl RenderOnce for MonitorPane {
                     list.child(self.failed_units(&overview.failed_units, cx))
                 })
                 .when(!overview.findings.is_empty(), |list| list.child(self.findings(&overview.findings, cx)))
+                .children(self.terminals(cx))
                 .when(!overview.tmux_sessions.is_empty(), |list| {
                     list.child(self.tmux_sessions(&overview.tmux_sessions, cx))
                 })

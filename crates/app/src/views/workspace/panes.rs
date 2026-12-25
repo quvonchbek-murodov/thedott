@@ -36,7 +36,7 @@ impl Workspace {
         let above = if let Some(review) = active.read(cx).review().cloned() {
             card(cx).child(ReviewPane::new(active.clone(), review))
         } else if let Some(monitor) = active.read(cx).monitor().cloned() {
-            card(cx).child(MonitorPane::new(active.clone(), monitor))
+            card(cx).child(MonitorPane::new(active.clone(), monitor, self.sessions.clone(), cx.weak_entity()))
         } else if let Some(log) = active.read(cx).log().cloned() {
             card(cx).child(LogPane::new(active.clone(), log))
         } else if let Some(cluster) = active.read(cx).cluster().cloned() {

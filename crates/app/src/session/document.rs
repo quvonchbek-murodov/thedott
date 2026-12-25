@@ -8,8 +8,8 @@ use gpui_kit::*;
 use thedott_core::models::FileInfo;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::config_syntax::{self, SyntaxProblem};
-use thedott_core::services::service_settings::NextStep;
-use thedott_core::services::{FileError, runbook, unsaved_changes};
+use thedott_core::services::service_settings::{self, NextStep};
+use thedott_core::services::{FileError, FileService, runbook, unsaved_changes};
 
 use super::language;
 use crate::{prompt, ui};
@@ -168,20 +168,34 @@ impl Document {
         cx.background_executor().spawn(async move { config_syntax::new_problem(&path, &saved, &text) })
     }
 
-    pub fn mark_saved(
-        &mut self,
-        saved: Unsaved,
-        info: FileInfo,
-        next_step: Option<NextStep>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn mark_saved(&mut self, saved: Unsaved, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
         self.info = info;
-        self.next_step = next_step;
+        self.next_step = None;
         self.saved_text = saved.text;
         self.saved_revision = saved.revision;
         self.hide_changes(window, cx);
         cx.notify();
+    }
+
+    /// Finds out what usually comes after saving this file. That takes a moment on a server.
+    pub fn look_for_next_step(&mut self, files: Arc<dyn FileService>, user: Option<String>, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let looking = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { service_settings::next_step(&path, user.as_deref(), &*files) }
+        });
+        cx.spawn(async move |this, cx| {
+            let next_step = looking.await;
+            // Fails only if the file has been closed.
+            let _ = this.update(cx, |this, cx| {
+                // It may have been renamed in the meantime.
+                if this.path == path {
+                    this.next_step = next_step;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn can_be_read(&self, cx: &App) -> bool {

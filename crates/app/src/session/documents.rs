@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::file_item::{file_name, join};
-use thedott_core::services::{FileError, FileService, LocalFileService, service_settings};
+use thedott_core::services::{FileError, FileService, LocalFileService};
 
 use super::{Document, Session, SessionStatus};
 use crate::prompt;
@@ -300,11 +300,9 @@ impl Session {
                     match written {
                         Ok(false) => return false,
                         Ok(true) => {
-                            let saved = background.spawn(async move {
-                                let info = files.info(&path)?;
-                                Ok((unsaved, info, service_settings::next_step(&path, user.as_deref(), &*files)))
-                            });
-                            saved.await
+                            let (files, path) = (files.clone(), path.clone());
+                            let info = background.spawn(async move { files.info(&path) }).await;
+                            info.map(|info| (unsaved, info))
                         }
                         Err(error) => Err(error),
                     }
@@ -315,9 +313,10 @@ impl Session {
             };
             let is_saved = result.is_ok();
             let shown = cx.update(|window, cx| match result {
-                Ok((unsaved, info, next_step)) => {
-                    document.update(cx, |document, cx| document.mark_saved(unsaved, info, next_step, window, cx));
-                }
+                Ok((unsaved, info)) => document.update(cx, |document, cx| {
+                    document.mark_saved(unsaved, info, window, cx);
+                    document.look_for_next_step(files, user, cx);
+                }),
                 Err(error) => prompt::show_error(&title, &error.to_string(), window, cx),
             });
             shown.is_ok() && is_saved

@@ -1,0 +1,8 @@
+services:
+  ssh:
+    build: .
+    ports:
+      - "127.0.0.1:${DEV_SSH_PORT:-2222}:22"
+    environment:
+      SSH_USER: ${DEV_SSH_USER:-dev}
+      SSH_PUBLIC_KEY: ${DEV_SSH_PUBLIC_KEY:?Set DEV_SSH_PUBLIC_KEY in .env}

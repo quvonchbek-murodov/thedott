@@ -1,0 +1,322 @@
+use std::sync::Arc;
+
+use futures::lock::Mutex;
+use gpui_kit::component::input::{EditorState, InputEvent, Position};
+use gpui_kit::component::text::TextViewState;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use thedott_core::models::FileInfo;
+use thedott_core::models::file_item::file_name;
+use thedott_core::services::config_syntax::{self, SyntaxProblem};
+use thedott_core::services::{FileError, runbook, unsaved_changes};
+
+use super::language;
+use crate::{prompt, ui};
+
+/// How many lines to keep in sight above and below the cursor.
+const LINES_AROUND: usize = 5;
+/// Longer texts take too long to lay out for reading.
+const MAX_READABLE: usize = 256 * 1024;
+
+/// An open file: text with the editor that changes it, or a picture.
+pub struct Document {
+    pub path: String,
+    /// The server the file is on, or `None` for this Mac.
+    pub server: Option<String>,
+    pub info: FileInfo,
+    pub editor: Entity<EditorState>,
+    pub language_name: &'static str,
+    /// Shown instead of the editor.
+    pub picture: Option<Arc<Image>>,
+    /// What a save would change, shown instead of the editor.
+    pub changes: Option<Entity<EditorState>>,
+    /// Shown instead of the editor.
+    pub reading: Option<Reading>,
+    /// Checks the text before it is shown for reading.
+    checking: Option<Task<()>>,
+    /// The text as it is in the file.
+    saved_text: SharedString,
+    is_latin1: bool,
+    /// One save at a time, or the second would take the file that the first has just written for a newer version.
+    pub saving: Arc<Mutex<()>>,
+    /// Counts changes, to notice typing that happens while a save is running.
+    revision: usize,
+    saved_revision: usize,
+}
+
+/// A text to read rather than change.
+#[derive(Clone)]
+pub struct Reading {
+    pub text: SharedString,
+    pub view: Entity<TextViewState>,
+}
+
+/// The contents to write to a file.
+pub struct Unsaved {
+    pub contents: Vec<u8>,
+    text: SharedString,
+    revision: usize,
+}
+
+impl Document {
+    pub fn new(
+        path: String,
+        server: Option<String>,
+        contents: Vec<u8>,
+        info: FileInfo,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Entity<Self>, FileError> {
+        let (contents, picture) = match picture_format(&path) {
+            Some(format) => (Vec::new(), Some(Arc::new(Image::from_bytes(format, contents)))),
+            None => (contents, None),
+        };
+        if contents[..contents.len().min(8192)].contains(&0) {
+            return Err(FileError::Message("This isn’t a text file, so it can’t be opened in the editor.".into()));
+        }
+        let (text, is_latin1) = decoded(contents);
+        let text = SharedString::from(text);
+        let (language, language_name) = match picture {
+            Some(_) => ("text", "Picture"),
+            None => language::detect(&path, &text),
+        };
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .soft_wrap(false)
+                .cursor_surrounding_lines(Some(LINES_AROUND))
+                .default_value(text.clone())
+        });
+        Ok(cx.new(|cx| {
+            cx.subscribe(&editor, |this: &mut Self, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.revision += 1;
+                    cx.notify();
+                }
+            })
+            .detach();
+            // The status line shows where the cursor is.
+            cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+            Self {
+                path,
+                server,
+                info,
+                editor,
+                language_name,
+                picture,
+                changes: None,
+                reading: None,
+                checking: None,
+                saved_text: text,
+                is_latin1,
+                saving: Arc::default(),
+                revision: 0,
+                saved_revision: 0,
+            }
+        }))
+    }
+
+    pub fn name(&self) -> &str {
+        file_name(&self.path)
+    }
+
+    pub fn location(&self) -> String {
+        match &self.server {
+            Some(server) => format!("{server}:{}", self.path),
+            None => self.path.clone(),
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    pub fn unsaved(&self, cx: &App) -> Result<Unsaved, FileError> {
+        let text = self.editor.read(cx).value();
+        let contents = if self.is_latin1 {
+            text.chars().map(|character| u8::try_from(character as u32)).collect::<Result<_, _>>().map_err(|_| {
+                FileError::Message(
+                    "This file uses the Latin-1 encoding, which can’t store some of the characters you typed.".into(),
+                )
+            })?
+        } else {
+            text.as_bytes().to_vec()
+        };
+        Ok(Unsaved { contents, text, revision: self.revision })
+    }
+
+    /// Looks for a mistake that a save would bring into the file.
+    pub fn new_problem(&self, unsaved: &Unsaved, cx: &App) -> Task<Option<SyntaxProblem>> {
+        let (path, saved, text) = (self.path.clone(), self.saved_text.clone(), unsaved.text.clone());
+        cx.background_executor().spawn(async move { config_syntax::new_problem(&path, &saved, &text) })
+    }
+
+    pub fn mark_saved(&mut self, saved: Unsaved, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.info = info;
+        self.saved_text = saved.text;
+        self.saved_revision = saved.revision;
+        self.hide_changes(window, cx);
+        cx.notify();
+    }
+
+    pub fn can_be_read(&self, cx: &App) -> bool {
+        self.language_name == "Markdown" && self.editor.read(cx).text().len() <= MAX_READABLE
+    }
+
+    pub fn is_checking(&self) -> bool {
+        self.checking.is_some()
+    }
+
+    pub fn toggle_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            self.stop_reading();
+        } else {
+            self.read(self.editor.read(cx).value(), window, cx);
+        }
+        // The button may have taken the keyboard.
+        self.editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    fn read(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.revision;
+        self.checking = Some(cx.spawn_in(window, async move |this, cx| {
+            let checked = text.to_string();
+            let can_be_shown = cx.background_executor().spawn(async move { runbook::can_be_laid_out(checked) }).await;
+            // Fails only if the window or the file has closed.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.checking = None;
+                if !can_be_shown {
+                    this.reading = None;
+                    let title = format!("“{}” can’t be shown for reading", this.name());
+                    prompt::show_error(&title, "Its text is nested too deeply.", window, cx);
+                } else if this.revision == revision {
+                    let shown = this.reading.take().map(|reading| reading.view);
+                    let view = shown.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown("", cx)));
+                    this.changes = None;
+                    this.reading = Some(Reading { text, view });
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn stop_reading(&mut self) {
+        self.reading = None;
+        self.checking = None;
+    }
+
+    pub fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_reading();
+        if self.changes.take().is_none() {
+            let changes = unsaved_changes::list(&self.saved_text, &self.editor.read(cx).value());
+            self.changes = Some(ui::changes_view(changes, window, cx));
+        }
+        // The button may have taken the keyboard.
+        self.editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    fn hide_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The keyboard would be left without a place otherwise.
+        if self.changes.take().is_some_and(|changes| changes.focus_handle(cx).is_focused(window)) {
+            self.editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+    }
+
+    /// Shows what another program has written to the file, without moving the view or taking the keyboard.
+    pub fn reload(&mut self, contents: Vec<u8>, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.info = info;
+        if let Some(picture) = &mut self.picture {
+            // The decoded old one would stay in memory otherwise.
+            picture.clone().remove_asset(cx);
+            *picture = Arc::new(Image::from_bytes(picture.format(), contents));
+        } else {
+            let (text, is_latin1) = decoded(contents);
+            let text = SharedString::from(text);
+            self.is_latin1 = is_latin1;
+            self.saved_text = text.clone();
+            self.changes = None;
+            if self.reading.is_none() || text.len() > MAX_READABLE {
+                self.stop_reading();
+            } else {
+                self.read(text.clone(), window, cx);
+            }
+            let focused = window.focused(cx);
+            self.editor.update(cx, |editor, cx| {
+                let (cursor, offset) = (editor.cursor_position(), editor.scroll_offset());
+                editor.set_value(text, window, cx);
+                editor.set_cursor_position(cursor, window, cx);
+                editor.set_scroll_offset(offset, cx);
+            });
+            if let Some(focused) = focused {
+                window.focus(&focused, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The line the cursor is on, counted from 1.
+    pub fn line(&self, cx: &App) -> usize {
+        self.editor.read(cx).cursor_position().line as usize + 1
+    }
+
+    /// The selected lines with where they are, or only that if nothing is selected.
+    pub fn excerpt(&self, cx: &App) -> String {
+        if let Some(changes) = &self.changes {
+            let selected = changes.read(cx).selected_text().to_string();
+            if !selected.trim().is_empty() {
+                return format!("{}, not saved yet:\n```diff\n{}\n```\n", self.path, selected.trim_end_matches('\n'));
+            }
+        }
+        if let Some(reading) = &self.reading {
+            let selected = reading.view.read(cx).selected_text();
+            return match selected.trim() {
+                "" => format!("{} ", self.path),
+                selected => format!("{}\n```\n{selected}\n```\n", self.path),
+            };
+        }
+        let editor = self.editor.read(cx);
+        let selected = editor.selected_text().to_string();
+        if selected.trim().is_empty() {
+            return format!("{}:{} ", self.path, self.line(cx));
+        }
+        let first = editor.value()[..editor.selected_range().start].matches('\n').count() + 1;
+        let last = first + selected.trim_end_matches('\n').matches('\n').count();
+        let selected = selected.trim_end_matches('\n');
+        format!("{}:{first}-{last}\n```\n{selected}\n```\n", self.path)
+    }
+
+    /// Moves the cursor to a line, counted from 1.
+    pub fn go_to(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_changes(window, cx);
+        self.stop_reading();
+        self.editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(Position::new(line.saturating_sub(1) as u32, 0), window, cx);
+        });
+    }
+}
+
+/// The text, and whether it is Latin-1. That maps every byte to a character, so files in other encodings survive
+/// a save unchanged.
+fn decoded(contents: Vec<u8>) -> (String, bool) {
+    match String::from_utf8(contents) {
+        Ok(text) => (text, false),
+        Err(error) => (error.as_bytes().iter().map(|byte| *byte as char).collect(), true),
+    }
+}
+
+/// Pictures that can be shown. SVG files open as text, because that is how they are edited.
+fn picture_format(path: &str) -> Option<ImageFormat> {
+    let (_, extension) = file_name(path).rsplit_once('.')?;
+    Some(match extension.to_lowercase().as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::Webp,
+        "gif" => ImageFormat::Gif,
+        "bmp" => ImageFormat::Bmp,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        "ico" => ImageFormat::Ico,
+        _ => return None,
+    })
+}

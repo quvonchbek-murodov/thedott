@@ -1,0 +1,86 @@
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+
+const FOLDER: &str = "thedott.dev";
+
+pub fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+pub fn support() -> PathBuf {
+    // Lets a development copy keep its own hosts and settings.
+    match std::env::var_os("THEDOTT_SUPPORT") {
+        Some(folder) => folder.into(),
+        None => home().join("Library/Application Support").join(FOLDER),
+    }
+}
+
+/// Reads what `replace_file` wrote, or starts anew. A file that can't be read or understood is kept beside it, because
+/// the next change would replace it.
+pub fn read_json<T: DeserializeOwned + Default>(file: &Path) -> T {
+    let contents = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return T::default(),
+        contents => contents.ok(),
+    };
+    contents.and_then(|contents| serde_json::from_slice(&contents).ok()).unwrap_or_else(|| {
+        let file = target(file);
+        // Without this copy, the app still works.
+        let _ = fs::rename(&file, file.with_extension("json.unreadable"));
+        T::default()
+    })
+}
+
+/// Writes a file that only the user can read. It is written beside the original and then swapped in,
+/// so a crash can't leave half a file.
+pub fn replace_file(file: &Path, contents: &[u8]) -> io::Result<()> {
+    let file = target(file);
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let temporary = file.with_extension("json.new");
+    let mut output = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary)?;
+    output.write_all(contents)?;
+    output.sync_all()?;
+    fs::rename(&temporary, file)
+}
+
+/// Where a link leads, also if nothing is there yet, because some people keep these files in a folder of their own and
+/// link to them. Other files are returned as they are.
+fn target(file: &Path) -> PathBuf {
+    fs::canonicalize(file).unwrap_or_else(|_| match (fs::read_link(file), file.parent()) {
+        (Ok(target), Some(folder)) => folder.join(target),
+        _ => file.into(),
+    })
+}
+
+/// Holds SSH control sockets. The path is short because macOS limits socket paths to 104 bytes.
+pub(crate) fn sockets() -> PathBuf {
+    home().join("Library/Caches").join(FOLDER)
+}
+
+pub(crate) fn create_sockets() -> io::Result<PathBuf> {
+    let folder = sockets();
+    fs::create_dir_all(&folder)?;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    Ok(folder)
+}
+
+/// Replaces a leading `~` with the home folder.
+pub fn expand_tilde(path: &str) -> String {
+    match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", home().display()),
+        _ => path.into(),
+    }
+}
+
+/// Replaces the home folder with `~`.
+pub fn abbreviate_home(path: &str) -> String {
+    match path.strip_prefix(&*home().to_string_lossy()) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        _ => path.into(),
+    }
+}

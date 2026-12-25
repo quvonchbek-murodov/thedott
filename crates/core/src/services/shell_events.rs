@@ -1,0 +1,198 @@
+use crate::services::plain_text::without_disguises;
+use crate::services::program_status::{self, StatusReport};
+use crate::services::shell_integration::report_key;
+
+/// What the shell reports through its integration script.
+///
+/// Prompts and output are marked with the common OSC 133 sequences. OSC 7717 is thedott.dev's own:
+/// `<scope>;<event>;<value>`, where the scope is `local` for the shell on this Mac and `server` for one reached by `ssh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellEvent {
+    Prompt {
+        exit_status: Option<i32>,
+    },
+    Execute {
+        command: String,
+        /// Whether this is exactly what was run. Line breaks are replaced by spaces, and a shell that leaves
+        /// a command out of its history reports the one before.
+        is_exact: bool,
+    },
+    Directory(String),
+    /// What an exported variable of the shell holds, which is nothing if it isn’t set. Only the shell can report this,
+    /// because programs are later run with it.
+    Variable {
+        name: String,
+        value: String,
+    },
+    Open(String),
+    /// The user typed `ssh`, which shares its login through the named socket.
+    Login {
+        socket_name: String,
+        command: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// Output for the terminal to draw.
+    Output(Vec<u8>),
+    /// The next output is a prompt.
+    PromptStart,
+    /// The next output is what the user types.
+    InputStart,
+    /// The next output comes from the command.
+    OutputStart,
+    Event {
+        event: ShellEvent,
+        is_server: bool,
+    },
+    /// A program says what it is doing.
+    Status(StatusReport),
+    /// A program says how it can be brought back. Not checked yet.
+    Resume(String),
+    /// A program wants the user to read this.
+    Notification(String),
+    /// A program has put the terminal back to how it started. The output before this holds the request.
+    Reset,
+}
+
+const START: &[u8] = b"\x1b]";
+/// Longer reports are not ours, so they go to the terminal unread.
+const LIMIT: usize = 64 * 1024;
+
+/// How the reports begin that are taken out of the output.
+const REPORTS: [&str; 6] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]777;"];
+const RESET: &[u8] = b"\x1bc";
+/// Notifications show a line or two.
+const NOTIFICATION_LIMIT: usize = 300;
+
+/// Takes the shell's reports out of the terminal's output, across reads that split them anywhere.
+#[derive(Default)]
+pub struct ShellScanner {
+    held: Vec<u8>,
+}
+
+impl ShellScanner {
+    pub fn scan(&mut self, bytes: &[u8]) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let mut output = Vec::with_capacity(bytes.len());
+        for &byte in bytes {
+            if self.held.is_empty() && byte != START[0] {
+                output.push(byte);
+                continue;
+            }
+            self.held.push(byte);
+            match self.state() {
+                State::Partial => {}
+                State::Other => {
+                    // An escape may directly follow one that turned out not to be ours.
+                    let restarts = self.held.len() > 1 && byte == START[0];
+                    let is_reset = self.held == RESET;
+                    output.append(&mut self.held);
+                    if is_reset {
+                        pieces.push(Piece::Output(std::mem::take(&mut output)));
+                        pieces.push(Piece::Reset);
+                    }
+                    if restarts {
+                        output.pop();
+                        self.held.push(byte);
+                    }
+                }
+                State::Complete(end) => {
+                    let report = String::from_utf8_lossy(&self.held[START.len()..end]).into_owned();
+                    self.held.clear();
+                    if let Some(piece) = parse(&report) {
+                        if !output.is_empty() {
+                            pieces.push(Piece::Output(std::mem::take(&mut output)));
+                        }
+                        pieces.push(piece);
+                    }
+                }
+            }
+        }
+        if !output.is_empty() {
+            pieces.push(Piece::Output(output));
+        }
+        pieces
+    }
+
+    fn state(&self) -> State {
+        let held = &self.held;
+        let is_ours = REPORTS.iter().any(|prefix| {
+            let shared = held.len().min(prefix.len());
+            held[..shared] == prefix.as_bytes()[..shared]
+        });
+        if !is_ours || held.len() > LIMIT {
+            return State::Other;
+        }
+        if held.ends_with(b"\x07") {
+            State::Complete(held.len() - 1)
+        } else if held.len() > START.len() && held.ends_with(b"\x1b\\") {
+            State::Complete(held.len() - 2)
+        } else {
+            State::Partial
+        }
+    }
+}
+
+enum State {
+    Partial,
+    Other,
+    /// The report ends before this index.
+    Complete(usize),
+}
+
+fn parse(report: &str) -> Option<Piece> {
+    let (code, rest) = report.split_once(';')?;
+    match code {
+        "133" => {
+            return match rest.split(';').next()? {
+                "A" => Some(Piece::PromptStart),
+                "B" => Some(Piece::InputStart),
+                "C" => Some(Piece::OutputStart),
+                _ => None,
+            };
+        }
+        "7501" => return program_status::parse(rest).map(Piece::Status),
+        "7577" => return Some(Piece::Resume(rest.into())),
+        "9" => {
+            return match rest.split_once(';') {
+                Some(("4", progress)) => program_status::parse_progress(progress).map(Piece::Status),
+                // Other numbers stand for requests of one terminal on Windows.
+                Some((number, _)) if number.parse::<u8>().is_ok() => None,
+                _ => notification(rest),
+            };
+        }
+        "777" => {
+            let (title, body) = rest.strip_prefix("notify;")?.split_once(';')?;
+            return notification(if body.is_empty() { title } else { body });
+        }
+        _ => {}
+    }
+    let mut parts = rest.splitn(3, ';');
+    let (scope, name, value) = (parts.next()?, parts.next()?, parts.next()?);
+    // The scripts send none. Any program can print a report, and its text may later be typed at the prompt.
+    let value = value.replace(char::is_control, " ");
+    let event = match name {
+        "prompt" => ShellEvent::Prompt { exit_status: value.parse().ok() },
+        "exec" | "exec-inexact" => ShellEvent::Execute { command: value, is_exact: name == "exec" },
+        "cwd" => ShellEvent::Directory(value),
+        "variable" => {
+            let (name, value) =
+                value.strip_prefix(report_key(scope == "server"))?.strip_prefix(';')?.split_once('=')?;
+            ShellEvent::Variable { name: name.into(), value: value.into() }
+        }
+        "open" => ShellEvent::Open(value),
+        "ssh" => {
+            let (socket_name, command) = value.split_once(';')?;
+            ShellEvent::Login { socket_name: socket_name.into(), command: command.into() }
+        }
+        _ => return None,
+    };
+    Some(Piece::Event { event, is_server: scope == "server" })
+}
+
+fn notification(text: &str) -> Option<Piece> {
+    let text: String = without_disguises(text).trim().chars().take(NOTIFICATION_LIMIT).collect();
+    (!text.is_empty()).then_some(Piece::Notification(text))
+}

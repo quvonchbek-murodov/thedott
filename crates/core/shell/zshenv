@@ -1,0 +1,69 @@
+if [[ -n "$THEDOTT_ZDOTDIR" ]]; then export ZDOTDIR="$THEDOTT_ZDOTDIR"; else unset ZDOTDIR; fi
+unset THEDOTT_ZDOTDIR
+if [[ -n "$THEDOTT_TMP" ]]; then
+  command rm -f -- "$THEDOTT_TMP/.zshenv" && command rmdir -- "$THEDOTT_TMP"
+  unset THEDOTT_TMP
+fi
+[[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+if [[ -o interactive ]]; then
+  __thedott_ran=0
+  __thedott_variables=
+  # Only the shell on the Mac gets THEDOTT_SOCKETS.
+  __thedott_scope=${THEDOTT_SOCKETS:+local}
+  __thedott_scope=${__thedott_scope:-server}
+  __thedott_precmd() {
+    local exit_status=$?
+    # Run last, so that themes have already set the prompt.
+    precmd_functions=(${precmd_functions:#__thedott_precmd} __thedott_precmd)
+    # Tells which cluster and Docker the tools here work with. PATH is where they are.
+    local name value variables=()
+    for name in KUBECONFIG AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_ACCESS_KEY_ID DOCKER_HOST \
+      DOCKER_CONTEXT PATH; do
+      value=
+      [[ ${parameters[$name]-} == *export* ]] && value=${(P)name}
+      # Whether there is a key is enough.
+      [[ $name == AWS_ACCESS_KEY_ID && -n $value ]] && value=set
+      variables+=("$name=${value//[[:cntrl:]]/}")
+    done
+    if [[ "${variables[*]}" != "$__thedott_variables" ]]; then
+      __thedott_variables="${variables[*]}"
+      builtin printf "\e]7717;$__thedott_scope;variable;{{key}};%s\a" "${variables[@]}"
+    fi
+    if (( __thedott_ran )); then
+      builtin printf '\e]133;D;%s\a\e]7717;%s;prompt;%s\a' $exit_status $__thedott_scope $exit_status
+    else
+      builtin printf '\e]7717;%s;prompt;\a' "$__thedott_scope"
+    fi
+    __thedott_ran=0
+    if [[ -o zle ]]; then
+      zle -N __thedott_empty_line
+      local keys
+      for keys in emacs viins vicmd; do bindkey -M $keys '^[[7717~' __thedott_empty_line; done
+    fi
+    builtin printf '\e]7717;%s;cwd;%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}"
+    [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
+  }
+  # The app presses this key before it types a command. With vi keys, the line may be waiting for vi commands.
+  __thedott_empty_line() { zle -K main; BUFFER=; }
+  # Agents and editors are often started like this: cd project && claude
+  __thedott_chpwd() {
+    (( ZSH_SUBSHELL )) || [[ -z $TTY ]] ||
+      builtin printf '\e]7717;%s;cwd;%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}" > $TTY
+  }
+  __thedott_preexec() {
+    __thedott_ran=1
+    local event=exec
+    [[ "$1" == *$'\n'* ]] && event=exec-inexact
+    builtin printf '\e]7717;%s;%s;%s\a\e]133;C\a' "$__thedott_scope" "$event" "${1//[[:cntrl:]]/ }"
+  }
+  # Opens a file from the shell in the editor.
+  thedott() {
+    local file
+    for file in "$@"; do builtin printf '\e]7717;%s;open;%s\a' "$__thedott_scope" "${${file:a}//[[:cntrl:]]/}"; done
+  }
+  {{ssh}}
+  typeset -ga precmd_functions preexec_functions chpwd_functions
+  precmd_functions+=(__thedott_precmd)
+  preexec_functions+=(__thedott_preexec)
+  chpwd_functions+=(__thedott_chpwd)
+fi

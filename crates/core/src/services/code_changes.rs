@@ -1,0 +1,666 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::{fs, io, process, thread};
+
+use crate::services::commit_history::{self, Commit};
+use crate::services::shell_integration::quoted;
+use crate::services::{FileError, SshConnection, env_files, review_hints, script, secrets};
+
+/// More than this can’t be reviewed by hand, and would take long to load from a server.
+const LIMIT: usize = 8 * 1024 * 1024;
+/// Longer lines are cut, since they are rarely written by hand.
+const LINE_LIMIT: usize = 2000;
+
+/// Finds `git` on this Mac. The one in `/usr/bin` is left out, because without Apple’s tools it asks to install them.
+pub(crate) const FIND_GIT: &str = "for g in /opt/homebrew/bin /usr/local/bin /Library/Developer/CommandLineTools/usr/bin \
+     /Applications/Xcode.app/Contents/Developer/usr/bin; do [ -x \"$g/git\" ] && PATH=\"$g:$PATH\" && found=1 && break; \
+     done\n[ -n \"$found\" ] || { echo 'Git isn’t installed on this Mac.' >&2; exit 1; }\n";
+
+/// How the folders for copies on this Mac begin. The number of the process that made one follows.
+const COPIES: &str = "thedott.changes-";
+/// Held for reading by all that use these folders.
+static USING_COPIES: RwLock<()> = RwLock::new(());
+
+/// Copies the state of all files into a store of its own, so that nothing in the repository changes: not the files,
+/// not what is staged, and not the repository’s own objects. Sets `NEW` to that state.
+const SNAPSHOT: &str = r#"
+git=$(command -v git) || git=git
+root=$("$git" rev-parse --show-toplevel) && cd -- "$root" || exit 1
+dir=$("$git" rev-parse --git-dir) && common=$("$git" rev-parse --git-common-dir) || exit 1
+dir=$(cd -- "$dir" && pwd) && objects=$(cd -- "$common/objects" && pwd) || exit 1
+mkdir -p "$STORE/objects" && chmod 700 "$STORE" || exit 1
+HEAD_NOW=$("$git" rev-parse -q --verify 'HEAD^{commit}') || HEAD_NOW=
+rm -f "$STORE/index" "$STORE/index.lock"
+# Its age tells git which files it has to look at again.
+[ ! -f "$dir/index" ] || cp -p "$dir/index" "$STORE/index" || exit 1
+export GIT_INDEX_FILE="$STORE/index" GIT_OBJECT_DIRECTORY="$STORE/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+export GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0
+own=$PATH
+# Filters and hooks need the programs that the user has in a terminal. What a startup file leaves running must not hold
+# this up.
+use_own_path() {
+  if [ ! -f "$STORE/path" ]; then
+    ( unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS GIT_OPTIONAL_LOCKS
+      exec "${SHELL:-/bin/sh}" -ilc 'printf "\nthedott-path:%s\n" "$PATH"' ) < /dev/null > "$STORE/said" 2>/dev/null &
+    shell=$! waited=0
+    while [ "$waited" -lt 100 ] && kill -0 "$shell" 2>/dev/null; do sleep 0.1 2>/dev/null || sleep 1; waited=$((waited + 1)); done
+    kill "$shell" 2>/dev/null
+    sed -n 's/^thedott-path://p' "$STORE/said" | tail -n 1 > "$STORE/path"
+  fi
+  found=$(cat "$STORE/path")
+  [ -z "$found" ] || own="$found:$PATH"
+}
+g() { PATH="$own" "$git" -c core.fsmonitor=false -c core.quotePath=false -c advice.addEmbeddedRepo=false -c core.safecrlf=false "$@"; }
+# A list of paths with one on each line.
+names() { tr '\n\0' '\001\n' | LC_ALL=C sort -u; }
+add_all() {
+  rm -f "$STORE/index.lock"
+  # Files that can’t be read are left out, but if git gives up, others would be missing too.
+  g add -u --ignore-errors .
+  [ $? -lt 128 ] || return 1
+  # Very large new files are most likely not code, and copying them would take long.
+  g ls-files -o --exclude-standard -z | xargs -0 sh -c '
+    for f do shift; [ -r "$f" ] || [ -L "$f" ] || continue; set -- "$@" "./$f"; done
+    [ $# -eq 0 ] || find "$@" -prune \( -type l -o -type f -size -16384 \) -print0' sh \
+    | g update-index --add --remove -z --stdin
+}
+said=$(add_all 2>&1) || { use_own_path; said=$(add_all 2>&1); } || { printf '%s\n' "$said" >&2; exit 1; }
+NEW=$(g write-tree) || exit 1
+EMPTY=$(g hash-object -w -t tree /dev/null) || exit 1
+"#;
+
+/// Makes files as they are in another state. It can stop halfway, for example at a folder that can’t be written to, so
+/// `AFTER` tells how the files are then, and `problem` what went wrong. Submodules are left alone.
+const PUT_BACK: &str = r#"
+list_changes() {
+  g diff-tree -r -z --ignore-submodules=all --name-only --diff-filter=A "$@" > "$STORE/new" || return 1
+  g diff-tree -r -z --ignore-submodules=all --name-only --diff-filter=a "$@" > "$STORE/old" || return 1
+  ! g diff-tree -r --diff-filter=T "$@" | grep -Eq '^:(160000|[0-7]+ 160000)' ||
+    { echo 'A file has become a repository of its own here, or the other way round. Change that by hand.' >&2; return 1; }
+}
+# To bring back a file, git deletes what stands where its folder was. That must not be more than was asked for.
+check_folders() {
+  names < "$STORE/new" > "$STORE/removed"
+  xargs -0 sh -c 'for f do while case $f in */*) ;; *) false ;; esac; do f=${f%/*}
+    if [ -L "$f" ] || { [ -e "$f" ] && [ ! -d "$f" ]; }; then printf "%s\0" "$f"; fi; done; done' sh < "$STORE/old" |
+    names > "$STORE/blocking" || return 1
+  blocking=$(LC_ALL=C sort "$STORE/blocking" "$STORE/removed" "$STORE/removed" | LC_ALL=C uniq -u | head -n 1)
+  [ -z "$blocking" ] || { printf 'There was a folder where “%s” is now. Move that away first.\n' "$blocking" >&2; return 1; }
+}
+# Leaves out paths where a folder is now, and those that lead through a link, because git gives up at them.
+only_files() {
+  xargs -0 sh -c 'for f do [ ! -d "$f" ] || [ -L "$f" ] || continue
+    folder=$f; while case $folder in */*) ;; *) false ;; esac; do folder=${folder%/*}; [ ! -L "$folder" ] || continue 2; done
+    printf "%s\0" "$f"; done' sh
+}
+put_back() {
+  use_own_path
+  problem=
+  # Without names, `checkout` would switch to another commit.
+  said=$([ ! -s "$STORE/new" ] || xargs -0 rm -f -- < "$STORE/new" 2>&1) &&
+    said=$([ ! -s "$STORE/old" ] || PATH="$own" xargs -0 "$git" -c core.fsmonitor=false checkout -q "$1" -- < "$STORE/old" 2>&1) ||
+    problem=$(printf '%s\nNot all files could be changed.\n' "$said" | grep . | head -n 1)
+  # If git gave up here, `AFTER` would still hold files that are gone.
+  cat "$STORE/new" "$STORE/old" | only_files | g update-index --add --remove --replace -z --stdin 2>/dev/null
+  AFTER=$(g write-tree) || exit 1
+}
+"#;
+
+/// Notes which files aren’t in the state `NEW`, because git ignores them or they are very large.
+const LIST_SKIPPED: &str = r#"
+if g status --porcelain -z --no-renames --untracked-files=all --ignored=matching --ignore-submodules=all > "$STORE/said" 2>/dev/null; then
+  tr '\n\0' '\001\n' < "$STORE/said" | LC_ALL=C sed -n 's/^[!?][!?] //p' | tr '\n\001' '\0\n' > "$STORE/skipped-$NEW"
+else
+  # Before version 2.16, git can’t leave out what is in ignored folders.
+  { g ls-files -o -i --exclude-standard -z && g ls-files -o --exclude-standard -z; } > "$STORE/skipped-$NEW" || exit 1
+fi
+"#;
+
+/// Takes the files out of `new` that were there in the state `BASE` too, but not in it. They look new if git doesn’t
+/// ignore them any more, and would be deleted. The names of these are then in `spared`.
+const SPARE_SKIPPED: &str = r#"
+: > "$STORE/spared"
+if [ -s "$STORE/skipped-$BASE" ]; then
+  names < "$STORE/skipped-$BASE" > "$STORE/skipped"
+  names < "$STORE/new" | LC_ALL=C awk -v spared="$STORE/spared" 'NR == FNR { skipped[$0]; next }
+    { path = $0; is_skipped = path in skipped
+      while (!is_skipped && match(path, /\/[^\/]*$/)) { path = substr(path, 1, RSTART - 1); is_skipped = (path "/") in skipped }
+      if (is_skipped) print > spared; else print }' "$STORE/skipped" - | tr '\n\001' '\0\n' > "$STORE/left" || exit 1
+  mv -f "$STORE/left" "$STORE/new" || exit 1
+fi
+"#;
+
+/// Commits the files listed in the store as they are in `STATE`. This is prepared in an index of its own, so that nothing
+/// else gets in, not even what changes while hooks run, and so that the repository’s index only changes at the end.
+const COMMIT: &str = r#"
+if [ -e "$dir/MERGE_HEAD" ] || [ -e "$dir/CHERRY_PICK_HEAD" ] || [ -n "$(GIT_INDEX_FILE=$dir/index "$git" ls-files -u | head -n 1)" ]; then
+  echo 'A merge isn’t finished here. Finish it in the terminal first.' >&2; exit 1
+fi
+[ ! -e "$dir/index.lock" ] || { echo 'Git is busy here. Try again in a moment.' >&2; exit 1; }
+use_own_path
+zeros=$(printf %s "$EMPTY" | sed 's/./0/g')
+# Brings exactly the files in `gone` and `kept` to how they are in a state. Paths given to `git reset` would also mean
+# everything in a folder of that name.
+take() {
+  { xargs -0 sh -c 'zeros=$1; shift; for f do printf "0 %s\t%s\0" "$zeros" "$f"; done' sh "$zeros" < "$STORE/gone"
+    [ ! -s "$STORE/kept" ] || xargs -0 "$git" ls-tree -z "$1" -- < "$STORE/kept"; } | "$git" update-index -z --index-info
+}
+
+g diff-tree -r --no-renames "${HEAD_NOW:-$EMPTY}" "$STATE" | awk '$2 != "000000" && $2 != "160000" { print $4 }' | sort -u > "$STORE/copied"
+unset GIT_OBJECT_DIRECTORY GIT_OPTIONAL_LOCKS
+export GIT_INDEX_FILE="$STORE/next" GIT_ALTERNATE_OBJECT_DIRECTORIES="$STORE/objects" GIT_TERMINAL_PROMPT=0
+rm -f "$STORE/next" "$STORE/next.lock"
+"$git" read-tree "${HEAD_NOW:---empty}" && take "$STATE" && next=$("$git" write-tree) || exit 1
+cat "$STORE/gone" "$STORE/kept" | names > "$STORE/asked"
+"$git" diff-tree -r -z --no-renames --name-only "${HEAD_NOW:-$EMPTY}" "$next" | names | cmp -s - "$STORE/asked" ||
+  { echo 'A file and a folder with the same name have to be committed together.' >&2; exit 1; }
+"$git" pack-objects -q --stdout < "$STORE/copied" > "$STORE/pack" || exit 1
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS
+"$git" unpack-objects -q < "$STORE/pack" || exit 1
+[ "$("$git" rev-parse -q --verify 'HEAD^{commit}')" = "$HEAD_NOW" ] ||
+  { echo 'Something else was committed in the meantime. Look at the changes again.' >&2; exit 1; }
+# Into a file, because a program that a hook leaves running would keep the output open.
+PATH="$own" "$git" commit -q --message="$message" > "$STORE/said" 2>&1 || { cat "$STORE/said" >&2; exit 1; }
+unset GIT_INDEX_FILE
+export GIT_LITERAL_PATHSPECS=1
+# Hooks may have committed more. Without this, it would look as if that had been taken back.
+"$git" diff-tree -r -z --no-renames --name-only --diff-filter=D "${HEAD_NOW:-$EMPTY}" HEAD -- > "$STORE/gone"
+"$git" diff-tree -r -z --no-renames --name-only --diff-filter=d "${HEAD_NOW:-$EMPTY}" HEAD -- > "$STORE/kept"
+waited=0
+until take HEAD 2>/dev/null; do
+  waited=$((waited + 1))
+  [ "$waited" -lt 30 ] || { echo 'This is committed, but git was too busy to update what is staged. Run “git reset” in the terminal.' >&2; exit 1; }
+  sleep 0.1 2>/dev/null || sleep 1
+done
+"$git" update-index -q --refresh > /dev/null 2>&1
+"$git" rev-parse --short HEAD
+"#;
+
+/// Lists what the other worktrees of the repository have changed, without writing anything. For each: its name, the files
+/// that its commits changed since it and the shown one had the same history, and those that aren’t committed there.
+const ELSEWHERE: &str = r#"
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+root=$(git rev-parse --show-toplevel) || exit 1
+shown=$(git rev-parse -q --verify 'HEAD^{commit}')
+list=$(git worktree list --porcelain -z 2>/dev/null | LC_ALL=C tr '\n\0' '\001\n')
+# Before version 2.36, git doesn’t know `-z` here.
+[ -n "$list" ] || list=$(git worktree list --porcelain) || exit 1
+count=0
+printf '%s\n\n' "$list" | while IFS= read -r line; do
+  case $line in
+    'worktree '*) path=$(printf '%sx' "${line#worktree }" | LC_ALL=C tr '\001' '\n'); path=${path%x} branch= ;;
+    'branch refs/heads/'*) branch=${line#branch refs/heads/} ;;
+    bare | prunable*) path= ;;
+    '')
+      # Without its own `.git`, git would look at a repository further up.
+      [ -n "$path" ] && [ -e "$path/.git" ] && ! [ "$path" -ef "$root" ] || continue
+      count=$((count + 1))
+      [ "$count" -le 20 ] || break
+      printf '%s\0' "${branch:-${path##*/}}"
+      base=$(git -C "$path" merge-base "$shown" HEAD 2>/dev/null) &&
+        git -C "$path" diff-tree -r -z --no-renames --name-only "$base" HEAD --
+      printf '\0'
+      git -C "$path" -c core.fsmonitor=false -c status.renames=false status --porcelain -z --untracked-files=all \
+        --ignore-submodules=dirty
+      printf '\0' ;;
+  esac
+done
+"#;
+
+/// What to compare the files with.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Base {
+    LastCommit,
+    /// Where this branch left the main one.
+    Branch,
+    /// An earlier state, by the name that `snapshot` returned.
+    Snapshot(String),
+    /// Not the files as they are now, but what the commit with this name changed.
+    Commit(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    /// Says where the lines after it are.
+    Section,
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedLine {
+    pub kind: LineKind,
+    pub old_number: Option<usize>,
+    pub new_number: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    /// From the top of the repository.
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    pub added: usize,
+    pub removed: usize,
+    /// The start of a line with a password or key that isn’t in `lines`, because these are cut.
+    pub cut_secret: Option<String>,
+    /// What is easily missed in it, such as tests that were skipped.
+    pub hints: Vec<String>,
+    /// Empty for a file that isn’t text.
+    pub lines: Vec<ChangedLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changes {
+    pub root: String,
+    /// The name of the state that was compared with the base.
+    pub state: String,
+    /// The last commit at that time, or nothing if there was none.
+    pub head: String,
+    pub files: Vec<ChangedFile>,
+}
+
+impl Changes {
+    /// Asks an agent for the reasons of what is easily missed in them, or `None` if nothing is.
+    pub fn question(&self) -> Option<String> {
+        review_hints::question(&self.files)
+    }
+}
+
+/// How the files were before and after changes were discarded, by the names of these states.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discarded {
+    before: String,
+    after: String,
+    /// Why some of the changes are still there.
+    pub problem: Option<String>,
+}
+
+/// The changes in the repository around a folder, on this Mac or on a server. Every call may block.
+pub struct Repository {
+    connection: Option<Arc<SshConnection>>,
+    directory: String,
+    /// Where copies are kept while this exists.
+    store: Mutex<Option<String>>,
+    /// Held while the other worktrees are looked at.
+    looking_elsewhere: Mutex<()>,
+}
+
+impl Repository {
+    pub fn new(connection: Option<Arc<SshConnection>>, directory: String) -> Self {
+        Self { connection, directory, store: Mutex::new(None), looking_elsewhere: Mutex::new(()) }
+    }
+
+    pub fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub fn is_on(&self, connection: Option<&Arc<SshConnection>>) -> bool {
+        match (&self.connection, connection) {
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+            (own, other) => own.is_none() && other.is_none(),
+        }
+    }
+
+    fn run(&self, body: &str) -> Result<Vec<u8>, FileError> {
+        // Ends before the copies on this Mac are removed. A panic leaves nothing half done here.
+        let _using = self.connection.is_none().then(|| USING_COPIES.read().unwrap_or_else(PoisonError::into_inner));
+        // One at a time, because they use the same store.
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let connection = self.connection.as_deref();
+        let find_git = if connection.is_none() { FIND_GIT } else { "" };
+        let store = match &mut *store {
+            Some(store) => store,
+            None => {
+                let make = match connection {
+                    Some(_) => "mktemp -d \"${TMPDIR:-/tmp}/thedott.XXXXXX\"".into(),
+                    None => {
+                        let name = std::env::temp_dir().join(format!("{COPIES}{}.XXXXXX", process::id()));
+                        format!("mktemp -d {}", quoted(&name.to_string_lossy()))
+                    }
+                };
+                let made = script::run(connection, &make, 4096)?;
+                let made = String::from_utf8(made).map_err(|_| FileError::Malformed)?.trim().to_string();
+                if !made.starts_with('/') {
+                    return Err(FileError::Malformed);
+                }
+                store.insert(made)
+            }
+        };
+        let start =
+            format!("{find_git}STORE={}\ncd -- {} || exit 1\n{SNAPSHOT}", quoted(store), quoted(&self.directory));
+        script::run(connection, &(start + body), LIMIT)
+    }
+
+    /// Remembers the state of all files, and returns its name.
+    pub fn snapshot(&self) -> Result<String, FileError> {
+        let output = self.run(&format!("{LIST_SKIPPED}printf %s \"$NEW\""))?;
+        String::from_utf8(output).ok().filter(|name| is_name(name)).ok_or(FileError::Malformed)
+    }
+
+    /// Runs a script that only reads what is committed, so it needs no copy of the files.
+    fn read(&self, script: &str) -> Result<Vec<u8>, FileError> {
+        let connection = self.connection.as_deref();
+        let find_git = if connection.is_none() { FIND_GIT } else { "" };
+        let start = format!("{find_git}export GIT_OPTIONAL_LOCKS=0\ncd -- {} || exit 1\n", quoted(&self.directory));
+        script::run(connection, &(start + script), LIMIT)
+    }
+
+    /// The latest commits of the branch.
+    pub fn history(&self, count: usize) -> Result<Vec<Commit>, FileError> {
+        Ok(commit_history::parse(&self.read(&format!("COUNT={count}\n{}", commit_history::LIST))?))
+    }
+
+    pub fn changes(&self, base: &Base) -> Result<Changes, FileError> {
+        if let Base::Commit(name) = base {
+            if !is_name(name) {
+                return Err(FileError::Malformed);
+            }
+            return parse(&self.read(&format!("COMMIT={name}\n{}", commit_history::SHOW))?);
+        }
+        let body = format!(
+            "{}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
+             g diff-tree -r -z -M --raw \"$BASE\" \"$NEW\" || exit 1\nprintf '\\0'\n\
+             g diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
+             \"$BASE\" \"$NEW\"",
+            set_base(base)?
+        );
+        let mut changes = parse(&self.run(&body)?)?;
+        env_files::mark_missing(&mut changes, self.connection.as_deref());
+        Ok(changes)
+    }
+
+    /// The files that other worktrees of the repository have changed, each with the branches or folders of these. Nothing
+    /// if that can’t be told, or if an earlier call is still busy, so that these don’t pile up on a slow server.
+    pub fn changed_elsewhere(&self) -> Option<HashMap<String, Vec<String>>> {
+        let _only = self.looking_elsewhere.try_lock().ok()?;
+        let connection = self.connection.as_deref();
+        let find_git = if connection.is_none() { FIND_GIT } else { "" };
+        let script = format!("{find_git}cd -- {} || exit 1\n{ELSEWHERE}", quoted(&self.directory));
+        Some(parse_elsewhere(&script::run(connection, &script, LIMIT).ok()?))
+    }
+
+    /// Puts files back to how they were in the base, or all of them if none are named.
+    pub fn discard(&self, base: &Base, paths: &[&str]) -> Result<Discarded, FileError> {
+        let paths: String = paths.iter().map(|path| format!(" {}", quoted(path))).collect();
+        // Files that git ignores or that are very large aren’t in the state yet, but would be overwritten.
+        let body = format!(
+            "{}g diff-tree -r -z --name-only --diff-filter=D \"$BASE\" \"$NEW\" --{paths} > \"$STORE/gone\" || exit 1\n\
+             xargs -0 sh -c 'for f do [ ! -e \"$f\" ] && [ ! -L \"$f\" ] || \
+             find \"./$f\" \\( -type f -o -type l \\) -print0; done' sh \
+             < \"$STORE/gone\" | only_files | g update-index --add -z --stdin && NEW=$(g write-tree) || exit 1\n\
+             list_changes \"$BASE\" \"$NEW\" --{paths} || exit 1\n{SPARE_SKIPPED}\
+             [ -s \"$STORE/new\" ] || [ -s \"$STORE/old\" ] || {{ echo 'There is nothing here that can be discarded.' >&2; exit 1; }}\n\
+             check_folders || exit 1\n\
+             put_back \"$BASE\"\n\
+             [ -n \"$problem\" ] || [ ! -s \"$STORE/spared\" ] || problem=$(printf \
+             '“%s” was there before, but git didn’t keep track of it. It is left alone.' \"$(head -n 1 \"$STORE/spared\")\")\n\
+             printf '%s\\0%s\\0%s' \"$NEW\" \"$AFTER\" \"$problem\"",
+            set_base(base)?
+        );
+        let output = String::from_utf8_lossy(&self.run(&(PUT_BACK.to_string() + &body))?).into_owned();
+        let mut parts = output.splitn(3, '\0');
+        let mut state = || parts.next().filter(|name| is_name(name)).map(String::from).ok_or(FileError::Malformed);
+        let (before, after) = (state()?, state()?);
+        let problem = parts.next().map(str::trim).filter(|problem| !problem.is_empty()).map(String::from);
+        Ok(Discarded { before, after, problem })
+    }
+
+    /// Brings back what was discarded. Refuses if one of these files has changed since, and leaves all others alone.
+    pub fn restore(&self, discarded: &Discarded) -> Result<(), FileError> {
+        let Discarded { before, after, .. } = discarded;
+        if !is_name(before) || !is_name(after) {
+            return Err(FileError::Malformed);
+        }
+        // Where a file has given way to a folder, git takes only the files in that folder.
+        let body = format!(
+            "list_changes {before} {after} || exit 1\n\
+             cat \"$STORE/new\" \"$STORE/old\" > \"$STORE/touched\"\n\
+             only_files < \"$STORE/touched\" | g update-index --add --remove -z --stdin && NEW=$(g write-tree) || exit 1\n\
+             since=$(xargs -0 \"$git\" -c core.quotePath=false diff-tree -r --name-only {after} \"$NEW\" -- < \"$STORE/touched\") || exit 1\n\
+             [ -z \"$since\" ] || {{ printf '“%s” has changed since then, so nothing was brought back.\\n' \
+             \"$(printf '%s\\n' \"$since\" | head -n 1)\" >&2; exit 1; }}\n\
+             check_folders || exit 1\n\
+             put_back {before}\n[ -z \"$problem\" ] || {{ printf '%s\\n' \"$problem\" >&2; exit 1; }}"
+        );
+        self.run(&(PUT_BACK.to_string() + &body)).map(drop)
+    }
+
+    /// Commits files as they were in `changes`: `gone` are the paths that no longer exist, `kept` the others. Returns the
+    /// short name of the commit. Refuses if something has changed since. What else is staged stays staged.
+    pub fn commit(&self, changes: &Changes, gone: &[&str], kept: &[&str], message: &str) -> Result<String, FileError> {
+        let (state, head) = (&changes.state, &changes.head);
+        if !is_name(state) || !(head.is_empty() || is_name(head)) {
+            return Err(FileError::Malformed);
+        }
+        if gone.iter().chain(kept).any(|path| path.contains(char::REPLACEMENT_CHARACTER)) {
+            return Err(FileError::Message("A file name can’t be read here. Commit it in the terminal.".into()));
+        }
+        let list = |name: &str, paths: &[&str]| {
+            let paths: String = paths.iter().map(|path| format!("{} ", quoted(path))).collect();
+            format!("for f in {paths}; do printf '%s\\0' \"$f\"; done > \"$STORE/{name}\" || exit 1\n")
+        };
+        let body = format!(
+            "[ \"$HEAD_NOW\" = '{head}' ] || {{ echo 'The last commit is another one now. Look at the changes again.' >&2; exit 1; }}\n\
+             {}{}since=$(cat \"$STORE/gone\" \"$STORE/kept\" | \
+             xargs -0 \"$git\" -c core.quotePath=false diff-tree -r --name-only {state} \"$NEW\" --) || exit 1\n\
+             [ -z \"$since\" ] || {{ printf '“%s” has changed since you looked at it.\\n' \
+             \"$(printf '%s\\n' \"$since\" | head -n 1)\" >&2; exit 1; }}\n\
+             STATE={state} message={}\n{COMMIT}",
+            list("gone", gone),
+            list("kept", kept),
+            quoted(message)
+        );
+        let output = String::from_utf8_lossy(&self.run(&body)?).trim().to_string();
+        Some(output).filter(|name| !name.is_empty()).ok_or(FileError::Malformed)
+    }
+}
+
+/// Removes the copies on this Mac that a copy of the app left behind when it ended, and those of this one if it `is_ending`.
+/// They may hold passwords. Blocks until done.
+pub fn remove_old_copies(is_ending: bool) {
+    // What is still being put back comes from there. Then the next start removes them.
+    let unused = is_ending.then(|| USING_COPIES.try_write().ok()).flatten();
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let owner = name.to_str().and_then(|name| name.strip_prefix(COPIES)?.split_once('.')?.0.parse().ok());
+        let is_unused = |owner: u32| if owner == process::id() { unused.is_some() } else { !is_running(owner) };
+        // A link isn’t a folder here, and not followed.
+        if owner.is_some_and(is_unused) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            // The system empties this folder from time to time in any case.
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn is_running(process: u32) -> bool {
+    // Numbers below 1 stand for groups of processes.
+    let Some(process) = i32::try_from(process).ok().filter(|process| *process > 0) else { return true };
+    // SAFETY: signal 0 is never delivered. It only tells whether the process exists.
+    let is_found = unsafe { libc::kill(process, 0) } == 0;
+    is_found || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// Removes the copies.
+impl Drop for Repository {
+    fn drop(&mut self) {
+        let store = self.store.get_mut().unwrap_or_else(PoisonError::into_inner).take();
+        let connection = self.connection.take();
+        // On a thread of its own, because a server may take a while.
+        thread::spawn(move || {
+            if let Some(store) = store.filter(|store| store.contains("/thedott.")) {
+                // The system empties this folder from time to time in any case.
+                let _ = script::run(connection.as_deref(), &format!("rm -rf -- {}", quoted(&store)), 4096);
+            }
+            // This may have been the last one to use the login.
+            if let Some(connection) = connection.and_then(Arc::into_inner) {
+                connection.close();
+            }
+        });
+    }
+}
+
+/// Whether this is the name git gives to a state, and so can’t be anything else in a script.
+fn is_name(name: &str) -> bool {
+    name.len() >= 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn set_base(base: &Base) -> Result<String, FileError> {
+    Ok(match base {
+        Base::LastCommit => "BASE=${HEAD_NOW:-$EMPTY}\n".into(),
+        Base::Branch => "main=$(g symbolic-ref -q --short refs/remotes/origin/HEAD) || main=\n\
+             for name in $main main master trunk develop; do\n\
+             BASE=$(g merge-base HEAD \"$name\" 2>/dev/null) && break\ndone\n\
+             [ -n \"$BASE\" ] || { echo 'There is no main branch to compare with.' >&2; exit 1; }\n"
+            .into(),
+        Base::Snapshot(name) if is_name(name) => format!("BASE={name}\n"),
+        // What is committed isn’t a change that can be taken back here.
+        Base::Snapshot(_) | Base::Commit(_) => return Err(FileError::Malformed),
+    })
+}
+
+/// Reads the top folder, the name of the state, a list of files, an empty entry, and then the changed lines of the same files.
+fn parse(output: &[u8]) -> Result<Changes, FileError> {
+    let mut rest = output;
+    let mut next = || {
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        let entry = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 1..];
+        Some(entry)
+    };
+    let malformed = || FileError::Malformed;
+    let root = next().ok_or_else(malformed)?;
+    let state = next().filter(|name| is_name(name)).ok_or_else(malformed)?;
+    let head = next().ok_or_else(malformed)?;
+    let mut files = Vec::new();
+    // The file of each part of the lines.
+    let mut parts = Vec::new();
+    loop {
+        let entry = next().ok_or_else(malformed)?;
+        if entry.is_empty() {
+            break;
+        }
+        let status = entry.rsplit(' ').next().and_then(|status| status.chars().next());
+        let kind = match status {
+            Some('A') => ChangeKind::Added,
+            Some('D') => ChangeKind::Deleted,
+            Some('R' | 'C') => ChangeKind::Renamed,
+            _ => ChangeKind::Modified,
+        };
+        let first = next().ok_or_else(malformed)?;
+        let (path, old_path) = match kind {
+            ChangeKind::Renamed => (next().ok_or_else(malformed)?, Some(first)),
+            _ => (first, None),
+        };
+        // A link that became a file is listed once, but shown as removed and added.
+        parts.extend(std::iter::repeat_n(files.len(), if status == Some('T') { 2 } else { 1 }));
+        files.push(ChangedFile {
+            path,
+            old_path,
+            kind,
+            added: 0,
+            removed: 0,
+            cut_secret: None,
+            hints: Vec::new(),
+            lines: Vec::new(),
+        });
+    }
+    let patch = String::from_utf8_lossy(rest);
+    let (mut parts, mut index) = (parts.into_iter(), None);
+    let (mut old_left, mut new_left) = (0, 0);
+    let (mut old_number, mut new_number) = (0, 0);
+    for line in patch.split('\n') {
+        // Inside a section, a line can look like anything, so the numbers say where it ends.
+        if old_left == 0 && new_left == 0 && line.starts_with("diff --git ") {
+            index = parts.next();
+            continue;
+        }
+        let Some(file) = index.and_then(|index: usize| files.get_mut(index)) else { continue };
+        if old_left == 0 && new_left == 0 {
+            if let Some((old, new, place)) = section(line) {
+                (old_number, old_left) = old;
+                (new_number, new_left) = new;
+                let text = cut(place);
+                file.lines.push(ChangedLine { kind: LineKind::Section, old_number: None, new_number: None, text });
+            }
+            continue;
+        }
+        let (kind, text) = match line.as_bytes().first() {
+            Some(b'+') => (LineKind::Added, &line[1..]),
+            Some(b'-') => (LineKind::Removed, &line[1..]),
+            Some(b'\\') => continue,
+            Some(_) => (LineKind::Context, line.get(1..).unwrap_or_default()),
+            None => (LineKind::Context, ""),
+        };
+        if kind == LineKind::Added && text.len() > LINE_LIMIT && file.cut_secret.is_none() {
+            file.cut_secret = secrets::first_place(text).map(|line| cut(&line));
+        }
+        let mut changed = ChangedLine { kind, old_number: None, new_number: None, text: cut(text) };
+        if kind != LineKind::Added {
+            changed.old_number = Some(old_number);
+            old_number += 1;
+            old_left = old_left.saturating_sub(1);
+        }
+        if kind != LineKind::Removed {
+            changed.new_number = Some(new_number);
+            new_number += 1;
+            new_left = new_left.saturating_sub(1);
+        }
+        file.added += usize::from(kind == LineKind::Added);
+        file.removed += usize::from(kind == LineKind::Removed);
+        file.lines.push(changed);
+    }
+    for file in &mut files {
+        file.hints = review_hints::hints(file);
+    }
+    Ok(Changes { root, state, head, files })
+}
+
+/// Reads for each worktree its name, the paths from its commits, an empty entry, what `git status` says, and an empty entry.
+fn parse_elsewhere(output: &[u8]) -> HashMap<String, Vec<String>> {
+    let mut files: HashMap<String, Vec<String>> = HashMap::new();
+    let mut entries = output.split(|byte| *byte == 0).map(|entry| String::from_utf8_lossy(entry).into_owned());
+    while let Some(name) = entries.next().filter(|name| !name.is_empty()) {
+        let mut paths: HashSet<_> = entries.by_ref().take_while(|path| !path.is_empty()).collect();
+        while let Some(entry) = entries.next().filter(|entry| !entry.is_empty()) {
+            // Two letters and a space come before the path. The old one of a renamed file follows on its own.
+            let (status, path) = entry.split_at_checked(3).unwrap_or_default();
+            paths.insert(path.into());
+            if status.contains(['R', 'C']) {
+                paths.extend(entries.next());
+            }
+        }
+        for path in paths {
+            files.entry(path).or_default().push(name.clone());
+        }
+    }
+    files
+}
+
+/// Reads `@@ -12,3 +14,5 @@ fn name()`: the first line and how many there are, before and after, and what follows.
+#[expect(clippy::type_complexity, reason = "only used once")]
+fn section(line: &str) -> Option<((usize, usize), (usize, usize), &str)> {
+    let (ranges, place) = line.strip_prefix("@@ -")?.split_once(" @@")?;
+    let (old, new) = ranges.split_once(" +")?;
+    let range = |text: &str| {
+        let (start, count) = text.split_once(',').unwrap_or((text, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    };
+    Some((range(old)?, range(new)?, place.trim()))
+}
+
+fn cut(line: &str) -> String {
+    let line = line.trim_end_matches('\r').replace('\t', "    ");
+    if line.chars().count() > LINE_LIMIT { line.chars().take(LINE_LIMIT).chain(['…']).collect() } else { line }
+}

@@ -1,0 +1,209 @@
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use uuid::Uuid;
+
+use crate::models::{PortForward, SshHost};
+use crate::services::file_service::FileError;
+use crate::services::{app_paths, script, shell_integration};
+
+/// One `ssh` login shared by the terminal and the file browser.
+///
+/// The terminal runs the system `ssh`, so passwords, two-factor prompts, agents and `~/.ssh/config` all behave
+/// as usual. OpenSSH multiplexing then lets file access reuse that login without asking again.
+pub struct SshConnection {
+    pub host: SshHost,
+    socket: PathBuf,
+    /// Opened after the login, in addition to those of the host.
+    added_forwards: Mutex<Vec<PortForward>>,
+}
+
+impl SshConnection {
+    pub const EXECUTABLE: &str = "/usr/bin/ssh";
+
+    /// A new login, started by running `ssh` with `terminal_arguments`.
+    pub fn new(host: SshHost) -> Result<Self, FileError> {
+        if let Some(problem) = host.problem() {
+            return Err(FileError::Message(problem));
+        }
+        if !host.other_options.is_empty() {
+            return Err(FileError::Message(format!(
+                "You reached {} with options that can’t be repeated here ({}). Type the ssh command again in a terminal.",
+                host.summary(),
+                host.other_options
+            )));
+        }
+        let name = Uuid::new_v4().simple().to_string();
+        Ok(Self::on_socket(host, app_paths::create_sockets()?.join(&name[..8])))
+    }
+
+    /// A login the user started by typing `ssh` in a local shell, which reports the socket name.
+    /// Returns `None` for a name the shell integration would not have produced.
+    pub fn typed(host: SshHost, socket_name: &str) -> Option<Self> {
+        let is_valid = !socket_name.is_empty() && socket_name.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-');
+        (is_valid && host.problem().is_none()).then(|| Self::on_socket(host, app_paths::sockets().join(socket_name)))
+    }
+
+    fn on_socket(host: SshHost, socket: PathBuf) -> Self {
+        Self { host, socket, added_forwards: Mutex::default() }
+    }
+
+    /// The ports of the server that answer on this Mac.
+    pub fn forwards(&self) -> Vec<PortForward> {
+        let added = self.added_forwards.lock().unwrap_or_else(PoisonError::into_inner);
+        self.host.forwards.iter().chain(added.iter()).cloned().collect()
+    }
+
+    /// Makes a port of the server answer on this Mac, under the same number if that is free. Blocks briefly.
+    pub fn forward(&self, port: u16) -> Result<PortForward, FileError> {
+        let known = self.forwards().into_iter().find(|known| known.port == port && known.address == "localhost");
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        // Ports below 1024 are only for administrators on many computers.
+        let same = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok().filter(|_| port >= 1024);
+        let free = same.map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)), Ok)?;
+        let local_port = free.local_addr()?.port();
+        drop(free);
+        let forward = PortForward { local_port, address: "localhost".into(), port };
+        if !self.control(&["forward", "-L", &forward.argument()]) {
+            return Err(FileError::Message(format!("The server doesn’t allow access to port {port}.")));
+        }
+        self.added_forwards.lock().unwrap_or_else(PoisonError::into_inner).push(forward.clone());
+        Ok(forward)
+    }
+
+    /// Ends the access to a port that was opened after the login. Blocks briefly.
+    pub fn stop_forward(&self, forward: &PortForward) {
+        self.control(&["cancel", "-L", &forward.argument()]);
+        self.added_forwards.lock().unwrap_or_else(PoisonError::into_inner).retain(|added| added != forward);
+    }
+
+    /// Arguments for the interactive session shown in the terminal. It starts in `directory` if that still exists.
+    pub fn terminal_arguments(&self, directory: Option<&str>) -> Vec<String> {
+        // ControlPersist puts the shared login in its own process. Without it, `exit` in the terminal
+        // would hang until the file browser disconnects.
+        let mut arguments = vec!["-t".into()];
+        for option in ["ControlMaster=auto", &self.control_path(), "ControlPersist=30"] {
+            arguments.extend(["-o".into(), option.into()]);
+        }
+        // Without these, a connection that was cut off looks alive for many minutes.
+        for option in ["ServerAliveInterval=15", "ServerAliveCountMax=3"] {
+            arguments.extend(["-o".into(), option.into()]);
+        }
+        // Another terminal on the same login already holds the ports.
+        if !self.socket.exists() {
+            arguments.extend(self.host.forwards.iter().flat_map(|forward| ["-L".into(), forward.argument()]));
+        }
+        arguments.extend(self.host_arguments());
+        if self.host.shell_integration {
+            arguments.push(shell_integration::remote_command(directory));
+        }
+        arguments
+    }
+
+    /// Whether the login has completed and can be shared. Blocks briefly.
+    pub fn is_ready(&self) -> bool {
+        self.socket.exists() && self.control(&["check"])
+    }
+
+    /// Whether the server still runs commands. Blocks until it does, but not longer than `patience`.
+    pub fn answers(&self, patience: Duration) -> bool {
+        // Any answer will do, also an error.
+        !matches!(script::run_within(Some(self), "exit 0", 1024, patience, &AtomicBool::new(false)), Ok(None))
+    }
+
+    /// Ends the shared login. Blocks briefly.
+    pub fn close(&self) {
+        if self.socket.exists() {
+            self.control(&["exit"]);
+        }
+    }
+
+    pub(crate) fn sftp_command(&self) -> Command {
+        let mut command = Command::new(Self::EXECUTABLE);
+        // BatchMode: this process has no terminal, so it must never wait for a password.
+        command
+            .args(["-o", "ControlMaster=no", "-o", &self.control_path(), "-o", "BatchMode=yes", "-s"])
+            .args(self.host_arguments())
+            .arg("sftp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command
+    }
+
+    /// Runs a command on the server through the shared login, without a terminal.
+    pub(crate) fn command(&self, remote: &str) -> Command {
+        let mut command = Command::new(Self::EXECUTABLE);
+        command.args(self.command_arguments()).arg(remote);
+        command
+    }
+
+    fn command_arguments(&self) -> Vec<String> {
+        let control_path = self.control_path();
+        let options = ["-T", "-o", "ControlMaster=no", "-o", &control_path, "-o", "BatchMode=yes"].into_iter();
+        // Without a shared login this logs in itself, and then it must not open the ports or run the command that
+        // the user’s config has for terminals.
+        let options =
+            options.chain(["-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"]);
+        options.map(String::from).chain(self.host_arguments()).collect()
+    }
+
+    /// Arguments up to the address, for a command that may run for days.
+    pub(crate) fn follow_arguments(&self) -> Vec<String> {
+        // As in a terminal, a connection that was cut off must not look alive.
+        let options = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].map(String::from);
+        options.into_iter().chain(self.command_arguments()).collect()
+    }
+
+    /// The command with which another program on this Mac can run something on the server, as long as this login is open.
+    pub fn lent_command(&self) -> String {
+        let control_path = shell_integration::quoted(&self.control_path());
+        // Without the shared login, `ssh` would log in itself. A proxy that ends at once prevents that.
+        let options = "-o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false";
+        let address = shell_integration::quoted(&self.host.address);
+        format!("{} -F none -o {control_path} {options} -- {address}", Self::EXECUTABLE)
+    }
+
+    fn control_path(&self) -> String {
+        format!("ControlPath={}", self.socket.display())
+    }
+
+    fn host_arguments(&self) -> Vec<String> {
+        let host = &self.host;
+        let mut arguments = Vec::new();
+        if let Some(port) = host.port {
+            arguments.extend(["-p".into(), port.to_string()]);
+        }
+        if !host.user.is_empty() {
+            arguments.extend(["-l".into(), host.user.clone()]);
+        }
+        if !host.jump_host.is_empty() {
+            arguments.extend(["-J".into(), host.jump_host.clone()]);
+        }
+        if !host.identity_file.is_empty() {
+            let file = app_paths::expand_tilde(&host.identity_file);
+            arguments.extend(["-i".into(), file, "-o".into(), "IdentitiesOnly=yes".into()]);
+        }
+        arguments.extend(["--".into(), host.address.clone()]);
+        arguments
+    }
+
+    fn control(&self, command: &[&str]) -> bool {
+        Command::new(Self::EXECUTABLE)
+            // With the user’s config, `cancel` would also end the ports that are opened there.
+            .args(["-F", "none", "-o", &self.control_path(), "-O"])
+            .args(command)
+            .args(self.host_arguments())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+}

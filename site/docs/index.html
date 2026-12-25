@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation: thedott.dev</title>
+<meta name="description" content="How to install and use thedott.dev, a Mac terminal for coding agents and servers.">
+<link rel="icon" href="../images/icon.png">
+<link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="name" href="../"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>thedott.dev</a>
+  <nav aria-label="Main">
+    <a href="./" aria-current="page">Documentation</a>
+    <a href="../#download">Download</a>
+  </nav>
+</header>
+<div class="docs">
+<nav class="contents" aria-label="Contents">
+  <a href="#start">Install</a>
+  <a href="#terminal">Terminal</a>
+  <a href="#logs">Reading logs</a>
+  <a href="#claude-code">Coding agents</a>
+  <a href="#changes">Reviewing changes</a>
+  <a href="#tasks">Agent tasks</a>
+  <a href="#pipeline">Pull requests and CI</a>
+  <a href="#hosts">Hosts</a>
+  <a href="#files">Files and editor</a>
+  <a href="#overview">Server overview</a>
+  <a href="#many">Several hosts</a>
+  <a href="#docker">Docker</a>
+  <a href="#cluster">Kubernetes</a>
+  <a href="#terraform">Terraform</a>
+  <a href="#aws">AWS profiles</a>
+  <a href="#risky">Risky commands</a>
+  <a href="#other-agents">Program status</a>
+  <a href="#settings">Settings</a>
+  <a href="#data">Your data</a>
+  <a href="#shortcuts">Keyboard shortcuts</a>
+  <a href="#problems">Problems</a>
+  <a href="#new">What’s new</a>
+</nav>
+<main id="main">
+<h1>Documentation</h1>
+<section id="start">
+<h2>Install</h2>
+<p>You need a Mac with Apple silicon and macOS 26.</p>
+<ol><li><a href="../@DOWNLOAD@" download>Download version @VERSION@</a> and open the disk image.</li><li>Drag thedott.dev to Applications, then open it from there.</li><li>macOS refuses the first time. Open System Settings, Privacy &amp; Security, scroll to Security, and click Open Anyway.</li></ol>
+<p>The third step is needed because the app isn’t registered with Apple yet. Before you allow it, check that the file is the one from this site. Run the first line in the folder you downloaded it to. It should print the second:</p>
+<pre tabindex="0"><code>shasum -a 256 @FILE@
+@SHA256@  @FILE@</code></pre>
+<p>To update, download the new version and replace the old one. Your hosts and settings stay, but macOS asks you to allow each new version. To remove the app, delete it from Applications, along with the folder named under <a href="#data">Your data</a>.</p>
+</section>
+
+<section id="terminal">
+<h2>Terminal</h2>
+<p>thedott.dev runs the shell you already use, with your own settings. Tab completion, prompts and programs such as vim and tmux work as they do elsewhere.</p>
+<ul><li><kbd>⌘T</kbd> opens a terminal, <kbd>⌘D</kbd> a second one beside it. <kbd>⌘1</kbd> to <kbd>⌘9</kbd> go to a terminal by its place in the sidebar.</li>
+<li><kbd>⌘P</kbd> finds files, folders, terminals and hosts, and actions such as Review changes.</li>
+<li><kbd>⌘R</kbd> searches the last 5,000 commands you ran. Return puts one at the prompt, and <kbd>⌘↩</kbd> runs it. Pin the ones you often need.</li>
+<li><kbd>⇧⌘S</kbd> opens your saved commands and messages.</li>
+<li>While you type, an earlier command may appear in gray. Press → to take it.</li>
+<li>Hold <kbd>⌘</kbd> and click a web address to open it in the browser, or a path such as <code>src/main.go:42</code> to open the file at that line.</li>
+<li>Right-click a terminal in the sidebar to rename it, duplicate it or show it beside another one.</li></ul>
+<h3>Open a file from the prompt</h3><p>In zsh and bash, <code>thedott config.yaml</code> opens the file in the editor. This also works on a server while Track commands is on for it.</p>
+<h3>Marks beside commands</h3><p>In zsh and bash, a line beside the output shows where a command begins and whether it failed. <kbd>⇧⌘↑</kbd> and <kbd>⇧⌘↓</kbd> go from one to the next. <kbd>⇧⌘C</kbd> copies the last output.</p>
+<h3>Change the order</h3><p>Drag terminals, hosts, folders of hosts, file tabs, waiting messages and saved commands to the place you want. The order is kept.</p>
+<h3>Saved commands and messages</h3><p>Save a command, or a message you often send to agents, under a name. Write a blank as <code>{{name}}</code>, as in <code>kubectl logs -f {{pod}}</code>, and you are asked for it each time. Commands go to the prompt and messages to the agent, and you press Return yourself. If one seems to hold a password or key, you are warned before you save it.</p>
+<h3>Open a folder</h3><p>Drop a folder on the app’s icon in the Dock to open a terminal there, or run <code>open -a thedott.dev .</code> in another terminal.</p>
+<h3>Project commands</h3><p>Press <kbd>⌘P</kbd> and type the name of a script from <code>package.json</code>, a target from the <code>Makefile</code>, a recipe from the <code>justfile</code>, a task from the <code>Taskfile</code> or a service from the Compose file. In a folder with Terraform files, a Helm chart or a kustomization, you also find <code>terraform plan</code>, <code>helm template</code> or <code>kubectl diff</code>. The command is put at the prompt, and Return runs it. If an agent keeps this terminal busy, the command goes to one beside it.</p>
+<h3>Find a tool</h3><p>The button with four squares at the top right lists everything the app can show for this terminal: changes, pull requests, worktrees, past conversations, the overview, Docker, the cluster and more. You find the same by name with <kbd>⌘P</kbd>.</p>
+<h3>After a restart</h3><p>Your terminals open again in the folders they were in. If an agent was running, the command to continue is already typed. Press Return to run it. Agents that support it go on with the same conversation, others with the last one in the folder.</p>
+<h3>Colors</h3><p>Programs choose colors without knowing whether your background is light or dark. Text that could hardly be read on its background is made lighter or darker. Faint text and text that a program hides stay as they are.</p>
+</section>
+
+<section id="logs">
+<h2>Reading logs</h2>
+<p>Press <kbd>⌥⌘F</kbd>, or point at a command and click the magnifier, to read what it printed as a log. It keeps up while the command runs, for example <code>kubectl logs -f</code>, <code>docker compose logs -f</code> or <code>journalctl -f</code>, on your Mac or on a server.</p>
+<ul><li>Type words to filter. <code>-health</code> leaves out lines with that word. <b>Warnings</b> and <b>Errors</b> hide what is less important.</li>
+<li>JSON, <code>key=value</code> pairs, web server logs and the usual plain formats are understood. Click a message for its fields.</li>
+<li>A stack trace stays with its error, also when you filter.</li>
+<li><b>Group similar</b> counts messages that differ only in numbers, the most frequent first.</li>
+<li><b>Tell me</b> notifies you when another message fits the filter while you are in another app. The pane has to stay open.</li>
+<li><b>Send to agent</b> sends what is shown, with similar messages only once. That saves many tokens.</li></ul>
+<p>It reads what the terminal still holds. Lines that have scrolled out of it are gone, and full-screen programs such as <code>less</code> can’t be read.</p>
+</section>
+
+<section id="claude-code">
+<h2>Coding agents</h2>
+<p>Start your agent as usual, on your Mac or on a server. The sidebar shows its task and whether it is working, done or waiting for you. On your Mac, a terminal is named after its folder. The title of the chat takes that place until the agent ends, unless you gave the terminal a name. On a server, the name of the server stays.</p>
+<p>Reviewing changes, tasks, checks and sending text work with every agent that runs in a terminal. The menu for a new task lists Claude Code, Codex, Gemini CLI, OpenCode, Aider, Amp, Copilot CLI, Crush, Cursor CLI, Goose, Grok Build, Pi and Qwen Code, and you can enter the command of another one. The rest depends on what an agent tells the app:</p>
+<table><tr><th>What works</th><th>Claude Code</th><th>Codex</th><th>Gemini CLI</th><th>Qwen Code</th><th>OpenCode 2</th></tr>
+<tr><td>State in the sidebar</td><td>Yes, from 2.1.295</td><td>Yes, on this Mac</td><td>Yes, unless its window title is off</td><td>Yes, unless its window title is off</td><td>Yes</td></tr>
+<tr><td>Search past conversations</td><td>Yes</td><td>Yes, unless compressed</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Recap, context size and usage</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, unless its window title is off or the same as another one’s</td></tr></table>
+<p>Codex only tells about a question while you look at another terminal or app. Until you do, it shows as working. After a turn in its plan mode, it always counts as waiting for you.</p>
+<ul><li><kbd>⇧⌘A</kbd> goes to the next terminal that waits for you.</li>
+<li><kbd>⌥⌘R</kbd> lists your latest 200 conversations on this Mac with Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code and OpenCode. Search their titles, folders and what was said. Choosing one resumes it in a new terminal in its folder.</li>
+<li><kbd>⇧⌘E</kbd> shows a recap of the session in this terminal: your requests, the last answer to each, the questions you answered, and the files that changed. Commands that could have broken something, such as <code>rm -r</code> or <code>kubectl delete</code>, are listed with a mark, and <b>Show all</b> lists the rest. It works for Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code on this Mac.</li>
+<li><kbd>⇧⌘↩</kbd> sends the selected text to the agent. With nothing selected, it sends the last output. It is typed into the message, and you send it. If no agent is running, you can start one with it.</li>
+<li><kbd>⌘V</kbd> pastes an image, and you can drop files on the terminal. On a server, they are uploaded to a temporary folder first. Each file can have up to 50 MB.</li>
+<li><kbd>⇧↩</kbd> starts a new line in your message.</li>
+<li>The title bar shows how many tokens the conversation takes up in the context of Claude Code, Codex, Gemini CLI, OpenCode or Qwen Code, for sessions on this Mac.</li>
+<li>After a minute, the sidebar also shows how long the agent has been working or waiting.</li>
+<li><b>Agent › Usage…</b> adds up the tokens of Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code on this Mac by project and model. These are counts, not prices.</li>
+<li>While an agent works on this Mac, the Mac doesn’t go to sleep on its own. You can turn this off in Settings.</li></ul>
+<h3>Limits of your plan</h3><p><b>Agent › Usage…</b> shows how much of your Codex plan is used and when it resets, from the files that Codex writes. For Claude Code, turn on “Claude Code plan limits” in Settings first. It then loads a small plugin from thedott.dev in terminals you open from then on, which passes on these numbers and nothing else. It needs Claude Code 2.1.287 or later, and the numbers appear after its first answer. From 50% on, the title bar shows the limit too. It turns orange at 80% and red at 95%. If the limit is used up while an agent waits in a terminal, you get a notification when it has reset and you are in another app.</p>
+<h3>Keep old conversations</h3><p>Claude Code deletes old conversations, after 30 days unless you change it. <kbd>⌥⌘R</kbd> tells you when some may go within 7 days. To keep them, raise <code>cleanupPeriodDays</code> in the settings of Claude Code. Settings of a project or an organization go before yours.</p>
+<h3>Go on with another agent</h3><p>When one agent is stuck or has reached its limit, open the recap and choose <b>Go on with another agent…</b>. The other one gets your last requests, the last answer and the files that changed, in the same folder. You can edit the text first.</p>
+<h3>Instructions, skills, MCP servers, hooks and permissions</h3><p><b>Agent › What Agents Get Here…</b> shows what Claude Code, Codex, Copilot CLI, Gemini CLI, OpenCode and Qwen Code get in this folder: which instruction files each one reads, such as <code>CLAUDE.md</code>, <code>AGENTS.md</code> and <code>GEMINI.md</code>, how long they are, and which MCP servers it can use. If an agent misses the file that the others read, <b>Link the file…</b> puts the command for a link at the prompt.</p>
+<p><b>Add to</b> puts the command that adds an MCP server to another agent at the prompt. Passwords and keys are hidden and never part of that command: servers with one in their settings can’t be added this way.</p>
+<p><b>Skills</b> lists the skills each agent finds. If some agents miss one, <b>Share with</b> puts the command at the prompt that links it into a folder they look in.</p>
+<p><b>Hooks</b> lists the commands that each agent runs by itself at certain moments, and the plugins of OpenCode. Look at those of a project you don’t know before you start an agent in it. What plugins and extensions add isn’t listed.</p>
+<p><b>Permissions</b> shows what the settings let each agent do without asking you: how it starts, and what is allowed, asked for or forbidden. What is dangerous to allow comes first, such as <code>Bash(python3:*)</code>, which can run anything. What you only allowed for one session, and what your organization sets up online, isn’t known here.</p>
+<h3>Check after each turn</h3><p>Choose <b>Agent › Check After Each Turn…</b> and enter a command that tells whether the project is in order, such as <code>make test</code>. It runs in the background whenever an agent has changed files in the project, in the folder where it works. The title bar shows how it went. Click the mark to read the output, run it again or send a failure to the agent. The text is typed into the message, and you send it.</p>
+<p>The command is remembered for the project and all its worktrees. An agent that doesn’t report its status is checked when it quits. Checks work only in a git repository on this Mac, and are stopped after 30 minutes. To make Claude Code itself go on until the tests pass, use one of its <a href="https://code.claude.com/docs/en/hooks">Stop hooks</a> instead.</p>
+<h3>Work on a server from here</h3><p>An agent on this Mac, such as Claude Code, can use a server you are connected to, without a key or password. Right-click the server’s terminal in the sidebar and choose “Let an agent use this server…”. The agent gets a command that runs through your open login and stops working when that login ends.</p>
+<p>The agent can then do there what you can do. It is told to ask you before it changes anything, but only its own permission questions make sure of that, and “Ask before risky commands” doesn’t cover it.</p>
+<h3>Passwords and keys</h3><p>If the text you send seems to hold a password or key, the app asks first and can hide it. This covers selections, output and review comments, not what you paste or type, or what the agent reads itself. It is a guess and can miss some.</p>
+<p>thedott.dev never answers a permission question for you.</p>
+</section>
+
+<section id="changes">
+<h2>Reviewing changes</h2>
+<p>Press <kbd>⇧⌘R</kbd>, or click the branch in the title bar. The folder has to be in a git repository, on your Mac or on a server.</p>
+<ul><li><b>Last turn</b> shows what changed since you sent your last message to the agent.</li><li><b>Earlier turns</b> compares with how the files were before one of the last 20 turns that changed something. <b>Discard all…</b> then goes back to that point, and Undo brings everything back, step by step if you went back more than once. Files that git ignored at that time are left alone. It works with every agent whose turns the app can tell apart, until you quit the app.</li><li><b>Last commit</b> shows everything that isn’t committed.</li><li><b>Whole branch</b> compares with the main branch.</li></ul>
+<h3>History</h3><p><b>History</b> lists the commits of the branch you are on, with their authors, branches and tags. Click one to read its message and what it changed. A merge shows what it brought into the branch. Nothing can be changed there.</p>
+<h3>What is easily missed</h3><p>A triangle marks files with changes that are worth a second look. The words beside it say what was found:</p>
+<ul><li><b>Tests and packages:</b> tests that were deleted or skipped, warnings that were silenced, new packages, and changed CI steps.</li>
+<li><b>Agents and automatic commands:</b> files that say what agents may do or run, such as <code>.claude/settings.json</code> and <code>.mcp.json</code>, and files that run commands by themselves, such as <code>.envrc</code> and git hooks in the project.</li>
+<li><b>Terraform, Kubernetes, Docker and clouds:</b> what opens something to everyone, allows everything, gives a container more rights, protects less against deletion, or uses an image without a fixed version.</li>
+<li><b>GitHub workflows:</b> scripts that contain what strangers may write, such as the title of an issue, <code>pull_request_target</code>, and actions that follow a branch instead of a version.</li>
+<li><b>Database migrations:</b> what deletes tables or columns, <code>UPDATE</code> and <code>DELETE</code> without a <code>WHERE</code>, and migrations that existed before and were changed or deleted, because they may have run already.</li>
+<li><b>Missing variables:</b> if <code>.env.example</code> got variables that your <code>.env</code> doesn’t have, they are named. Your <code>.env</code> is only searched for these names, and nothing else in it is shown.</li>
+<li><b>All files:</b> security checks that are turned off, such as with <code>curl -k</code>.</li></ul>
+<p>All of this can be right, but agents sometimes do it only to finish the task. The app looks for common ways to write these things, so a file without a mark can still have a problem. <b>Ask why</b> asks your agent for the reasons, before it changes anything.</p>
+<h3>Comments</h3><p>Click a line, write a comment, and go on reading. When you are done, send all of them to the agent as one message. Comments stay when you close the pane, until you send or delete them.</p>
+<h3>Second opinion</h3><p><b>Second opinion…</b> starts another agent in the same folder and asks it to read the changes, without changing anything. You can edit the request first. To pass on what it found, select it and press <kbd>⇧⌘↩</kbd>.</p>
+<h3>The same file in two copies</h3><p>If a file was also changed in another worktree of the project, it says “Also changed in” with the name. You then know before merging that the two may collide.</p>
+<h3>Committing</h3><p>Choose Commit, untick files you want to leave out, check the message and press Return. The list switches to all changes since the last commit, so you see everything that goes in. If an agent is running, its name for the task is suggested. The files are committed exactly as you saw them: if one has changed since, nothing is committed. Other files you have staged stay staged. Your git hooks run, and if one refuses, you see why.</p>
+<h3>Discarding</h3><p>Discard a file or all changes with the arrow beside them. Undo appears at the bottom and brings them back, as long as the terminal stays open and, on a server, connected. If a file has changed again in the meantime, it is left alone.</p>
+</section>
+
+<section id="tasks">
+<h2>Agent tasks</h2>
+<p>Press <kbd>⇧⌘T</kbd>, say what the agent should do, and press <kbd>⌘↩</kbd>.</p>
+<p>With “Work in its own copy” on, the agent works on a new branch in a new folder beside your project, called a worktree in git. For a project named <code>shop</code>, these folders are in <code>shop-worktrees</code>. It starts from the last commit, so changes you haven’t committed aren’t in it.</p>
+<p>Files such as <code>.env</code> and <code>.npmrc</code> that git ignores are copied into it. To choose the files yourself, list them in <code>.worktreeinclude</code>. Beside the name of the branch you can enter a command to run first, such as <code>npm install</code>. It is remembered for the project, and if it fails, the agent doesn’t start.</p>
+<p>When the work is merged, right-click the terminal and choose “Close and delete worktree…”. You are told first if there are changes or ignored files that would be lost. The branch itself stays.</p>
+<h3>A port for each copy</h3><p>If several copies start the same dev server, they fight over its port. Turn on “Use its own port”, and the terminal of the new copy gets a free port in <code>PORT</code> and <code>THEDOTT_PORT</code>, with the nine after it kept free for the same copy. Later terminals in that folder get the same one. Tools that ignore <code>PORT</code>, such as Vite, need <code>--port $THEDOTT_PORT</code>.</p>
+<h3>Clean up</h3><p><b>Agent › Worktrees…</b> lists all copies of the project and says which are merged, which have commits that aren’t, and which have changes nobody has committed. A branch counts as merged if merging it would change nothing, so squashed commits count too. Open or delete a copy there.</p>
+<h3>One task for several agents</h3><p>Choose “Give it to another agent too” and pick up to four more. The same agent can be there twice. Each works in its own copy, on a branch such as <code>codex/add-a-discount</code>, and does the whole task, so each also uses its own tokens.</p>
+<p><b>Agent › Compare Attempts…</b> puts the results side by side: what each agent is doing, which files it changed, and whether your check passes. <b>Merge</b> puts the <code>git merge</code> command at the prompt of the original folder. If an attempt isn’t committed yet, the button says Commit and opens the review.</p>
+<h3>Next messages</h3><p>Press <kbd>⌥⌘↩</kbd> to write what the agent should do next, while it is still working. Each message is sent when a turn ends. They wait while the agent has a question, after an error, while your check runs or has failed, and while you are typing something yourself. The number in the title bar shows how many are left. The agent has to report its state for this.</p>
+</section>
+
+<section id="pipeline">
+<h2>Pull requests and CI</h2>
+<p>Choose <b>Agent › Pull Request and CI…</b> to see the pull request of your branch, its checks and the review comments that are still open. It asks through <code>gh</code> for GitHub or <code>glab</code> for GitLab, with the login you have there. Nothing is asked until you open it.</p>
+<p>Open the log of a failed check to read how it ended, and send it to your agent. Review comments can be sent the same way. <b>Rerun failed jobs</b> puts the command at the prompt.</p>
+</section>
+
+<section id="hosts">
+<h2>Hosts</h2>
+<p>Click + beside Saved hosts and choose New host…. Only the address is needed. Double-click a host to connect. Drag it to another place or into a folder. Hosts from your <code>~/.ssh/config</code> appear below and can be used right away. If you type an <code>ssh</code> command yourself, the app offers to save the host.</p>
+<ul><li><b>Identity file</b> and <b>jump host</b> are used as in <code>ssh</code>. The app runs the <code>ssh</code> of your Mac, so your keys, agent and known hosts work.</li>
+<li><b>Forward ports</b> opens ports of the server on your Mac: <code>3000</code>, <code>8080:80</code> or <code>5432:database:5432</code>.</li>
+<li><b>Start in</b> and <b>Run first</b> set the folder, and a command such as <code>tmux new -A -s main</code>.</li>
+<li><b>Track commands</b> makes the marks beside commands work. It changes no files on the server. Turn it off for routers and restricted shells.</li>
+<li><b>Color</b> is shown in the sidebar and in the title bar.</li></ul>
+<h3>When the connection is lost</h3><p>The app tries five times within about two minutes, and takes you back to the folder you were in. If the server can’t be reached at all, for example without network, it goes on each minute for about an hour. After that, or if the server refuses the login, click Reconnect. Programs that ran without tmux or screen have ended by then.</p>
+</section>
+
+<section id="files">
+<h2>Files and editor</h2>
+<p><kbd>⌥⌘0</kbd> or the button at the right of the title bar shows the files of the current folder, on your Mac or on the server. The panel follows you when you change folders.</p>
+<ul><li>Click a file of up to 10 MB to edit it, and press <kbd>⌘S</kbd> to save. If somebody else changed it in the meantime, you are asked before anything is replaced.</li>
+<li>Drag a file or folder onto another folder to move it. You are asked first, and nothing is replaced.</li>
+<li>Drag files into the panel to upload them. Right-click to download, rename, delete or change permissions.</li>
+<li>Files deleted on a server are gone. Files deleted on your Mac go to the Trash.</li>
+<li>The list and open files keep up with changes made by an agent or a command. A file with edits you haven’t saved is left alone.</li>
+<li><kbd>⇧⌘F</kbd> searches in the contents of all files in the folder.</li>
+<li><kbd>⇧⌘B</kbd> bookmarks the folder. The bookmark button in the panel lists your bookmarks on this computer.</li>
+<li>Right-click a log file and choose <b>Follow in terminal</b> to see new lines as they are written.</li></ul>
+<h3>Runbooks</h3><p>Markdown files have a <b>Read</b> button. It shows the file as a page, and each command in it can be put at the prompt. Nothing runs until you press Return. Loops and other commands over several lines can only be copied. Files over 256 KB open in the editor only.</p>
+<p><b>Terminal › Copy Commands as Runbook</b> copies what you ran in this terminal as Markdown: by computer and folder, with the commands that failed marked. Several lines run at once are left out, and so are commands that seem to hold a password or key. That is a guess, so read the text before you share it.</p>
+<h3>Compare between computers</h3><p>Open a terminal on both, right-click the file and choose <b>Compare with</b>. The file with the same path, or in the same place of the other terminal’s folder, is compared.</p>
+<h3>Before you save</h3><p><b>Show changes</b> compares your edits with the saved file. If your edits break a JSON, TOML or YAML file, you are told the line and asked before it is saved. Templates, such as a Helm chart, aren’t checked.</p>
+<h3>If a save fails</h3><p>Before a file on your Mac is saved, the app makes a copy of it. If the disk is full or your Mac stops in the middle, the file as it was is in <code>~/Library/Application Support/thedott.dev/Backups</code>. The copy is removed when the save is done.</p><p>On a server with OpenSSH 9 or later, the new text goes to a hidden file beside yours first, and the server copies it over. If the connection is lost in the middle, your file is either as it was or saved in full, and a file that ends in <code>.part</code> may stay in the folder. If the disk of the server is too full, your file isn’t touched. On older servers, both can leave half a file. The text is still in the editor then, so save it again.</p>
+<h3>Files of an administrator</h3><p>If you may not write a file, you can save it as administrator. The app puts a <code>sudo</code> command in the terminal and you enter the password there. The app doesn’t see it.</p>
+</section>
+
+<section id="overview">
+<h2>Server overview</h2>
+<p>Press <kbd>⇧⌘O</kbd> to see processor, memory, disks, processes, listening ports, containers and services. Nothing is installed on the server: it is read with commands that are already there.</p>
+<p><b>Open</b> beside a port brings it to your Mac and opens it in the browser. Buttons such as Log, Shell, Restart or End only put a command at the prompt. You read it, and press Return yourself.</p>
+<p>Containers that have crashed or don’t answer come first. That includes those that aren’t running any more. <b>Send to agent</b> beside one of these or a failed service passes on its state and the last 40 lines of its log.</p>
+<h3>Your dev servers</h3><p>On your Mac, the ports of your own projects come first, with the project’s name and how long the server has run. “Left over” means that its terminal is closed but it still runs, which is often why a port is taken. <b>Stop</b> puts the command at the prompt.</p>
+<h3>tmux</h3><p>You see the tmux sessions with their windows and when they were last used, and <b>Attach</b> puts the command at the prompt. When you log in to a server where a session runs that no terminal shows, the app offers the last one you used. It doesn’t if the host starts with a command of its own.</p>
+<h3>Easily missed</h3><p>On Linux, you are told when something will hurt soon: a disk that can only be read since an error, or that has room for few more files although it isn’t full, a firewall that can’t keep track of more connections, programs that were ended because memory ran out or a limit was reached, a restart or security updates that are waiting, and a clock that isn’t synchronized. The number of security updates is only known on Ubuntu. <b>Send to agent</b> passes all of it on, and asks the agent to change nothing without asking you.</p>
+<h3>Timers</h3><p>On Linux, you see what systemd starts at certain times, when each timer last ran and when it runs next. Timers of the system itself are left out.</p>
+<h3>Cron jobs</h3><p>Your own jobs and those of the system that you may read are listed with their times in words. <b>Run now</b> puts one of your own at the prompt. Your shell may have other settings than cron, so the result can differ. The list is read once an hour, or when you open the overview again.</p>
+<h3>Certificates</h3><p>On Linux, the certificates in <code>/etc/letsencrypt/live</code> and <code>/etc/nginx/ssl</code> are listed with the days they have left. Often only root may read these folders. So the certificate that the server itself shows on port 443 is listed as well, with the name in it. If that one has fewer days left than the file, the web server hasn’t loaded the new one yet.</p>
+</section>
+
+<section id="many">
+<h2>Several hosts</h2>
+<p>Press <kbd>⇧⌘H</kbd>, or right-click a folder of hosts and choose “Run on these hosts…”. Hosts with the same answer are shown together.</p>
+<p>A host needs a key, or a terminal that is already connected to it, because there is nowhere to type a password. Programs that ask questions don’t work here. If you stop while a command is running, it may have done part of its work.</p>
+<h3>Following logs</h3><p>For a command that doesn’t end, such as <code>tail -F /var/log/app.log</code> or <code>journalctl -f</code>, choose <b>Follow in a terminal</b>. A new terminal opens with a command, and you press Return. Each line starts with the name of its host. <kbd>⌥⌘F</kbd> filters all hosts together, and Control-C stops. You can follow up to 50 hosts at once. A host that can’t be reached gets a line that says why.</p>
+</section>
+
+<section id="docker">
+<h2>Docker</h2>
+<p>Choose <b>Terminal › Docker</b> to see what Docker runs and stores on this Mac or on the server you are connected to. Podman works too. The panel uses the same Docker as your shell, also after you change <code>DOCKER_HOST</code> or <code>DOCKER_CONTEXT</code> there.</p>
+<p>Containers of a Compose project stand together, and those with a problem come first. You see how much processor and memory each one uses. Click a port such as <b>:8080</b> to open it in the browser. On a server, this works without opening the port to others. If the folder of the terminal has a Compose file that isn’t running yet, it comes first, and <b>Start</b> puts <code>docker compose up -d</code> at the prompt.</p>
+<p><b>Log</b>, <b>Shell</b>, <b>Restart</b>, <b>Clean up</b> and everything under <b>…</b> only put a command at the prompt. Nothing happens until you press Return.</p>
+<p><b>Easily missed</b> lists health checks that fail and what they said, containers that keep starting again or ran out of memory, and containers that still run an older image than the one you have. On a server it also lists databases that other computers can reach although a firewall runs, containers that don’t come back after a restart, and logs that can fill the disk.</p>
+<p><b>Disk space</b> shows what images, volumes and the build cache take up, and which of them nothing uses. Volumes are only removed one by one, because what is in them can’t be fetched again. <b>Back up to this folder</b> under <b>…</b> packs one into a <code>.tar.gz</code> file. Stop the containers that write to it first.</p>
+<p>When you review changes, a file is marked if it opens a database to the network or puts a password, a key or your <code>.env</code> into an image.</p>
+<p>The environment of a container often holds passwords, so the panel never asks for it. <b>Inspect</b> shows it in the terminal.</p>
+</section>
+
+<section id="cluster">
+<h2>Kubernetes</h2>
+<p><b>Terminal › Cluster</b> shows what is wrong in the cluster your terminal works with, on your Mac or over SSH: pods that crash, can’t start or don’t get a place, and workloads that miss copies. The title bar names the context.</p>
+<p>Choose another namespace, or all of them. Your kubeconfig stays as it is. Buttons such as Log, Describe or Restart put a <code>kubectl</code> command at the prompt, and you press Return. <b>Send to agent</b> passes on what is wrong with one pod.</p>
+<p><b>Log</b> beside a workload follows all of its pods at once, up to 50 containers. Press <kbd>⌥⌘F</kbd> to filter them together.</p>
+<p>Beside each workload you see the version of its image, and all of its images if you point at it.</p>
+<p><b>Easily missed</b> lists what no pod has a problem with: services that lead to no pod, cron jobs whose last run didn’t succeed, autoscalers that can’t scale or have reached their maximum, disruption budgets that keep nodes from being emptied, and certificates of cert-manager that weren’t renewed or have expired. <b>Run now</b> puts the command at the prompt that runs a cron job once. <b>Send to agent</b> passes a finding on.</p>
+<p><b>Changed in the last 24 hours</b> lists the deployments that got a new version or were restarted, and what differs from the version before: the image, limits, health checks and variables. Variables are named without their values. If a deployment has a problem, its last rollout stands beside it and is also sent to the agent.</p>
+<p>If <b>Argo CD</b> or <b>Flux</b> runs in the cluster, you see which applications, kustomizations and Helm releases differ from git or failed, and why. <b>Look at git now</b> puts the command at the prompt that makes the tool check again. It changes a note on the object, nothing else, but the tool may then apply what is in git.</p>
+<p>If the cluster has a metrics server, you see what each pod uses. Pods that use 90% or more of the memory they may have come first, because Kubernetes ends them when they reach the limit.</p>
+<p>Turn on “Ask before risky commands” for clusters such as production. The question names the cluster.</p>
+<p>It refreshes every 10 seconds or slower while you can see it. After an error it stops until you choose Try again. If your login opens a browser, run a <code>kubectl</code> command in the terminal first. It is made for up to about 2,000 pods at once, so choose a namespace in larger clusters.</p>
+</section>
+
+<section id="terraform">
+<h2>Terraform</h2>
+<p>Save a plan with <code>terraform plan -out=tfplan</code>, then choose <b>Terminal › Review Terraform Plan…</b>. Deletions and replacements come first, with the setting that forces a replacement. It also works with OpenTofu.</p>
+<p>Sensitive values stay hidden, and an agent only gets names, not values. <b>Apply this plan</b> puts the command at the prompt. Plans that were made in HCP Terraform can’t be read.</p>
+<p>To read a plan, Terraform starts the providers in the folder. If its <code>.terraform</code> folder is part of the git repository, the plan isn’t opened, because the programs in there could be anybody’s. Before the plan is applied, the app checks that the file is still the one you read.</p>
+</section>
+
+<section id="aws">
+<h2>AWS profiles</h2>
+<p>If the shell has a profile, the title bar shows its name. Click it to switch to another one from your AWS settings, which puts the command at the prompt, or to turn on “Ask before risky commands” for this profile.</p>
+<p>The question then comes for commands such as <code>aws ec2 terminate-instances</code>, <code>terraform apply</code>, <code>cdk deploy</code> and <code>eksctl delete</code>, also if they name the profile themselves or run through <code>aws-vault</code>. Your keys are never read. If a key is set in the shell, it isn’t clear which account it belongs to, so you are asked as well.</p>
+<h3>When the sign-in ends</h3><p>With IAM Identity Center, the title bar warns you in the last 30 minutes and says “Signed out” after that. <b>Sign in again</b> in the menu of the profile puts the command at the prompt. Many profiles renew their sign-in by themselves, and only AWS knows when that stops, so no time is shown for them. The app reads when the sign-in ends and doesn’t keep your tokens. It follows <code>AWS_CONFIG_FILE</code> if the shell sets it. This works in terminals on your Mac.</p>
+</section>
+
+<section id="risky">
+<h2>Risky commands</h2>
+<p>Turn on “Ask before risky commands” when you edit a host, in the Cluster pane for one Kubernetes context, or in the title bar for an AWS profile. Before a command that could do harm runs, you see what it would do. Return means Cancel. This needs zsh or bash, and on a server Track commands has to be on.</p>
+<p>Asked about are, for example, <code>rm -r</code>, <code>systemctl stop</code>, <code>docker compose down</code>, <code>git reset --hard</code>, <code>git push --force</code>, <code>kubectl delete</code>, <code>terraform apply</code>, <code>DROP</code> and <code>DELETE</code> without <code>WHERE</code>, and also when they are inside <code>sudo</code> or after <code>&amp;&amp;</code>.</p>
+<p>This helps against slips. It doesn’t see what a script does, what you type inside another program, or what an agent runs by itself. Permissions on the server are still what protects it.</p>
+</section>
+
+<section id="other-agents">
+<h2>Program status</h2>
+<p>The app understands program status messages, a control sequence called OSC 7501. Any program can send them, also over SSH:</p>
+<pre tabindex="0"><code>printf '\e]7501;state=working:app=deploy\e\\'
+./deploy.sh
+printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
+<p>The states are <code>idle</code>, <code>working</code>, <code>blocked</code>, <code>done</code>, <code>error</code> and <code>clear</code>.</p>
+</section>
+
+<section id="settings">
+<h2>Settings</h2>
+<p>Press <kbd>⌘,</kbd> to open the settings. Changes apply right away.</p>
+<ul><li><b>Start at login</b> opens the app when you log in to your Mac.</li>
+<li><b>Appearance</b> follows your Mac, or stays light or dark.</li>
+<li><b>Font</b> and <b>Text size</b> are for the terminal and the editor.</li>
+<li><b>Scrollback</b> is how many lines each new terminal keeps, 10,000 unless you change it.</li>
+<li><b>Copy on select</b> copies text as soon as you select it. It is off at first.</li>
+<li><b>Remember commands</b> and <b>Suggest commands</b> are for <kbd>⌘R</kbd> and the gray suggestions.</li>
+<li><b>Notifications</b> tell you when an agent needs you or finishes, or when a command that took over 10 seconds ends, while you are in another app.</li>
+<li><b>Stay awake for agents</b> keeps your Mac from going to sleep on its own while an agent works on it. Closing the lid still puts it to sleep.</li>
+<li><b>Claude Code plan limits</b> shows how much of your plan is used. It is off at first, because Claude Code loads a small plugin for it.</li></ul>
+</section>
+
+<section id="data">
+<h2>Your data</h2>
+<p>Everything is in one folder on your Mac:</p>
+<pre tabindex="0"><code>~/Library/Application Support/thedott.dev</code></pre>
+<ul><li>Hosts, settings, bookmarks, saved commands and messages, open terminals and the commands you ran.</li><li>Commands that seem to hold a password or key are left out. That is a guess, so look before you share the file. You can turn remembering off, or clear it, in Settings.</li><li>Passwords and key phrases are never stored.</li><li>There is no account, no usage data and no check for updates.</li></ul>
+</section>
+
+<section id="shortcuts">
+<h2>Keyboard shortcuts</h2>
+<h3>Terminals</h3><table><tr><td>New terminal</td><td><kbd>⌘T</kbd></td></tr><tr><td>New window</td><td><kbd>⌘N</kbd></td></tr><tr><td>Split terminal</td><td><kbd>⌘D</kbd></td></tr><tr><td>Separate terminals</td><td><kbd>⇧⌘D</kbd></td></tr><tr><td>Go to a terminal</td><td><kbd>⌘1 – ⌘9</kbd></td></tr><tr><td>Go to terminal on this Mac</td><td><kbd>⇧⌘L</kbd></td></tr><tr><td>Overview</td><td><kbd>⇧⌘O</kbd></td></tr><tr><td>Close</td><td><kbd>⌘W</kbd></td></tr></table><h3>Commands</h3><table><tr><td>Search commands</td><td><kbd>⌘R</kbd></td></tr><tr><td>Saved commands and messages</td><td><kbd>⇧⌘S</kbd></td></tr><tr><td>Run on several hosts</td><td><kbd>⇧⌘H</kbd></td></tr><tr><td>Previous command</td><td><kbd>⇧⌘↑</kbd></td></tr><tr><td>Next command</td><td><kbd>⇧⌘↓</kbd></td></tr><tr><td>Latest output</td><td><kbd>⌘↓</kbd></td></tr><tr><td>Copy last output</td><td><kbd>⇧⌘C</kbd></td></tr><tr><td>Filter output</td><td><kbd>⌥⌘F</kbd></td></tr><tr><td>Clear</td><td><kbd>⌘K</kbd></td></tr></table><h3>Agents</h3><table><tr><td>New agent task</td><td><kbd>⇧⌘T</kbd></td></tr><tr><td>Resume session</td><td><kbd>⌥⌘R</kbd></td></tr><tr><td>Recap of this session</td><td><kbd>⇧⌘E</kbd></td></tr><tr><td>Go to waiting terminal</td><td><kbd>⇧⌘A</kbd></td></tr><tr><td>Review changes</td><td><kbd>⇧⌘R</kbd></td></tr><tr><td>Send to agent</td><td><kbd>⇧⌘↩</kbd></td></tr><tr><td>Next messages</td><td><kbd>⌥⌘↩</kbd></td></tr></table><h3>Files</h3><table><tr><td>Quick open</td><td><kbd>⌘P</kbd></td></tr><tr><td>Find</td><td><kbd>⌘F</kbd></td></tr><tr><td>Find next</td><td><kbd>⌘G</kbd></td></tr><tr><td>Find previous</td><td><kbd>⇧⌘G</kbd></td></tr><tr><td>Find in folder</td><td><kbd>⇧⌘F</kbd></td></tr><tr><td>Bookmark this folder</td><td><kbd>⇧⌘B</kbd></td></tr><tr><td>Save</td><td><kbd>⌘S</kbd></td></tr></table><h3>Window</h3><table><tr><td>Toggle sidebar</td><td><kbd>⌃⌘S</kbd></td></tr><tr><td>Toggle files</td><td><kbd>⌥⌘0</kbd></td></tr><tr><td>Toggle hidden files</td><td><kbd>⇧⌘.</kbd></td></tr><tr><td>Show editor</td><td><kbd>⌘E</kbd></td></tr><tr><td>Show terminal</td><td><kbd>⌘J</kbd></td></tr><tr><td>Bigger text</td><td><kbd>⌘+</kbd></td></tr><tr><td>Smaller text</td><td><kbd>⌘−</kbd></td></tr><tr><td>Default text size</td><td><kbd>⌘0</kbd></td></tr><tr><td>Settings</td><td><kbd>⌘,</kbd></td></tr><tr><td>Keyboard shortcuts</td><td><kbd>⌘/</kbd></td></tr></table>
+</section>
+
+<section id="problems">
+<h2>Problems</h2>
+<h3>macOS says the app can’t be opened</h3><p>Follow the third step under <a href="#start">Install</a>. If you see no Open Anyway button, open the app once more and look again.</p>
+<h3>The state of Claude Code isn’t shown</h3><p>Run <code>claude --version</code>. States need 2.1.295 or later. Inside tmux they may not get through.</p>
+<h3>The recap of Gemini CLI is empty</h3><p>Gemini CLI doesn’t say which conversation is its own. With several in one folder, the app only shows one if it is sure.</p>
+<h3>There are no marks beside commands</h3><p>They work in zsh and bash. For a server, check that Track commands is on for the host, then connect again.</p>
+<h3>The file panel stays empty on a server</h3><p>Files are read over SFTP. The server must allow it, which most do. You also have to be logged in: check whether the terminal is asking for a password.</p>
+<h3>A server behaves oddly after connecting</h3><p>Turn off Track commands for this host. The app then runs a plain <code>ssh</code>.</p>
+</section>
+
+<section id="new">
+<h2>What’s new</h2>
+<p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.8.1</h3>
+<ul><li>Programs that fill the screen with color, such as <code>mc</code>, are easy to read: backgrounds have deeper colors in the dark look, and text on them has more contrast in both looks.</li>
+<li>Quick open lists the app’s commands before you type.</li>
+<li>The overview says when the Docker that your terminal uses doesn’t answer.</li></ul>
+<h3>0.8.0</h3>
+<ul><li><a href="#docker">Docker panel</a>: containers, images, volumes and disk space, on your Mac or a server, and what is easily missed.</li>
+<li>Limits of your Codex and Claude Code plan, and a notification when a used-up limit has reset.</li>
+<li><a href="#overview">Overview</a>: which project holds a port, dev servers that were left running, and tmux sessions to return to.</li>
+<li>A port of its own for each copy of a project, so dev servers don’t clash.</li>
+<li>A warning before the <a href="#aws">AWS sign-in</a> ends.</li>
+<li>A button for all tools at the top right.</li>
+<li>Safer saving: if your Mac stops in the middle, the file as it was is still there. On newer servers, neither a lost connection nor a full disk leaves half a file.</li>
+<li>Lost connections are tried again for about an hour, and a slow server is no longer taken for a dead one.</li>
+<li>Text stays readable on any background color.</li>
+<li>More risky commands are recognized, with fewer false alarms, and more kinds of passwords stay out of the history.</li>
+<li>Questions about deleting for good need <kbd>⌘↩</kbd>, so a stray Return does nothing.</li></ul>
+</section>
+</main>
+</div>
+<footer>
+  <p>thedott.dev is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
+  <p><a href="../">Home</a></p>
+</footer>
+</body>
+</html>

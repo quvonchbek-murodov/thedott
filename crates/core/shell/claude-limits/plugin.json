@@ -1,0 +1,6 @@
+{
+  "name": "thedott-limits",
+  "version": "1.0.0",
+  "description": "Shows in thedott.dev how much of your plan’s limits is used. It only reads these numbers and changes nothing.",
+  "author": { "name": "thedott.dev" }
+}

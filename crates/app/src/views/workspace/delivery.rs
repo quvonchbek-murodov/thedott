@@ -1,0 +1,60 @@
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::Workspace;
+use crate::actions::{ReviewPlan, ShowPipeline};
+use crate::prompt;
+use crate::views::pipeline_dialog::{PipelineDialog, PipelineDialogEvent};
+use crate::views::plan_dialog::{PlanDialog, PlanDialogEvent};
+
+/// What happens to the changes after they are made.
+impl Workspace {
+    /// Shows the pull request of the branch in the terminal in front, and how its checks go.
+    pub(super) fn show_pipeline(&mut self, _: &ShowPipeline, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<PipelineDialog>(window, cx) {
+            return;
+        }
+        let Some(session) = self.session().cloned() else { return };
+        let current = session.read(cx);
+        let folder = current.checked_folder().filter(|_| current.checked_project().is_some()).map(String::from);
+        let Some(folder) = folder else {
+            let detail = "Go to a folder in a git repository on this Mac first.";
+            return prompt::show_error("There is no branch here", detail, window, cx);
+        };
+        let dialog = cx.new(|cx| PipelineDialog::new(session, folder, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &PipelineDialogEvent, window, cx| {
+            this.dismiss(window, cx);
+            if let PipelineDialogEvent::Propose(command) = event {
+                this.propose_command(command.clone(), window, cx);
+            }
+        })
+        .detach();
+        self.show_dialog(dialog, cx);
+    }
+
+    /// Shows what a saved Terraform plan in the folder of the terminal in front would do.
+    pub(super) fn show_plan(&mut self, _: &ReviewPlan, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<PlanDialog>(window, cx) {
+            return;
+        }
+        let Some(session) = self.session().cloned() else { return };
+        let current = session.read(cx);
+        let connection = current.connection().cloned();
+        if current.host().is_some() && connection.is_none() {
+            return prompt::show_disconnected(window, cx);
+        }
+        let Some(folder) = current.directory().map(String::from) else {
+            let detail = "The shell hasn’t said yet which folder it is in. Go to the folder with your .tf files.";
+            return prompt::show_error("The folder isn’t known", detail, window, cx);
+        };
+        let dialog = cx.new(|cx| PlanDialog::new(session, connection, folder, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &PlanDialogEvent, window, cx| {
+            this.dismiss(window, cx);
+            if let PlanDialogEvent::Propose(command) = event {
+                this.propose_command(command.clone(), window, cx);
+            }
+        })
+        .detach();
+        self.show_dialog(dialog, cx);
+    }
+}

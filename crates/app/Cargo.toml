@@ -1,0 +1,24 @@
+[package]
+name = "thedott"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thedott-core = { path = "../core" }
+alacritty_terminal = "0.26"
+anyhow = "1"
+futures = "0.3"
+gpui-kit = { version = "1", features = [
+    "tree-sitter-bash", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-csharp", "tree-sitter-css",
+    "tree-sitter-diff", "tree-sitter-go", "tree-sitter-html", "tree-sitter-java", "tree-sitter-javascript",
+    "tree-sitter-kotlin", "tree-sitter-lua", "tree-sitter-make", "tree-sitter-markdown", "tree-sitter-php",
+    "tree-sitter-proto", "tree-sitter-python", "tree-sitter-ruby", "tree-sitter-rust", "tree-sitter-sql",
+    "tree-sitter-svelte", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
+libc = "0.2"
+objc2-service-management = "0.3"
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"

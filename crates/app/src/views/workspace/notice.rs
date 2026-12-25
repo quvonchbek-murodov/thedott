@@ -1,0 +1,122 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use thedott_core::models::SshHost;
+
+use super::Workspace;
+use crate::session::{RECONNECT_ATTEMPTS, Session, SessionStatus};
+use crate::theme;
+
+impl Workspace {
+    /// A short message above the terminal, which moves down for it so that no output is hidden.
+    pub(super) fn notice(&self, session: &Entity<Session>, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let entity = session.clone();
+        let session = session.read(cx);
+        let suggestion = session.suggested_host().map(SshHost::summary);
+        let notice = |icon: IconName, text: String| {
+            div()
+                .flex_none()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .m_2()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(theme::CONTROL_RADIUS)
+                .bg(cx.theme().muted)
+                .child(Icon::new(icon).size_4().text_color(cx.theme().muted_foreground))
+                .child(div().flex_1().min_w(px(200.0)).child(text))
+        };
+        let reconnect = {
+            let session = entity.clone();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.connect(&session, window, cx);
+                session.update(cx, |session, cx| session.focus_terminal(window, cx));
+            })
+        };
+        match session.status() {
+            SessionStatus::Waiting => {
+                return Some(notice(IconName::LoaderCircle, "Waiting for the other terminal to log in…".into()).pr_3());
+            }
+            SessionStatus::Lost => {
+                let text = match session.attempts() {
+                    attempts @ ..=RECONNECT_ATTEMPTS => {
+                        format!("Connection lost, retrying ({attempts} of {RECONNECT_ATTEMPTS})…")
+                    }
+                    _ => "The server can’t be reached, retrying every minute…".into(),
+                };
+                return Some(
+                    notice(IconName::Unplug, text)
+                        .child(
+                            Button::new("stop-reconnecting").small().ghost().label("Stop").on_click(move |_, _, cx| {
+                                entity.update(cx, |session, cx| session.stop_reconnecting(cx))
+                            }),
+                        )
+                        .child(Button::new("reconnect").small().primary().label("Retry now").on_click(reconnect)),
+                );
+            }
+            SessionStatus::Ended => {
+                return Some(
+                    notice(IconName::Unplug, "Session ended".into())
+                        .child(
+                            Button::new("close-ended").small().ghost().label("Close").on_click(
+                                cx.listener(move |this, _, window, cx| this.close(entity.clone(), window, cx)),
+                            ),
+                        )
+                        .child(Button::new("reconnect").small().primary().label("Reconnect").on_click(reconnect)),
+                );
+            }
+            _ if session.is_silent() => {
+                let text = format!("{} isn’t answering. What you type is sent once it does.", session.title());
+                return Some(
+                    notice(IconName::TriangleAlert, text)
+                        .child(Button::new("reconnect").small().ghost().label("Reconnect").on_click(reconnect)),
+                );
+            }
+            _ => {}
+        }
+        if let Some(left) = session.offered_tmux(cx) {
+            let ignored = entity.clone();
+            return Some(
+                notice(IconName::SquareTerminal, format!("The tmux session “{}” is still running here.", left.name))
+                    .child(Button::new("ignore-tmux").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                        ignored.update(cx, |session, cx| drop(session.take_offered_tmux(cx)));
+                    }))
+                    .child(
+                        Button::new("attach-tmux")
+                            .small()
+                            .primary()
+                            .label("Attach")
+                            .tooltip(format!("Puts “{}” at the prompt", left.attach_command()))
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |session, cx| {
+                                    if let Some(left) = session.take_offered_tmux(cx) {
+                                        session.suggest(&left.attach_command(), window, cx);
+                                    }
+                                });
+                            }),
+                    ),
+            );
+        }
+        let suggestion = suggestion?;
+        let ignored = entity.clone();
+        Some(
+            notice(IconName::Server, format!("Save {suggestion}?"))
+                .child(Button::new("not-now").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                    ignored.update(cx, |session, cx| drop(session.take_suggested_host(cx)));
+                }))
+                .child(Button::new("save-host").small().primary().label("Save…").on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if let Some(host) = entity.update(cx, |session, cx| session.take_suggested_host(cx)) {
+                            this.edit_host(host, window, cx);
+                        }
+                    },
+                ))),
+        )
+    }
+}

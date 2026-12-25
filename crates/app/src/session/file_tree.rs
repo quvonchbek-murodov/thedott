@@ -1,0 +1,123 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui_kit::Context;
+use thedott_core::models::FileItem;
+use thedott_core::services::FileService;
+
+/// The folder shown in the file panel and the folders opened inside it.
+#[derive(Default)]
+pub struct FileTree {
+    root: Option<String>,
+    children: HashMap<String, Vec<FileItem>>,
+    errors: HashMap<String, String>,
+    expanded: HashSet<String>,
+    files: Option<Arc<dyn FileService>>,
+    /// How many folders are being read.
+    loading: usize,
+}
+
+/// A line in the file panel.
+#[derive(Clone)]
+pub enum Row {
+    Item { item: FileItem, depth: usize, is_expanded: bool },
+    Error { text: String, depth: usize },
+}
+
+impl FileTree {
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+
+    pub fn show(&mut self, directory: String, files: Option<Arc<dyn FileService>>, cx: &mut Context<Self>) {
+        self.files = files;
+        self.root = Some(directory);
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    pub fn toggle(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.expanded.remove(path) {
+            self.expanded.insert(path.into());
+            self.load(path.into(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows what other programs have changed. A slow server isn’t asked again before it has answered.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.loading == 0 {
+            self.refresh(cx);
+        }
+    }
+
+    /// Reloads the folders on screen.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return };
+        let prefix = format!("{}/", root.trim_end_matches('/'));
+        let open: Vec<String> = self.expanded.iter().filter(|path| path.starts_with(&prefix)).cloned().collect();
+        self.load(root, cx);
+        for directory in open {
+            self.load(directory, cx);
+        }
+    }
+
+    pub fn rows(&self, shows_hidden: bool) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if let Some(root) = &self.root {
+            self.add_rows(root, 0, shows_hidden, &mut rows);
+        }
+        rows
+    }
+
+    fn add_rows(&self, directory: &str, depth: usize, shows_hidden: bool, rows: &mut Vec<Row>) {
+        if let Some(text) = self.errors.get(directory) {
+            rows.push(Row::Error { text: text.clone(), depth });
+        }
+        let items = self.children.get(directory).into_iter().flatten();
+        for item in items.filter(|item| shows_hidden || !item.name().starts_with('.')) {
+            let is_expanded = item.is_directory && self.expanded.contains(&item.path);
+            rows.push(Row::Item { item: item.clone(), depth, is_expanded });
+            if is_expanded {
+                self.add_rows(&item.path, depth + 1, shows_hidden, rows);
+            }
+        }
+    }
+
+    fn load(&mut self, directory: String, cx: &mut Context<Self>) {
+        let Some(files) = self.files.clone() else { return };
+        self.loading += 1;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn({
+                    let (files, directory) = (files.clone(), directory.clone());
+                    async move { files.list(&directory) }
+                })
+                .await;
+            // Fails only if the tab has been closed.
+            let _ = this.update(cx, |this, cx| {
+                this.loading -= 1;
+                // The panel may have moved between this Mac and a server in the meantime.
+                if !this.files.as_ref().is_some_and(|current| Arc::ptr_eq(current, &files)) {
+                    return;
+                }
+                match result {
+                    Ok(items) => {
+                        let had_error = this.errors.remove(&directory).is_some();
+                        if !had_error && this.children.get(&directory) == Some(&items) {
+                            return;
+                        }
+                        this.children.insert(directory, items);
+                    }
+                    Err(error) => {
+                        this.children.remove(&directory);
+                        this.errors.insert(directory, error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

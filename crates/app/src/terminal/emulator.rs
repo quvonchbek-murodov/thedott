@@ -1,0 +1,448 @@
+use std::collections::HashMap;
+use std::io::{ErrorKind, Read, Write};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Instant;
+
+use alacritty_terminal::Term;
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Config, TermMode};
+use alacritty_terminal::vte::ansi::{Handler, Hyperlink, Processor, Rgb, StdSyncHandler};
+use anyhow::Result;
+use futures::channel::mpsc::UnboundedSender;
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use thedott_core::services::program_status::{SUPPORT_REPLY, StatusReport};
+use thedott_core::services::shell_events::{Piece, ShellEvent, ShellScanner};
+
+/// Ends what a program may have left on when it crashed or its connection broke: reports of the mouse, of keys and of the
+/// focus, which the shell would take for typing.
+const AFTER_PROGRAM: &[u8] = b"\x1b[?1004l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+
+/// Takes back every request of programs to report keys.
+const FORGET_KEY_REPORTS: &[u8] = b"\x1b[<65535u";
+
+/// Prompts are marked with a link that is never shown, because links stay with
+/// their text when it scrolls or wraps differently.
+const PROMPT_LINK: &str = "thedott-prompt:";
+/// Ends the link of what the user types after the prompt.
+const INPUT_SUFFIX: &str = ":input";
+/// Undoes what a program may have left behind when it was cut off: the second screen, reports of keys and of the mouse,
+/// bracketed paste, a hidden cursor, scrolling only part of the screen, colors and the link of a prompt.
+/// The cursor is kept in place, because setting the part that scrolls moves it.
+const LEAVE_PROGRAM: &[u8] =
+    b"\x1b[?1049l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b[?25h\
+      \x1b7\x1b[r\x1b[?6l\x1b8\x1b[?6l\x0f\x1b(B\x1b[0m\x1b]8;;\x07\r\n";
+
+pub enum EmulatorEvent {
+    /// What the program calls its window.
+    Title(String),
+    /// There is new output to draw.
+    Wakeup,
+    /// `prompt` numbers the prompt the event belongs to.
+    Shell {
+        event: ShellEvent,
+        is_server: bool,
+        prompt: u64,
+    },
+    /// A program says what it is doing.
+    Status(StatusReport),
+    /// A program says how it can be brought back. Not checked yet.
+    Resume(String),
+    /// A program wants the user to read this, or to look if there is no text.
+    Notification(Option<String>),
+    Reset,
+    Copy(String),
+    ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send>),
+    /// The program has ended with this status.
+    Exited(u32),
+}
+
+pub struct Process {
+    pub executable: String,
+    pub arguments: Vec<String>,
+    pub environment: HashMap<String, String>,
+    pub directory: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GridSize {
+    pub columns: usize,
+    pub rows: usize,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+impl Dimensions for GridSize {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+impl GridSize {
+    fn window_size(self) -> WindowSize {
+        WindowSize {
+            num_lines: self.rows as u16,
+            num_cols: self.columns as u16,
+            cell_width: self.cell_width,
+            cell_height: self.cell_height,
+        }
+    }
+
+    fn pty_size(self) -> PtySize {
+        PtySize {
+            rows: self.rows as u16,
+            cols: self.columns as u16,
+            pixel_width: self.cell_width.saturating_mul(self.columns as u16),
+            pixel_height: self.cell_height.saturating_mul(self.rows as u16),
+        }
+    }
+}
+
+/// Where the terminal's answers go. They change when another program takes over the same terminal.
+struct Outlets {
+    events: UnboundedSender<EmulatorEvent>,
+    input: Sender<Vec<u8>>,
+}
+
+/// Answers what programs ask the terminal.
+pub struct Listener {
+    outlets: Arc<Mutex<Outlets>>,
+    size: Arc<Mutex<GridSize>>,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            Event::PtyWrite(text) => drop(outlets.input.send(text.into_bytes())),
+            Event::TextAreaSizeRequest(format) => {
+                let size = *self.size.lock().unwrap_or_else(PoisonError::into_inner);
+                drop(outlets.input.send(format(size.window_size()).into_bytes()));
+            }
+            Event::Title(title) => drop(outlets.events.unbounded_send(EmulatorEvent::Title(title))),
+            Event::ResetTitle => drop(outlets.events.unbounded_send(EmulatorEvent::Title(String::new()))),
+            // Reading the clipboard is not answered: a server must not see what was copied elsewhere.
+            Event::ClipboardStore(_, text) => drop(outlets.events.unbounded_send(EmulatorEvent::Copy(text))),
+            Event::Bell => drop(outlets.events.unbounded_send(EmulatorEvent::Notification(None))),
+            Event::ColorRequest(index, format) => {
+                drop(outlets.events.unbounded_send(EmulatorEvent::ColorRequest(index, format)));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
+
+/// A program running in a terminal, and what it has drawn.
+pub struct Emulator {
+    pub term: SharedTerm,
+    outlets: Arc<Mutex<Outlets>>,
+    input: Sender<Vec<u8>>,
+    size: Arc<Mutex<GridSize>>,
+    master: Box<dyn MasterPty + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    wakeup_sent: Arc<AtomicBool>,
+}
+
+impl Emulator {
+    /// Runs a program. It goes on below what `previous` has drawn, counting prompts from `prompt`.
+    pub fn start(
+        process: Process,
+        previous: Option<Self>,
+        prompt: u64,
+        scrollback: usize,
+        events: UnboundedSender<EmulatorEvent>,
+    ) -> Result<Self> {
+        // The first frame corrects this to the space there is.
+        let initial = GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 };
+        let size = previous.as_ref().map_or(initial, Self::size);
+        let pair = native_pty_system().openpty(size.pty_size())?;
+        let mut command = CommandBuilder::new(&process.executable);
+        command.args(&process.arguments);
+        command.cwd(process.directory);
+        command.env_clear();
+        for (key, value) in &process.environment {
+            command.env(key, value);
+        }
+        let mut child = pair.slave.spawn_command(command)?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        let mut reader = pair.master.try_clone_reader()?;
+        let mut writer = pair.master.take_writer()?;
+        let descriptor = pair.master.as_raw_fd();
+
+        // Writing can block while a program is busy, so it has a thread of its own.
+        let (input, pending) = channel::<Vec<u8>>();
+        thread::Builder::new().name("terminal-input".into()).spawn(move || {
+            for bytes in pending {
+                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        })?;
+
+        let current = Outlets { events: events.clone(), input: input.clone() };
+        let (term, outlets, size) = match &previous {
+            Some(previous) => {
+                *previous.outlets.lock().unwrap_or_else(PoisonError::into_inner) = current;
+                Processor::<StdSyncHandler>::new().advance(&mut *previous.term.lock(), LEAVE_PROGRAM);
+                (previous.term.clone(), previous.outlets.clone(), previous.size.clone())
+            }
+            None => {
+                let (outlets, shared_size) = (Arc::new(Mutex::new(current)), Arc::new(Mutex::new(size)));
+                let listener = Listener { outlets: outlets.clone(), size: shared_size.clone() };
+                let config = Config { scrolling_history: scrollback, kitty_keyboard: true, ..Config::default() };
+                (Arc::new(FairMutex::new(Term::new(config, &size, listener))), outlets, shared_size)
+            }
+        };
+
+        let wakeup_sent = Arc::new(AtomicBool::new(false));
+        let output = OutputReader {
+            term: term.clone(),
+            events: events.clone(),
+            input: input.clone(),
+            wakeup_sent: wakeup_sent.clone(),
+            processor: Processor::new(),
+            scanner: ShellScanner::default(),
+            prompt,
+        };
+        thread::Builder::new().name("terminal-output".into()).spawn(move || output.run(&mut *reader, descriptor))?;
+        thread::Builder::new().name("terminal-exit".into()).spawn(move || {
+            let status = child.wait().map_or(1, |status| status.exit_code());
+            drop(events.unbounded_send(EmulatorEvent::Exited(status)));
+        })?;
+        Ok(Self { term, outlets, input, size, master: pair.master, killer, wakeup_sent })
+    }
+
+    /// Call when a wakeup arrives, so that later output sends another.
+    pub fn acknowledge_wakeup(&self) {
+        self.wakeup_sent.store(false, Ordering::Release);
+    }
+
+    pub fn write(&self, bytes: impl Into<Vec<u8>>) {
+        // Fails only after the program has ended.
+        drop(self.input.send(bytes.into()));
+    }
+
+    pub fn size(&self) -> GridSize {
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The number of the process in front, which is the shell while it waits.
+    pub fn front_process(&self) -> Option<i32> {
+        self.master.process_group_leader()
+    }
+
+    pub fn resize(&self, size: GridSize) {
+        if self.size() == size {
+            return;
+        }
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = size;
+        self.term.lock().resize(size);
+        // Fails only after the program has ended.
+        let _ = self.master.resize(size.pty_size());
+    }
+}
+
+impl Drop for Emulator {
+    fn drop(&mut self) {
+        // Fails only if the program has already ended.
+        let _ = self.killer.kill();
+    }
+}
+
+struct OutputReader {
+    term: SharedTerm,
+    events: UnboundedSender<EmulatorEvent>,
+    input: Sender<Vec<u8>>,
+    wakeup_sent: Arc<AtomicBool>,
+    processor: Processor,
+    scanner: ShellScanner,
+    prompt: u64,
+}
+
+impl OutputReader {
+    fn run(mut self, reader: &mut dyn Read, descriptor: Option<i32>) {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            if self.finish_late_update(descriptor) {
+                continue;
+            }
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => self.process(&buffer[..count]),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Programs can ask to have several changes shown at once. If the end of such an update doesn't come in time,
+    /// shows what has arrived and returns true.
+    fn finish_late_update(&mut self, descriptor: Option<i32>) -> bool {
+        let (Some(deadline), Some(fd)) = (self.processor.sync_timeout().sync_timeout(), descriptor) else {
+            return false;
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: `poll` is one valid entry for the length of the call.
+        if unsafe { libc::poll(&mut poll, 1, remaining.as_millis() as i32 + 1) } != 0 {
+            return false;
+        }
+        self.processor.stop_sync(&mut *self.term.lock());
+        self.wake();
+        true
+    }
+
+    fn process(&mut self, bytes: &[u8]) {
+        let pieces = self.scanner.scan(bytes);
+        let mut term = self.term.lock();
+        for piece in pieces {
+            match piece {
+                Piece::Output(bytes) => {
+                    // Some nonsense, such as thousands of requests to report keys, makes the library panic. That must
+                    // not end the terminal.
+                    let advance = AssertUnwindSafe(|| self.processor.advance(&mut *term, &bytes));
+                    if panic::catch_unwind(advance).is_err() {
+                        self.processor = Processor::new();
+                        self.processor.advance(&mut *term, FORGET_KEY_REPORTS);
+                    }
+                }
+                Piece::PromptStart => term.set_hyperlink(Some(self.prompt_link(""))),
+                Piece::InputStart => term.set_hyperlink(Some(self.prompt_link(INPUT_SUFFIX))),
+                Piece::OutputStart => term.set_hyperlink(None),
+                // Answered here, so that the answer comes before those to later questions.
+                Piece::Status(StatusReport::Query) => drop(self.input.send(SUPPORT_REPLY.into())),
+                Piece::Status(report) => self.send(EmulatorEvent::Status(report)),
+                Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
+                Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
+                Piece::Reset => self.send(EmulatorEvent::Reset),
+                Piece::Event { event, is_server } => {
+                    if matches!(event, ShellEvent::Prompt { .. }) {
+                        self.prompt += 1;
+                        self.processor.advance(&mut *term, AFTER_PROGRAM);
+                    }
+                    self.send(EmulatorEvent::Shell { event, is_server, prompt: self.prompt });
+                }
+            }
+        }
+        drop(term);
+        self.wake();
+    }
+
+    fn send(&self, event: EmulatorEvent) {
+        // Fails only once the terminal has closed.
+        drop(self.events.unbounded_send(event));
+    }
+
+    fn prompt_link(&self, suffix: &str) -> Hyperlink {
+        let uri = format!("{PROMPT_LINK}{}{suffix}", self.prompt);
+        Hyperlink { id: Some(uri.clone()), uri }
+    }
+
+    fn wake(&self) {
+        // Output can arrive thousands of times a second; one wakeup is enough until it is handled.
+        if !self.wakeup_sent.swap(true, Ordering::AcqRel) {
+            drop(self.events.unbounded_send(EmulatorEvent::Wakeup));
+        }
+    }
+}
+
+/// The prompt whose text or typed command starts on `line`.
+pub fn prompt_at(term: &Term<Listener>, line: Line) -> Option<u64> {
+    let link = term.grid()[line][Column(0)].hyperlink()?;
+    let link = link.uri().strip_prefix(PROMPT_LINK)?;
+    link.strip_suffix(INPUT_SUFFIX).unwrap_or(link).parse().ok()
+}
+
+/// What has been typed at the prompt, and how many columns are free after it.
+/// `None` unless the cursor is at the end of a command that is being typed.
+pub fn typed_input(term: &Term<Listener>) -> Option<(String, usize)> {
+    let grid = term.grid();
+    let cursor = grid.cursor.point;
+    if grid.display_offset() > 0 || grid.cursor.input_needs_wrap || term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let row = &grid[cursor.line];
+    let free = (cursor.column.0..term.columns()).take_while(|column| row[Column(*column)].c == ' ').count();
+    // Text close by is the rest of the command; further away it is a prompt on the right.
+    if cursor.column.0 + free < term.columns() && free < 4 {
+        return None;
+    }
+    let is_input = |point: Point| grid[point].hyperlink().is_some_and(|link| link.uri().ends_with(INPUT_SUFFIX));
+    let mut typed = Vec::new();
+    let mut point = cursor;
+    loop {
+        if point.column.0 > 0 {
+            point.column -= 1;
+        } else if point.line > term.topmost_line()
+            && grid[Point::new(point.line - 1, term.last_column())].flags.contains(Flags::WRAPLINE)
+        {
+            point = Point::new(point.line - 1, term.last_column());
+        } else {
+            break;
+        }
+        if !is_input(point) {
+            break;
+        }
+        if !grid[point].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            typed.push(grid[point].c);
+        }
+    }
+    (!typed.is_empty()).then(|| (typed.into_iter().rev().collect(), free))
+}
+
+/// All that has been typed at the prompt, wherever the cursor is in it.
+pub fn typed_command(term: &Term<Listener>) -> Option<String> {
+    let grid = term.grid();
+    let link_at = |point: Point| grid[point].hyperlink().filter(|link| is_prompt_link(link.uri()));
+    let columns = || (0..term.columns()).map(Column);
+    let mut lines = (term.topmost_line().0..=term.bottommost_line().0).rev().map(Line);
+    // Each prompt has a link of its own, and the last one is the current one.
+    let (bottom, link) =
+        lines.find_map(|line| columns().find_map(|column| Some((line, link_at(Point::new(line, column))?))))?;
+    let input = format!("{}{INPUT_SUFFIX}", link.uri().trim_end_matches(INPUT_SUFFIX));
+    // What was typed begins on the line where the prompt ends.
+    let is_prompt =
+        |line: Line| columns().any(|column| link_at(Point::new(line, column)).is_some_and(|link| link.uri() != input));
+    let top = (term.topmost_line().0..=bottom.0).rev().find(|line| is_prompt(Line(*line))).unwrap_or(bottom.0);
+    let mut command = String::new();
+    let mut is_joined = true;
+    for line in (top..=bottom.0).map(Line) {
+        let cells = columns().map(|column| Point::new(line, column));
+        let mut cells = cells.filter(|point| link_at(*point).is_some_and(|link| link.uri() == input)).peekable();
+        if cells.peek().is_none() {
+            continue;
+        }
+        if !is_joined {
+            command.push('\n');
+        }
+        for point in cells {
+            if !grid[point].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                command.push(grid[point].c);
+            }
+        }
+        is_joined = grid[Point::new(line, term.last_column())].flags.contains(Flags::WRAPLINE);
+    }
+    (!command.is_empty()).then_some(command)
+}
+
+pub fn is_prompt_link(uri: &str) -> bool {
+    uri.starts_with(PROMPT_LINK)
+}

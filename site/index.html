@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>thedott.dev: a Mac terminal for coding agents and servers</title>
+<meta name="description" content="A free terminal for the Mac. See which coding agent needs you, read what it changed, and work on your servers and their files in the same window.">
+<meta property="og:title" content="thedott.dev">
+<meta property="og:description" content="A free Mac terminal for coding agents and servers.">
+<meta property="og:image" content="images/share.png">
+<link rel="icon" href="images/icon.png">
+<link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="name" href="./"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>thedott.dev</a>
+  <nav aria-label="Main">
+    <a href="docs/">Documentation</a>
+    <a href="#download">Download</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" data-state="working">
+  <div class="mark" aria-hidden="true"><i class="dot"></i><i class="stem"></i></div>
+  <div class="pitch">
+    <h1>See which agent needs you.</h1>
+    <p>A free Mac terminal for people who work with coding agents and servers. It shows what your agents are doing and what they changed, and keeps your servers and their files in the same window.</p>
+    <p class="get"><a class="button" href="@DOWNLOAD@" download>Download for Mac</a><span>Version @VERSION@, @SIZE@.<br>Apple silicon, macOS 26.</span></p>
+  </div>
+  <div class="states" role="group" aria-label="What an agent can be doing">
+    <button type="button" data-state="working" aria-pressed="true"><b>Working</b> Checking the discount</button>
+    <button type="button" data-state="waiting" aria-pressed="false"><b>Needs permission</b> Run go get?</button>
+    <button type="button" data-state="done" aria-pressed="false"><b>Done</b> Discount limited, tests pass</button>
+  </div>
+  <img class="window" src="images/window.webp" width="2480" height="1520" alt="The thedott.dev window. The sidebar lists three agents: one is done, one needs permission, one is working. The changes of the first are open above its terminal.">
+</section>
+
+<section class="claude">
+  <h2>Whichever agent you use</h2>
+  <p class="lead">Claude Code, Codex, Gemini CLI, Qwen Code and OpenCode show in the sidebar what they are doing, with nothing to set up. Reviewing, tasks and checks work with every other agent that runs in a terminal. <a href="docs/#claude-code">See what works with which agent</a>.</p>
+  <dl>
+    <div><dt><kbd>⇧⌘A</kbd></dt><dd>Go to the terminal that waits for you.</dd></div>
+    <div><dt><kbd>⌥⌘R</kbd></dt><dd>Search past conversations with these and Copilot CLI, and resume one in its folder.</dd></div>
+    <div><dt><kbd>⌥⌘↩</kbd></dt><dd>Write the next messages while the agent works. Each is sent when the agent has finished a turn.</dd></div>
+    <div><dt><kbd>⇧⌘↩</kbd></dt><dd>Send selected output, such as a failed test, to the agent.</dd></div>
+    <div><dt><kbd>⌘V</kbd></dt><dd>Paste a screenshot. On a server, it is uploaded first.</dd></div>
+    <div><dt><kbd>⇧↩</kbd></dt><dd>Start a new line in your message.</dd></div>
+  </dl>
+</section>
+
+<section class="review">
+  <div class="words">
+    <h2>Read it before you keep it</h2>
+    <p>Press <kbd>⇧⌘R</kbd> to see what the agent changed in its last turn, since the last commit, or on the whole branch. Files with skipped tests, silenced warnings or new packages are marked. Click a line to comment on it, then send all comments back at once. Discard one file or everything, or go back to before an earlier turn, and undo that if you change your mind. Then commit the files you choose, without leaving the window.</p>
+  </div>
+  <img src="images/comment.webp" width="1942" height="844" loading="lazy" alt="Changes in a Go file. Below a changed line, a comment is being written: Return an error for these instead of limiting them.">
+</section>
+
+<section class="task">
+  <img src="images/task.webp" width="1038" height="702" loading="lazy" alt="The New agent task dialog with the request “Let customers cancel an order until it ships” and the switch “Work in its own copy” turned on.">
+  <div class="words">
+    <h2>Give each task its own copy</h2>
+    <p>Say what you want and press Start. The agent gets a new branch in a folder of its own, so several can work on one project without touching each other’s files. Or give the same task to two agents, compare what they made, and merge the better one. Your .env files come along, and a command such as npm install runs first. If two copies change the same file, the review tells you. When you delete the copy, you are told first what would be lost.</p>
+  </div>
+</section>
+
+<section class="task checked">
+  <div class="words">
+    <h2>“Done” should mean it works</h2>
+    <p>Name a command such as make test, and it runs each time an agent on this Mac has changed something. The sidebar says so if it fails. One click passes the output on to the agent. It costs no tokens until then.</p>
+  </div>
+  <img src="images/check.webp" width="1440" height="1060" loading="lazy" alt="The check make test has failed with exit status 2. Below its output are the buttons Change, Turn off, Run again and Send to agent.">
+</section>
+
+<section class="careful">
+  <div>
+    <h2>Come back and see what happened</h2>
+    <p>Press <kbd>⇧⌘E</kbd> for a recap of a Claude Code, Codex, Gemini CLI, OpenCode or Qwen Code session on this Mac: what you asked, how it ended, which questions you answered, which files changed and which risky commands it ran. It is read from the agent’s own files, so it costs no tokens. If one agent is stuck, hand the work over to another with one click.</p>
+    <img src="images/recap.webp" width="1356" height="1148" loading="lazy" alt="Recap of a session. Each request is followed by the agent’s last answer, the files it changed and how long it took.">
+  </div>
+  <div>
+    <h2>Runbooks you can run</h2>
+    <p>Open a Markdown file and read it as a page. A button beside each command puts it at the prompt of the terminal below, on your Mac or on the server. You read it, and press Return yourself. After you have fixed something, copy the commands you ran as a new runbook.</p>
+    <img src="images/runbook.webp" width="1942" height="930" loading="lazy" alt="A runbook named When orders stop arriving. Its first command has been put at the prompt of the terminal below.">
+  </div>
+</section>
+
+<section class="servers">
+  <div class="words">
+    <h2>Your servers, without a second app</h2>
+    <p>Save hosts in folders and give production a color you can’t overlook. Browse and edit files on the server like local ones. The file panel follows the folder you are in.</p>
+    <p>If the connection drops, the app connects again and takes you back to your folder. If the server can’t be reached, it keeps trying for about an hour. After that, one click tries again.</p>
+  </div>
+  <img src="images/server.webp" width="2480" height="1520" loading="lazy" alt="A server in thedott.dev. An nginx configuration is open in the editor, the server’s files are on the right and its terminal is below.">
+</section>
+
+<section class="careful">
+  <div>
+    <h2>A question before you break production</h2>
+    <p>Turn on “Ask before risky commands” for a host. Restarting a service, deleting a folder or dropping a table then needs a second look, even if you pasted the command. It helps against slips. It can’t catch everything.</p>
+    <img src="images/risk.webp" width="840" height="356" loading="lazy" alt="Run this on web-1? It stops something that may be in use: sudo systemctl restart nginx. The buttons are Run and Cancel.">
+  </div>
+  <div>
+    <h2>One command, many hosts</h2>
+    <p>Hosts that answer the same are put together, so the one that is different stands out. Hosts that couldn’t be reached say why.</p>
+    <img src="images/hosts.webp" width="1636" height="586" loading="lazy" alt="The version file read on five hosts: four answer 1.4.2, and db-1 couldn’t be reached.">
+  </div>
+</section>
+
+<section class="servers platform">
+  <div class="words">
+    <h2>Docker, without the detective work</h2>
+    <p>See the containers of each project with their processor, memory and ports, on your Mac or on a server. The ones with a problem come first, with the reason: a failing health check, no memory left, or an image older than the one you just built.</p>
+    <p>You also learn what nobody tells you: that Docker lets others past your firewall to the database, that a container won’t come back after a restart, and which images only fill the disk.</p>
+    <p>Logs, a shell or a clean-up are one click and one Return away.</p>
+  </div>
+  <img src="images/docker.webp" width="2480" height="1520" loading="lazy" alt="The Docker pane above a terminal. It lists what is easily missed, the containers of the project shop, and how much disk space images and volumes take up.">
+</section>
+
+<section class="servers platform">
+  <div class="words">
+    <h2>What is wrong in the cluster?</h2>
+    <p>See the pods that crash or can’t start, and why, for the context your terminal works with. The buttons put the kubectl command at the prompt, and you press Return. Or send the problem to your agent. The logs of all pods of a workload come together, with the errors marked.</p>
+    <p>You see what was changed in the last 24 hours, which is often the reason. And you see what is easily missed: a cron job that fails, a service that leads nowhere, a certificate that wasn’t renewed.</p>
+    <p>For production, the app can ask before a risky command, and names the cluster or the AWS profile in the question.</p>
+  </div>
+  <img src="images/cluster.webp" width="2480" height="1520" loading="lazy" alt="The Cluster pane above a terminal. It lists workloads with problems, the reason for each, and buttons such as Log and Describe.">
+</section>
+
+<section class="careful">
+  <div>
+    <h2>The plan, worst news first</h2>
+    <p>Open a saved Terraform plan and see what is deleted or replaced before anything else, and which setting forces it. Sensitive values stay hidden.</p>
+    <img src="images/plan.webp" width="1514" height="1188" loading="lazy" alt="A Terraform plan. One resource is deleted and two are replaced, with the settings that force the replacement.">
+  </div>
+  <div>
+    <h2>From red to fixed</h2>
+    <p>See the checks and open comments of your pull request, read how a failed job ended, and send that to your agent. It uses the gh or glab you are already logged in to.</p>
+    <img src="images/pipeline.webp" width="1434" height="1080" loading="lazy" alt="A pull request with a failed test, and the buttons Show log and Send to agent.">
+  </div>
+</section>
+
+<section class="more">
+  <h2>And the everyday parts</h2>
+  <ul>
+    <li><b>Overview of a server.</b> Load, memory, disks, processes, open ports, containers, services, timers, cron jobs and how long certificates are still valid, with nothing installed on it. It also says what is easily missed, such as a waiting restart or a disk that turned read-only.</li>
+    <li><b>Open a server’s port on your Mac.</b> One click in the overview, and the page opens in your browser.</li>
+    <li><b>Logs you can read.</b> Filter what a command prints, show only errors, group the ones that repeat, and be told when a word turns up.</li>
+    <li><b>A second opinion.</b> Have another agent read the changes before you commit them.</li>
+    <li><b>Marks on what slips through.</b> A skipped test, a new package, a port open to everyone, a CI script that strangers can abuse, or a variable that your .env lacks.</li>
+    <li><b>Commands you can find again.</b> Search what you ran, on which host, and whether it failed.</li>
+    <li><b>Marks for every command.</b> Jump from one to the next, and copy the last output with one key.</li>
+    <li><b>A real editor.</b> It shows your changes before you save, and asks if they break a JSON, TOML or YAML file. Type <code>thedott</code> and a file name to open a file from the prompt.</li>
+    <li><b>Your agent on your servers.</b> Let an agent on your Mac, such as Claude Code, work through a login that is already open, without giving it a key.</li>
+    <li><b>The same file on two computers.</b> Compare a configuration on your Mac with the one on a server, or between two servers.</li>
+    <li><b>Whose port is that?</b> See which project holds a port on your Mac, and which dev servers still run although their terminal is long closed.</li>
+    <li><b>Back to your tmux.</b> When you log in to a server, the app offers the session you left running there.</li>
+    <li><b>How much is left of your plan.</b> See the limits of Codex and Claude Code and when they reset, before you start something big.</li>
+    <li><b>What your agents used.</b> Tokens of Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code by project and model, for today, a week or a month.</li>
+    <li><b>What your agents get.</b> See which instructions, skills, MCP servers and hooks each agent finds in a folder and what it may do without asking, and pass skills and servers on to another agent.</li>
+    <li><b>Finished copies, cleaned up.</b> See which worktrees are merged and which still hold work, and delete them safely.</li>
+    <li><b>Commands with blanks.</b> Save a command or a message to an agent, and fill in the pod or the ticket when you use it.</li>
+    <li><b>Project commands.</b> Run a script from package.json, a Makefile, a justfile, a Taskfile or a Compose service by typing its name.</li>
+    <li><b>A notification when it matters.</b> When an agent needs you or a long command ends while you’re elsewhere.</li>
+  </ul>
+</section>
+
+<section class="private">
+  <h2>No account, no tracking, no price.</h2>
+  <p>The app itself connects only to the servers you choose. Clusters and pull requests are read with your own kubectl, gh or glab. Your hosts, settings and command history stay on your Mac. Passwords are typed into the terminal and never saved.</p>
+</section>
+
+<section class="download" id="download">
+  <h2>Install it</h2>
+  <p class="get"><a class="button" href="@DOWNLOAD@" download>Download for Mac</a><span>Version @VERSION@, @SIZE@.<br>Needs a Mac with Apple silicon and macOS 26.</span></p>
+  <ol>
+    <li>Open the disk image and drag thedott.dev to Applications.</li>
+    <li>Open it. macOS will refuse the first time, because the app isn’t registered with Apple yet.</li>
+    <li>Go to System Settings, Privacy &amp; Security, and click <b>Open Anyway</b>. You do this once for each version you install.</li>
+  </ol>
+  <p>Before you allow an app like that, check that you have the right file. Run this in the folder you downloaded it to:</p>
+  <pre tabindex="0"><code>shasum -a 256 @FILE@</code></pre>
+  <p>It should print:</p>
+  <pre tabindex="0"><code>@SHA256@  @FILE@</code></pre>
+</section>
+</main>
+
+<footer>
+  <p>thedott.dev is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
+  <p><a href="docs/">Documentation</a> <a href="docs/#shortcuts">Keyboard shortcuts</a> <a href="docs/#problems">Problems</a> <a href="docs/#new">What’s new</a></p>
+</footer>
+</body>
+</html>

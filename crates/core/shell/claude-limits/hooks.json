@@ -1,0 +1,4 @@
+{
+  "description": "Tells thedott.dev the limits of the plan",
+  "modules": ["./limits.js"]
+}

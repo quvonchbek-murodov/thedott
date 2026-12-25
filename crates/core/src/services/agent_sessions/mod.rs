@@ -1,3 +1,4 @@
+pub mod background;
 mod claude;
 pub(super) mod codex;
 mod copilot;

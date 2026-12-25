@@ -99,14 +99,7 @@ impl Workspace {
         let dialog = cx.new(|cx| HostCommandDialog::new(targets, window, cx));
         cx.subscribe_in(&dialog, window, |this, _, Follow(command): &Follow, window, cx| {
             this.dismiss(window, cx);
-            let place = Bookmark { host: None, path: app_paths::home().to_string_lossy().into() };
-            let session = this.open_last(place, None, window, cx);
-            if shell_integration::reports_prompts() {
-                return session.update(cx, |session, _| session.propose_at_start(command.clone()));
-            }
-            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-            let detail = "Your shell doesn’t say when it is ready. Paste the command there, and press Return.";
-            prompt::show_error("The command was copied", detail, window, cx);
+            this.open_with_proposal(app_paths::home().to_string_lossy().into(), command.clone(), window, cx);
         })
         .detach();
         self.show_closing_dialog(dialog, window, cx);
@@ -306,12 +299,26 @@ impl Workspace {
                     let place = Bookmark { host: None, path: past.directory.clone() };
                     this.open_last(place, Some(past.resume_command()), window, cx);
                 }
+                SessionSearchEvent::Propose { directory, command } => {
+                    this.open_with_proposal(directory.clone(), command.clone(), window, cx);
+                }
                 SessionSearchEvent::OpenSettings(path) => this.open_on_this_mac(path.clone(), window, cx),
                 SessionSearchEvent::Dismiss => {}
             }
         })
         .detach();
         self.show_dialog(search, cx);
+    }
+
+    /// Opens a terminal in a folder on this Mac with a command at its prompt, for the user to check and run.
+    fn open_with_proposal(&mut self, path: String, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.open_last(Bookmark { host: None, path }, None, window, cx);
+        if shell_integration::reports_prompts() {
+            return session.update(cx, |session, _| session.propose_at_start(command));
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        let detail = "Your shell doesn’t say when it is ready. Paste the command there, and press Return.";
+        prompt::show_error("The command was copied", detail, window, cx);
     }
 
     /// Opens a file of this Mac in the editor, also if the terminal in front is on a server.

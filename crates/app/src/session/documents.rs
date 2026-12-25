@@ -246,14 +246,32 @@ impl Session {
                     });
                     let current = current.await;
                     if current.as_ref().is_ok_and(|current| *current != opened_info) {
-                        let answer = cx.prompt(
-                            PromptLevel::Critical,
-                            &format!("“{name}” has changed since you opened it"),
-                            Some("Saving replaces the newer version with yours."),
-                            &[PromptButton::new("Save anyway"), PromptButton::cancel("Cancel")],
-                        );
-                        if answer.await != Ok(0) {
-                            return false;
+                        let newer = background.spawn({
+                            let (files, path) = (files.clone(), path.clone());
+                            async move { files.read(&path).ok() }
+                        });
+                        let newer = newer.await;
+                        if !newer.as_ref().is_some_and(|newer| unsaved.is_unchanged(newer)) {
+                            let mut buttons = vec![PromptButton::new("Save anyway"), PromptButton::cancel("Cancel")];
+                            buttons.extend(newer.is_some().then(|| PromptButton::new("Compare")));
+                            let answer = cx.prompt(
+                                PromptLevel::Critical,
+                                &format!("“{name}” has changed since you opened it"),
+                                Some("Saving replaces the newer version with yours."),
+                                &buttons,
+                            );
+                            match (answer.await, newer) {
+                                (Ok(0), _) => {}
+                                (Ok(2), Some(newer)) => {
+                                    // Fails only if the window has closed.
+                                    let _ = this.update_in(cx, |this, window, cx| {
+                                        this.activate(document.clone(), None, window, cx);
+                                        document.update(cx, |document, cx| document.compare_with(newer, window, cx));
+                                    });
+                                    return false;
+                                }
+                                _ => return false,
+                            }
                         }
                     }
                     let contents = Arc::new(std::mem::take(&mut unsaved.contents));

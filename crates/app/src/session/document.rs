@@ -54,8 +54,18 @@ pub struct Reading {
 /// The contents to write to a file.
 pub struct Unsaved {
     pub contents: Vec<u8>,
+    /// What the file held when it was opened or last saved.
+    opened: Vec<u8>,
     text: SharedString,
     revision: usize,
+}
+
+impl Unsaved {
+    /// Whether nobody else has changed a file with these contents. Its time also changes when a save was cut off after
+    /// the last byte, or when a branch is switched there and back.
+    pub fn is_unchanged(&self, current: &[u8]) -> bool {
+        current == self.opened || current == self.contents
+    }
 }
 
 impl Document {
@@ -133,16 +143,19 @@ impl Document {
 
     pub fn unsaved(&self, cx: &App) -> Result<Unsaved, FileError> {
         let text = self.editor.read(cx).value();
-        let contents = if self.is_latin1 {
-            text.chars().map(|character| u8::try_from(character as u32)).collect::<Result<_, _>>().map_err(|_| {
-                FileError::Message(
-                    "This file uses the Latin-1 encoding, which can’t store some of the characters you typed.".into(),
-                )
-            })?
-        } else {
-            text.as_bytes().to_vec()
-        };
-        Ok(Unsaved { contents, text, revision: self.revision })
+        let (contents, opened) = (self.encoded(&text)?, self.encoded(&self.saved_text)?);
+        Ok(Unsaved { contents, opened, text, revision: self.revision })
+    }
+
+    fn encoded(&self, text: &str) -> Result<Vec<u8>, FileError> {
+        if !self.is_latin1 {
+            return Ok(text.as_bytes().to_vec());
+        }
+        text.chars().map(|character| u8::try_from(character as u32)).collect::<Result<_, _>>().map_err(|_| {
+            FileError::Message(
+                "This file uses the Latin-1 encoding, which can’t store some of the characters you typed.".into(),
+            )
+        })
     }
 
     /// Looks for a mistake that a save would bring into the file.
@@ -214,6 +227,15 @@ impl Document {
         }
         // The button may have taken the keyboard.
         self.editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Shows what a save would change in the version that is in the file now.
+    pub fn compare_with(&mut self, newer: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_reading();
+        let (newer, mine) = (decoded(newer).0, self.editor.read(cx).value());
+        let changes = unsaved_changes::between(&newer, &mine, "In the file now", "Not saved yet");
+        self.changes = Some(ui::changes_view(changes, window, cx));
         cx.notify();
     }
 

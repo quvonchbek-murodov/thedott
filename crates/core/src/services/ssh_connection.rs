@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
@@ -192,13 +192,16 @@ impl SshConnection {
         options.into_iter().chain(self.command_arguments()).collect()
     }
 
-    /// The command with which another program on this Mac can run something on the server, as long as this login is open.
-    pub fn lent_command(&self) -> String {
-        let control_path = shell_integration::quoted(&self.control_path());
+    /// Arguments up to the address, with which another program can run something on the server as long as this login is open.
+    pub(crate) fn lent_arguments(&self) -> Vec<String> {
         // Without the shared login, `ssh` would log in itself. A proxy that ends at once prevents that.
-        let options = "-o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false";
-        let address = shell_integration::quoted(&self.host.address);
-        format!("{} -F none -o {control_path} {options} -- {address}", Self::EXECUTABLE)
+        let options = ["ControlMaster=no", "BatchMode=yes", "ProxyCommand=/usr/bin/false", &self.control_path()];
+        let options = options.into_iter().flat_map(|option| ["-o", option]);
+        ["-F", "none"].into_iter().chain(options).chain(["--", &self.host.address]).map(String::from).collect()
+    }
+
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
     }
 
     fn control_path(&self) -> String {

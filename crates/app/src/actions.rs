@@ -44,6 +44,7 @@ actions!(
         ShowUsedSpace,
         ShowCheck,
         ShowPipeline,
+        ShowLentLog,
         ShowOpenRequests,
         ReviewPlan,
         CopyRunbook,

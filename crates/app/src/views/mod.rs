@@ -12,6 +12,7 @@ mod file_search;
 mod files_panel;
 mod host_command_dialog;
 mod host_editor;
+mod lent_log;
 mod log_pane;
 mod monitor_pane;
 mod name_dialog;

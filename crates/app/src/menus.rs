@@ -96,6 +96,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Check After Each Turn…", ShowCheck),
             MenuItem::action("Pull Request and CI…", ShowPipeline),
             MenuItem::action("Your Pull Requests…", ShowOpenRequests),
+            MenuItem::action("What Agents Did on Servers…", ShowLentLog),
             MenuItem::action("Send to Agent", SendToAgent),
             MenuItem::action("Next Messages…", QueueMessage),
         ]),

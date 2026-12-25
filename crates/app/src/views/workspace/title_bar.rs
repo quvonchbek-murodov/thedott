@@ -13,8 +13,8 @@ use thedott_core::services::timestamp;
 use super::Workspace;
 use crate::actions::{
     QueueMessage, ResumeSession, ReviewChanges, RunOnHosts, SearchCommands, SearchFiles, ShowAgentSetup, ShowCheck,
-    ShowCluster, ShowDocker, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowUsage, ShowUsedSpace, ShowWorktrees,
-    ToggleFiles, ToggleOverview, ToggleSidebar,
+    ShowCluster, ShowDocker, ShowLentLog, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowUsage, ShowUsedSpace,
+    ShowWorktrees, ToggleFiles, ToggleOverview, ToggleSidebar,
 };
 use crate::session::Session;
 use crate::settings::Settings;
@@ -332,6 +332,7 @@ fn tools_button() -> impl IntoElement {
             .menu("Resume session…", Box::new(ResumeSession))
             .menu("Agent usage…", Box::new(ShowUsage))
             .menu("What agents get here…", Box::new(ShowAgentSetup))
+            .menu("What agents did on servers…", Box::new(ShowLentLog))
             .separator()
             .menu("Overview", Box::new(ToggleOverview))
             .menu("What takes up space…", Box::new(ShowUsedSpace))

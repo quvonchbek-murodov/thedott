@@ -3,15 +3,16 @@ use gpui_kit::*;
 use thedott_core::models::Bookmark;
 use thedott_core::services::coding_agents;
 use thedott_core::services::command_history::is_private;
-use thedott_core::services::secrets;
+use thedott_core::services::{lent_server, secrets};
 
 use super::{Workspace, tag};
-use crate::actions::{NewAgentTask, QueueMessage, SendToAgent, ShowAgentSetup};
+use crate::actions::{NewAgentTask, QueueMessage, SendToAgent, ShowAgentSetup, ShowLentLog};
 use crate::prompt;
 use crate::session::{Review, Session};
 use crate::settings::Settings;
 use crate::views::agent_dialog::{AgentDialog, AgentDialogEvent, Place, Purpose};
 use crate::views::agent_setup_dialog::{AgentSetupDialog, AgentSetupDialogEvent};
+use crate::views::lent_log::{DismissLentLog, LentLog};
 use crate::views::queue_dialog::{QueueDialog, QueueDialogEvent};
 
 /// What has to do with coding agents in the terminals.
@@ -141,8 +142,7 @@ impl Workspace {
 
     /// Tells an agent on this Mac how to run commands on a server through the login that is open here.
     pub fn lend_server(&mut self, server: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let current = server.read(cx);
-        let Some(connection) = current.connection() else {
+        let Some(connection) = server.read(cx).connection().cloned() else {
             return prompt::show_disconnected(window, cx);
         };
         let near = self.partner(server).into_iter().chain(&self.sessions);
@@ -151,23 +151,43 @@ impl Workspace {
             let detail = "Start Claude Code or another agent in a terminal on this Mac in this window, and try again.";
             return prompt::show_error("No agent is running on this Mac", detail, window, cx);
         };
-        let (name, command) = (connection.host.display_name().to_string(), connection.lent_command());
-        let message = format!(
-            "You can run commands on the server {name} through my open login. Put the command in place of COMMAND:\n\n\
-             {command} 'COMMAND'\n\n\
-             Ask me before you change anything there.\n"
-        );
-        let question = format!("Let the agent run commands on {name}?");
-        let detail = "It can do there what you can do, until this login ends. Whether it asks you first is up to the \
-                      agent, and the question before risky commands doesn’t cover it.";
-        let answers = [PromptButton::new("Allow"), PromptButton::cancel("Cancel")];
+        let question = format!("Let the agent run commands on {}?", connection.host.display_name());
+        let detail = "“Only look” runs commands that surely only read, such as ls or systemctl status, and refuses \
+                      others. It can still read all files that you can.\n\n\
+                      With “Allow everything”, it can do there what you can do. Whether it asks you first is up to the \
+                      agent.\n\n\
+                      Both end with this login. Agent › What Agents Did on Servers lists what was run.";
+        let answers =
+            [PromptButton::new("Only look"), PromptButton::new("Allow everything"), PromptButton::cancel("Cancel")];
         let answer = window.prompt(PromptLevel::Warning, &question, Some(detail), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await != Ok(0) {
-                return;
-            }
+            let only_reads = match answer.await {
+                Ok(0) => true,
+                Ok(1) => false,
+                _ => return,
+            };
+            let name = connection.host.display_name().to_string();
+            let lending = cx.background_spawn(async move { lent_server::lend(&connection, only_reads) });
+            let lent = lending.await;
             // Fails only if the window has closed.
             let _ = this.update_in(cx, |this, window, cx| {
+                let command = match lent {
+                    Ok(command) => command,
+                    Err(error) => {
+                        return prompt::show_error("The server couldn’t be shared", &error.to_string(), window, cx);
+                    }
+                };
+                let rule = match only_reads {
+                    true => {
+                        "This only lets you look: commands that could change something are refused. If something has \
+                         to be changed, tell me the command."
+                    }
+                    false => "Ask me before you change anything there.",
+                };
+                let message = format!(
+                    "You can run commands on the server {name} through my open login. Put the command in place of \
+                     COMMAND:\n\n{command} 'COMMAND'\n\n{rule}\n"
+                );
                 if let Some(index) = this.sessions.iter().position(|open| *open == agent)
                     && agent.read(cx).runs_agent(cx)
                 {
@@ -176,6 +196,16 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Lists what agents ran on the servers they were allowed to use.
+    pub(super) fn show_lent_log(&mut self, _: &ShowLentLog, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<LentLog>(window, cx) {
+            return;
+        }
+        let log = cx.new(|cx| LentLog::new(window, cx));
+        cx.subscribe_in(&log, window, |this, _, _: &DismissLentLog, window, cx| this.dismiss(window, cx)).detach();
+        self.show_dialog(log, cx);
     }
 
     pub(super) fn send_comments(&mut self, from: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {

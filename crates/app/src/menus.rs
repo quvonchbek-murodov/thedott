@@ -93,6 +93,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Go to Waiting Terminal", GoToWaiting),
             MenuItem::separator(),
             MenuItem::action("Review Changes", ReviewChanges),
+            MenuItem::action("Mark File as Read", MarkAsRead),
             MenuItem::action("Check After Each Turn…", ShowCheck),
             MenuItem::action("Pull Request and CI…", ShowPipeline),
             MenuItem::action("Your Pull Requests…", ShowOpenRequests),

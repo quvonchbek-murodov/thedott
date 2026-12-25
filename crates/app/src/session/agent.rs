@@ -469,7 +469,8 @@ impl Session {
                 return cx.notify();
             }
             let kept = self.kept_review.take_if(|kept| kept.directory == repository.directory());
-            let review = cx.new(|cx| Review::new(repository, turn, turns, kept, window, cx));
+            let marks = self.stores.read_marks.clone();
+            let review = cx.new(|cx| Review::new(repository, turn, turns, kept, marks, window, cx));
             cx.observe(&review, |_, _, cx| cx.notify()).detach();
             cx.subscribe_in(&review, window, |_, review, _: &CommitRequested, window, cx| {
                 confirm_commit(review.clone(), window, cx);

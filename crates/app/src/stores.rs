@@ -2,17 +2,18 @@ use std::io;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use thedott_core::services::{BookmarkStore, CommandHistory, HostStore, SnippetStore};
+use thedott_core::services::{BookmarkStore, CommandHistory, HostStore, ReadMarks, SnippetStore};
 
 use crate::prompt;
 
-/// What every window shares and keeps between launches.
+/// What every window shares. All but the last is kept between launches.
 #[derive(Clone)]
 pub struct Stores {
     pub hosts: Entity<HostStore>,
     pub bookmarks: Entity<BookmarkStore>,
     pub history: Entity<CommandHistory>,
     pub snippets: Entity<SnippetStore>,
+    pub read_marks: Entity<ReadMarks>,
 }
 
 impl Stores {
@@ -22,6 +23,7 @@ impl Stores {
             bookmarks: cx.new(|_| BookmarkStore::default()),
             history: cx.new(|_| CommandHistory::default()),
             snippets: cx.new(|_| SnippetStore::default()),
+            read_marks: cx.new(|_| ReadMarks::default()),
         }
     }
 

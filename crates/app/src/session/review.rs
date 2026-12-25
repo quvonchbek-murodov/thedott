@@ -1,3 +1,5 @@
+mod reading;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -8,7 +10,10 @@ use gpui_kit::*;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::code_changes::{Base, ChangeKind, ChangedFile, ChangedLine, Changes, Discarded, LineKind};
 use thedott_core::services::commit_history::Commit;
-use thedott_core::services::{FileError, Repository, secrets};
+use thedott_core::services::read_marks::ReadState;
+use thedott_core::services::{FileError, ReadMarks, Repository, secrets};
+
+use reading::Reading;
 
 /// Longer changes start folded, because they are rarely written by hand.
 const LONG: usize = 600;
@@ -144,6 +149,8 @@ pub struct Review {
     rows: Vec<Row>,
     pub list: ListState,
     pub file_scroll: UniformListScrollHandle,
+    marks: Entity<ReadMarks>,
+    reading: Reading,
     folded: HashSet<String>,
     /// Files that were in the list before, so that opening a folded one lasts.
     known: HashSet<String>,
@@ -165,6 +172,8 @@ pub enum Outcome {
     Failed(String),
     /// Why files couldn't be discarded or put back.
     NotChanged(String),
+    /// Why it can’t be shown what is new in a file.
+    NotCompared(String),
 }
 
 /// The user has finished the message of a commit.
@@ -178,6 +187,7 @@ impl Review {
         turn: Option<String>,
         turns: Vec<Turn>,
         kept: Option<Kept>,
+        marks: Entity<ReadMarks>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -195,6 +205,19 @@ impl Review {
             }
         })
         .detach();
+        // Another window may show the same files.
+        cx.observe(&marks, |this, _, cx| {
+            this.update_read(cx);
+            cx.notify();
+        })
+        .detach();
+        let list = ListState::new(0, ListAlignment::Top, px(600.0));
+        let this = cx.weak_entity();
+        list.set_scroll_handler(move |event, _, cx| {
+            let rows = event.visible_range.clone();
+            // Fails only if this view has gone away.
+            let _ = this.update(cx, |this, cx| this.scrolled_to(rows, cx));
+        });
         let base = if turn.is_some() { Base::Snapshot(turn.clone().unwrap_or_default()) } else { Base::LastCommit };
         let mut this = Self {
             repository,
@@ -210,8 +233,10 @@ impl Review {
             looked_elsewhere: None,
             changing: None,
             rows: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            list,
             file_scroll: UniformListScrollHandle::new(),
+            marks,
+            reading: Reading::default(),
             folded: HashSet::new(),
             known: HashSet::new(),
             comments: Vec::new(),
@@ -405,6 +430,7 @@ impl Review {
         self.is_describing = false;
         self.changes = None;
         self.problem = None;
+        self.update_read(cx);
         self.update_rows();
         self.refresh(cx);
     }
@@ -453,10 +479,13 @@ impl Review {
                             .changes
                             .as_ref()
                             .is_some_and(|current| current.more == changes.more && current.files == changes.files);
+                        let is_first = this.changes.is_none();
                         this.changes = Some(changes);
                         if !is_same {
-                            this.fold_long_files();
+                            this.update_read(cx);
+                            this.fold_files(is_first);
                             this.update_rows();
+                            this.find_current(is_first, cx);
                         }
                         if this.history.is_none() {
                             this.look_elsewhere(cx);
@@ -465,6 +494,7 @@ impl Review {
                     Err(error) => {
                         this.problem = Some(error.to_string());
                         this.changes = None;
+                        this.update_read(cx);
                         this.update_rows();
                     }
                 }
@@ -519,10 +549,12 @@ impl Review {
         }));
     }
 
-    fn fold_long_files(&mut self) {
-        for file in self.changes.iter().flat_map(|changes| &changes.files) {
+    /// Folds long files that are new in the list, and those that were read if the list `is_first` shown.
+    fn fold_files(&mut self, is_first: bool) {
+        for (index, file) in self.changes.iter().flat_map(|changes| &changes.files).enumerate() {
             let is_new = self.known.insert(file.path.clone());
-            if is_new && (file.lines.len() > LONG || GENERATED.contains(&file_name(&file.path))) {
+            let is_long = file.lines.len() > LONG || GENERATED.contains(&file_name(&file.path));
+            if is_new && is_long || is_first && *self.read_state(index) == ReadState::Read {
                 self.folded.insert(file.path.clone());
             }
         }
@@ -535,6 +567,7 @@ impl Review {
         let mut is_draft_placed = false;
         for (file_index, file) in self.changes.iter().flat_map(|changes| &changes.files).enumerate() {
             rows.push(Row::File(file_index));
+            let file = self.shown(file_index).unwrap_or(file);
             if self.folded.contains(&file.path) {
                 continue;
             }
@@ -592,18 +625,13 @@ impl Review {
         cx.notify();
     }
 
-    pub fn scroll_to_file(&mut self, file: usize, cx: &mut Context<Self>) {
-        if let Some(index) = self.rows.iter().position(|row| *row == Row::File(file)) {
-            self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.0) });
-            cx.notify();
-        }
-    }
-
     // Comments
 
     pub fn start_comment(&mut self, file: usize, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.files().get(file) else { return };
-        let Some(line) = file.lines.get(line).filter(|line| line.kind != LineKind::Section) else { return };
+        let Some(file) = self.shown(file) else { return };
+        let Some(line) = file.lines.get(line).filter(|line| line.old_number.or(line.new_number).is_some()) else {
+            return;
+        };
         let draft = (Place::new(file, line), line.text.trim().to_string());
         // What was typed for another line moves here, so that it isn’t lost.
         self.draft = Some(draft);

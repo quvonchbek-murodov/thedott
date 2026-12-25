@@ -7,7 +7,7 @@ use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, env_files, review_hints, script, secrets};
 
 /// The lines of changes are limited where they are read, and these are far less with the names of all files.
-const LIMIT: usize = 32 * 1024 * 1024;
+const LIMIT: usize = 64 * 1024 * 1024;
 /// More files than this are only counted.
 const MOST_FILES: usize = 20_000;
 /// Longer lines are cut, since they are rarely written by hand.
@@ -206,9 +206,12 @@ done
 pub(super) const SHOW_CHANGES: &str = r#"
 show_changes() {
   from=$1 to=$2; shift 2
-  "$@" diff-tree -r -z -M --name-status "$from" "$to" || return 1
+  "$@" diff-tree -r -z -M --raw "$from" "$to" || return 1
   printf '\0'
-  "$@" -c core.bigFileThreshold=16m diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color "$from" "$to" | LC_ALL=C awk '
+  "$@" -c core.bigFileThreshold=16m diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color "$from" "$to" | limit_lines
+}
+limit_lines() {
+  LC_ALL=C awk '
     function finish() { if (is_cut) print "!" added " " removed }
     /^diff --git / { finish(); size = added = removed = is_cut = is_inside = 0; print "diff --git "; next }
     /^@@ / { is_inside = 1 }
@@ -288,12 +291,29 @@ pub struct ChangedLine {
     pub text: String,
 }
 
+/// What a file holds after the changes, by the name that git gives to that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contents {
+    /// Tells programs, links and repositories from other files. Only zeros if the file is gone.
+    mode: String,
+    name: String,
+}
+
+impl Contents {
+    /// Whether the lines that differ from other contents can be shown.
+    pub fn can_be_compared(&self, other: &Self) -> bool {
+        let is_file = |contents: &Self| contents.mode.starts_with("10") || contents.mode.starts_with("12");
+        is_file(self) && is_file(other) && self.name != other.name
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
     /// From the top of the repository.
     pub path: String,
     pub old_path: Option<String>,
     pub kind: ChangeKind,
+    pub contents: Contents,
     pub added: usize,
     pub removed: usize,
     /// The start of a line with a password or key that isn’t in `lines`, because these are cut.
@@ -360,6 +380,11 @@ impl Repository {
         }
     }
 
+    /// The server it is on, or `None` for this Mac.
+    pub fn server(&self) -> Option<String> {
+        self.connection.as_ref().map(|connection| connection.host.summary())
+    }
+
     fn run(&self, body: &str) -> Result<Vec<u8>, FileError> {
         // Ends before the copies on this Mac are removed. A panic leaves nothing half done here.
         let _using = self.connection.is_none().then(|| USING_COPIES.read().unwrap_or_else(PoisonError::into_inner));
@@ -424,6 +449,22 @@ impl Repository {
         let mut changes = parse(&self.run(&body)?)?;
         env_files::mark_missing(&mut changes, self.connection.as_deref());
         Ok(changes)
+    }
+
+    /// What has changed in a file since it had these contents. They are among the copies if this has seen the file then, or
+    /// in the repository if they were committed.
+    pub fn changes_since(&self, contents: &Contents, file: &ChangedFile) -> Result<ChangedFile, FileError> {
+        let (Contents { mode: old_mode, name: old }, Contents { mode, name: new }) = (contents, &file.contents);
+        // The path is known already, so another one stands for it.
+        let body = format!(
+            "{SHOW_CHANGES}export GIT_NO_LAZY_FETCH=1\n\
+             g cat-file -e {old} 2>/dev/null && g cat-file -e {new} 2>/dev/null || \
+             {{ echo 'What you read isn’t kept any more, so it can’t be compared.' >&2; exit 1; }}\n\
+             printf '%s\\0%s\\0%s\\0:{old_mode} {mode} {old} {new} M\\0-\\0\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
+             g -c core.bigFileThreshold=16m diff --no-ext-diff --no-textconv --no-color {old} {new} -- | limit_lines"
+        );
+        let since = parse(&self.run(&body)?)?.files.pop().ok_or(FileError::Malformed)?;
+        Ok(ChangedFile { path: file.path.clone(), ..since })
     }
 
     /// The files that other worktrees of the repository have changed, each with the branches or folders of these. Nothing
@@ -601,7 +642,7 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
         if entry.is_empty() {
             break;
         }
-        let status = entry.chars().next();
+        let (contents, status) = contents(&entry).ok_or_else(malformed)?;
         let kind = match status {
             Some('A') => ChangeKind::Added,
             Some('D') => ChangeKind::Deleted,
@@ -619,6 +660,7 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
             path,
             old_path,
             kind,
+            contents,
             added: 0,
             removed: 0,
             cut_secret: None,
@@ -686,6 +728,14 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
         file.hints = review_hints::hints(file);
     }
     Ok(Changes { root, state, head, files, more })
+}
+
+/// Reads `:100644 100755 <old name> <new name> M`: what a file holds now, and the letter for what happened to it.
+fn contents(entry: &str) -> Option<(Contents, Option<char>)> {
+    let mut parts = entry.strip_prefix(':')?.split(' ').skip(1);
+    let mode = parts.next().filter(|mode| mode.len() == 6 && mode.bytes().all(|byte| byte.is_ascii_digit()))?;
+    let name = parts.nth(1).filter(|name| is_name(name))?;
+    Some((Contents { mode: mode.into(), name: name.into() }, parts.next()?.chars().next()))
 }
 
 /// Reads for each worktree its name, the paths from its commits, an empty entry, what `git status` says, and an empty entry.

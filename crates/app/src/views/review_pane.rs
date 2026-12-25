@@ -3,7 +3,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::HostColor;
@@ -11,7 +11,9 @@ use thedott_core::models::file_item::{file_name, parent};
 use thedott_core::services::code_changes::{Base, ChangeKind, ChangedFile, ChangedLine, Changes, LineKind};
 use thedott_core::services::commit_history::Commit;
 use thedott_core::services::plain_text::without_disguises;
+use thedott_core::services::read_marks::ReadState;
 
+use crate::actions::MarkAsRead;
 use crate::session::{CommitRequested, History, Review, ReviewOutcome, ReviewRow, Session, SessionEvent};
 use crate::theme;
 use crate::ui::{self, icon_button};
@@ -19,6 +21,7 @@ use crate::ui::{self, icon_button};
 const NUMBER_WIDTH: Pixels = px(44.0);
 /// More branches and tags at a commit would leave no room for its title.
 const MOST_LABELS: usize = 3;
+const CHANGED_SINCE: &str = "Changed since you read it";
 
 /// The changed files with their changed lines. Clicking a line starts a comment for the agent.
 #[derive(IntoElement)]
@@ -84,6 +87,7 @@ impl ReviewPane {
     fn header(&self, cx: &App) -> impl IntoElement + use<> {
         let review = self.review.read(cx);
         let (count, more) = (review.files().len(), review.more_files());
+        let read = review.read_count();
         // Commits are only looked at here.
         let (is_in_history, lists_commits) =
             (review.history().is_some(), review.history().is_some_and(|history| history.open.is_none()));
@@ -181,6 +185,7 @@ impl ReviewPane {
                     .text_color(cx.theme().muted_foreground)
                     .when(count > 0, |summary| {
                         summary.child(match count {
+                            _ if read > 0 => format!("{read} of {} read", count + more),
                             1 => "1 file".into(),
                             _ if more > 0 => format!("{count} of {} files", count + more),
                             _ => format!("{count} files"),
@@ -325,7 +330,7 @@ impl ReviewPane {
             return Some(bar().py_3().child(format!("Committed as {name}")));
         }
         let problem = match review.outcome() {
-            Some(ReviewOutcome::NotChanged(problem)) => {
+            Some(ReviewOutcome::NotChanged(problem) | ReviewOutcome::NotCompared(problem)) => {
                 Some(div().flex_1().py_1p5().text_color(cx.theme().danger).child(problem.clone()))
             }
             _ => None,
@@ -395,8 +400,9 @@ impl ReviewPane {
 }
 
 fn listed_file(index: usize, file: &ChangedFile, review: &Entity<Review>, cx: &App) -> impl IntoElement + use<> {
-    let hover = cx.theme().list_hover;
+    let (hover, active, muted) = (cx.theme().list_hover, cx.theme().list_active, cx.theme().muted_foreground);
     let (shown, chosen_review, path) = (review.clone(), review.clone(), file.path.clone());
+    let mark = read_button("mark-listed", index, review, cx);
     let review = review.read(cx);
     let checkbox = review.is_describing().then(|| {
         Checkbox::new(("commit-file", index)).checked(review.is_chosen(file)).on_click(move |_, _, cx| {
@@ -404,23 +410,66 @@ fn listed_file(index: usize, file: &ChangedFile, review: &Entity<Review>, cx: &A
             chosen_review.update(cx, |review, cx| review.toggle_chosen(index, cx));
         })
     });
+    let state = review.read_state(index);
+    let is_changed = matches!(state, ReadState::Changed(_));
     div()
         .id(("changed-file", index))
+        .group("row")
         .w_full()
         .h_7()
-        .px_2()
+        .pl_2()
+        .pr_0p5()
         .flex()
         .items_center()
         .gap_2()
         .rounded(theme::CONTROL_RADIUS)
+        .when(review.is_current(file), |row| row.bg(active))
         .hover(move |style| style.bg(hover))
-        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(window, cx))
+        .tooltip(move |window, cx| {
+            let text = if is_changed { format!("{path}\n{CHANGED_SINCE}") } else { path.clone() };
+            gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+        })
         .children(checkbox)
         .child(kind_letter(file.kind, cx))
-        .child(div().flex_1().min_w_0().truncate().child(file_name(&file.path).to_string()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(*state == ReadState::Read, |name| name.text_color(muted))
+                .child(file_name(&file.path).to_string()),
+        )
+        // Stands out from files that were never read, whose names look the same.
+        .children(
+            is_changed.then(|| div().flex_none().size_1p5().rounded_full().bg(theme::host_color(HostColor::Blue, cx))),
+        )
         .children(review.notice(file).map(|notice| notice_mark(("file-list-notice", index), notice, cx)))
         .child(counts(file.added, file.removed, cx))
+        .children(mark.map(|mark| {
+            let is_quiet = *state != ReadState::Read;
+            div()
+                .flex_none()
+                .when(is_quiet, |mark| mark.opacity(0.0).group_hover("row", |style| style.opacity(1.0)))
+                .child(mark)
+        }))
         .on_click(move |_, _, cx| shown.update(cx, |review, cx| review.scroll_to_file(index, cx)))
+}
+
+/// Marks a file as read or unread, where that is possible.
+fn read_button(id: &'static str, index: usize, review: &Entity<Review>, cx: &App) -> Option<Button> {
+    let shown = review.read(cx);
+    let (icon, label) = match shown.read_state(index) {
+        ReadState::Read => (IconName::Check, "Mark as unread"),
+        ReadState::Unread | ReadState::Changed(_) => (IconName::Circle, "Mark as read"),
+    };
+    let review = review.clone();
+    let button = || {
+        icon_button((id, index), icon, label).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            review.update(cx, |review, cx| review.toggle_read(index, cx));
+        })
+    };
+    shown.can_mark().then(button)
 }
 
 fn confirm_clear(count: usize, review: Entity<Review>, window: &mut Window, cx: &mut App) {
@@ -565,7 +614,7 @@ impl Rows {
                 None => div().into_any_element(),
             },
             Some(ReviewRow::NoLines(file)) => {
-                let file = review.files().get(file);
+                let file = review.shown(file);
                 let text = match file.map(|file| file.kind) {
                     _ if file.is_some_and(|file| file.is_cut && !file.lines.is_empty()) => {
                         "More has changed in this file than can be shown here"
@@ -577,12 +626,10 @@ impl Rows {
                 };
                 remark_row(text, cx)
             }
-            Some(ReviewRow::Line(file, line)) => {
-                match review.files().get(file).and_then(|changed| changed.lines.get(line)) {
-                    Some(changed) => self.line(index, file, line, changed, cx).into_any_element(),
-                    None => div().into_any_element(),
-                }
-            }
+            Some(ReviewRow::Line(file, line)) => match review.shown(file).and_then(|changed| changed.lines.get(line)) {
+                Some(changed) => self.line(index, file, line, changed, cx).into_any_element(),
+                None => div().into_any_element(),
+            },
             Some(ReviewRow::Comment(comment)) => spaced(self.comment(comment, cx)),
             Some(ReviewRow::Draft) => spaced(self.draft(cx)),
             Some(ReviewRow::MoreFiles(count)) => {
@@ -603,6 +650,14 @@ impl Rows {
             None => String::new(),
         };
         let notice = review.notice(file);
+        let state = review.read_state(index);
+        let shown = review.shown(index).unwrap_or(file);
+        let shows_only_new = review.shows_only_new(file);
+        let compared = match state {
+            ReadState::Changed(contents) => contents.can_be_compared(&file.contents).then(|| self.review.clone()),
+            ReadState::Unread | ReadState::Read => None,
+        };
+        let muted = cx.theme().muted_foreground;
         let (folded, discarded, session) = (self.review.clone(), self.review.clone(), self.session.clone());
         let (path, full_path) = (file.path.clone(), review.full_path(&file.path));
         let first_line = file.lines.iter().find(|line| line.kind == LineKind::Added).and_then(|line| line.new_number);
@@ -621,7 +676,14 @@ impl Rows {
             .bg(cx.theme().muted)
             .child(Icon::new(chevron).size_3p5().flex_none().text_color(cx.theme().muted_foreground))
             .child(kind_letter(file.kind, cx))
-            .child(div().flex_none().max_w(relative(0.6)).truncate().child(file_name(&file.path).to_string()))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.6))
+                    .truncate()
+                    .when(*state == ReadState::Read, |name| name.text_color(muted))
+                    .child(file_name(&file.path).to_string()),
+            )
             .child(
                 div()
                     .flex_1()
@@ -637,7 +699,20 @@ impl Rows {
                     ),
             )
             .children(notice.map(|notice| notice_mark(("file-notice", index), notice, cx)))
-            .child(counts(file.added, file.removed, cx))
+            .children(matches!(state, ReadState::Changed(_)).then(|| {
+                let text = if shows_only_new { "Only what changed since you read it" } else { CHANGED_SINCE };
+                ui::small(cx).min_w_0().truncate().child(text)
+            }))
+            .children(compared.map(|review| {
+                let label = if shows_only_new { "Show all changes" } else { "Show only what changed since then" };
+                icon_button(("only-new", index), IconName::ListFilter, label).selected(shows_only_new).on_click(
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        review.update(cx, |review, cx| review.toggle_only_new(index, cx));
+                    },
+                )
+            }))
+            .child(counts(shown.added, shown.removed, cx))
             .children((file.kind != ChangeKind::Deleted).then(|| {
                 icon_button(("open-changed", index), IconName::FileText, "Open in editor").on_click(
                     move |_, window, cx| {
@@ -656,6 +731,11 @@ impl Rows {
                         cx.stop_propagation();
                         discarded.update(cx, |review, cx| review.discard(Some(index), cx));
                     })
+            }))
+            .children(read_button("mark-file", index, &self.review, cx).map(|button| {
+                // The keys are about the file that the user is at.
+                let has_keys = *state != ReadState::Read && review.is_current(file);
+                button.when(has_keys, |button| button.tooltip_with_action("Mark as read", &MarkAsRead, None))
             }))
             .on_click(move |_, _, cx| folded.update(cx, |review, cx| review.toggle_folded(&path, cx)))
     }
@@ -676,6 +756,8 @@ impl Rows {
             LineKind::Context | LineKind::Section => ("", None),
         };
         let is_section = changed.kind == LineKind::Section;
+        // Sections have no place, and what was removed since the file was read has none in the changes.
+        let has_place = changed.old_number.or(changed.new_number).is_some();
         let number = |number: Option<usize>| {
             div()
                 .flex_none()
@@ -705,7 +787,7 @@ impl Rows {
             } else {
                 changed.text.clone()
             }))
-            .when(!is_section, |row| {
+            .when(has_place, |row| {
                 row.hover(move |style| style.bg(hover)).on_click(move |_, window, cx| {
                     review.update(cx, |review, cx| review.start_comment(file, line, window, cx));
                 })

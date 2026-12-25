@@ -640,6 +640,13 @@ impl Render for Workspace {
                 Some(_) => prompt::show_disconnected(window, cx),
                 None => {}
             }))
+            .on_action(cx.listener(|this, _: &MarkAsRead, window, cx| {
+                match this.session().and_then(|session| session.read(cx).review().cloned()) {
+                    Some(review) => review.update(cx, |review, cx| review.read_current(cx)),
+                    // There the user sees which file it is about.
+                    None => window.dispatch_action(Box::new(ReviewChanges), cx),
+                }
+            }))
             .on_action(cx.listener(|this, _: &RunOnHosts, window, cx| this.run_on_hosts(None, window, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleOverview, window, cx| {

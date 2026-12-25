@@ -52,6 +52,7 @@ fn agents() -> Vec<Shortcut> {
         ("Copy last answer", Box::new(CopyLastAnswer)),
         ("Go to waiting terminal", Box::new(GoToWaiting)),
         ("Review changes", Box::new(ReviewChanges)),
+        ("Mark file as read", Box::new(MarkAsRead)),
         ("Send to agent", Box::new(SendToAgent)),
         ("Next messages", Box::new(QueueMessage)),
     ]

@@ -1,11 +1,11 @@
 /// Commands that only show something, whatever their arguments are.
-const READERS: [&str; 62] = [
-    "arch",
+const READERS: [&str; 68] = [
     "basename",
     "cat",
     "cd",
     "cmp",
     "column",
+    "comm",
     "cut",
     "df",
     "diff",
@@ -16,9 +16,12 @@ const READERS: [&str; 62] = [
     "egrep",
     "false",
     "fgrep",
+    "findmnt",
     "free",
     "getent",
+    "getfacl",
     "grep",
+    "groups",
     "head",
     "hexdump",
     "host",
@@ -33,11 +36,13 @@ const READERS: [&str; 62] = [
     "lsof",
     "md5sum",
     "mpstat",
+    "namei",
     "netstat",
     "nl",
     "nproc",
     "nslookup",
     "od",
+    "paste",
     "pgrep",
     "pidof",
     "printenv",
@@ -46,6 +51,7 @@ const READERS: [&str; 62] = [
     "pwd",
     "readlink",
     "realpath",
+    "seq",
     "sha1sum",
     "sha256sum",
     "sleep",
@@ -64,7 +70,7 @@ const READERS: [&str; 62] = [
     "zcat",
 ];
 /// With these words first, and options after them.
-const FIRST_WORDS: [(&str, &[&str]); 16] = [
+const FIRST_WORDS: [(&str, &[&str]); 15] = [
     (
         "systemctl",
         &[
@@ -79,6 +85,7 @@ const FIRST_WORDS: [(&str, &[&str]); 16] = [
             "is-active",
             "is-enabled",
             "is-failed",
+            "is-system-running",
             "get-default",
             "--failed",
         ],
@@ -132,12 +139,13 @@ const FIRST_WORDS: [(&str, &[&str]); 16] = [
             "api-versions",
             "config get-contexts",
             "config current-context",
+            "config view",
             "rollout status",
             "rollout history",
             "auth can-i",
         ],
     ),
-    ("helm", &["list", "ls", "status", "history", "version"]),
+    ("helm", &["list", "ls", "status", "history", "get", "version"]),
     (
         "git",
         &[
@@ -166,14 +174,13 @@ const FIRST_WORDS: [(&str, &[&str]); 16] = [
     ("dpkg", &["-l", "-L", "-s", "-S"]),
     ("apt", &["list", "show", "policy"]),
     ("apt-cache", &["show", "policy", "search"]),
-    ("pm2", &["ls", "list", "status", "describe"]),
     ("supervisorctl", &["status"]),
 ];
 /// Show something without arguments, and could change it with some.
-const ALONE: [&str; 8] = ["who", "w", "whoami", "mount", "env", "hostnamectl", "timedatectl", "resolvectl"];
+const ALONE: [&str; 9] = ["arch", "who", "w", "whoami", "mount", "env", "hostnamectl", "timedatectl", "resolvectl"];
 /// Options with which these write or run something: single letters, which can be joined, and long ones, which can be
 /// shortened.
-const FORBIDDEN: [(&str, &str, &[&str]); 13] = [
+const FORBIDDEN: [(&str, &str, &[&str]); 16] = [
     (
         "journalctl",
         "",
@@ -189,6 +196,7 @@ const FORBIDDEN: [(&str, &str, &[&str]); 13] = [
             "--setup-keys",
             "--update-catalog",
             "--cursor-file",
+            "--image",
         ],
     ),
     ("find", "", &["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]),
@@ -196,20 +204,56 @@ const FORBIDDEN: [(&str, &str, &[&str]); 13] = [
     ("file", "C", &["--compile"]),
     ("ss", "KD", &["--kill", "--diag"]),
     ("dmesg", "CcDEn", &["--clear", "--read-clear", "--console-off", "--console-on", "--console-level"]),
-    ("git", "", &["--output", "--ext-diff", "--textconv"]),
-    ("kubectl", "", &["--kubeconfig", "--cache-dir", "--profile", "--profile-output"]),
-    ("systemctl", "H", &["--host"]),
+    ("git", "", &["--output", "--ext-diff", "--textconv", "--show-signature"]),
+    (
+        "kubectl",
+        "k",
+        &[
+            "--kubeconfig",
+            "--kuberc",
+            "--kustomize",
+            "--cache-dir",
+            "--profile",
+            "--profile-output",
+            "--log-file",
+            "--log-dir",
+        ],
+    ),
+    // Podman can take its place.
+    (
+        "docker",
+        "",
+        &[
+            "--cpu-profile",
+            "--memory-profile",
+            "--root",
+            "--runroot",
+            "--runtime",
+            "--conmon",
+            "--hooks-dir",
+            "--tmpdir",
+        ],
+    ),
+    ("systemctl", "H", &["--host", "--image"]),
+    ("lsof", "D", &[]),
+    // Sets the counters to zero on FreeBSD.
+    ("netstat", "z", &[]),
     ("apt", "oc", &["--option", "--config-file"]),
-    ("apt-cache", "oc", &["--option", "--config-file"]),
+    ("apt-cache", "ocps", &["--option", "--config-file", "--pkg-cache", "--src-cache"]),
     ("helm", "", &["--kubeconfig"]),
     ("ping", "f", &["--flood"]),
 ];
+/// Short options with a value, which can follow in the same word and is not made of options.
+const WITH_VALUE: [(&str, &str); 2] = [("kubectl", "nlofcLv"), ("lsof", "iupcdgsF")];
+/// Stands in front of a sign that the shell fills in with names of files. No word can have it.
+const FILLED_IN: char = '\0';
 const LONGEST: usize = 4000;
 
 /// Whether a command for a shell surely only shows something. What isn’t known counts as if it could change something, so
 /// this says no to much that is harmless. It has to be right about the rest, also if a shell reads quotes unlike `sh`.
 pub fn only_reads(command: &str) -> bool {
     command.len() <= LONGEST
+        && !command.contains(|character: char| character.is_control() && !matches!(character, '\n' | '\t'))
         && commands(command).is_some_and(|commands| !commands.is_empty() && commands.iter().all(|it| is_reader(it)))
 }
 
@@ -222,9 +266,6 @@ fn commands(line: &str) -> Option<Vec<Vec<String>>> {
     let mut word: Option<String> = None;
     let mut rest = line.chars().peekable();
     while let Some(character) = rest.next() {
-        if character.is_control() && !matches!(character, '\n' | '\t') {
-            return None;
-        }
         match character {
             ' ' | '\t' => words.extend(word.take()),
             '\'' => {
@@ -271,6 +312,11 @@ fn commands(line: &str) -> Option<Vec<Vec<String>>> {
                         '>' => {
                             words.extend(word.take());
                             skip_output(&mut rest)?;
+                            while rest.next_if(|next| matches!(next, ' ' | '\t')).is_some() {}
+                            // Where `sh` is `dash`, the command ends at the `&`, and a new one would follow.
+                            if !matches!(rest.peek(), None | Some('\n' | ';' | '|' | '&')) {
+                                return None;
+                            }
                             continue;
                         }
                         _ => return None,
@@ -293,6 +339,7 @@ fn commands(line: &str) -> Option<Vec<Vec<String>>> {
             }
             '#' if word.is_none() => return None,
             '`' | '$' | '<' | '(' | ')' | '{' | '}' | '!' | '^' => return None,
+            '*' | '?' | '[' => word.get_or_insert_default().extend([FILLED_IN, character]),
             character => word.get_or_insert_default().push(character),
         }
     }
@@ -322,18 +369,26 @@ fn is_reader(words: &[String]) -> bool {
     let Some((program, arguments)) = words.split_first() else { return false };
     let folders = ["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/usr/local/bin/"];
     let program = folders.iter().find_map(|folder| program.strip_prefix(folder)).unwrap_or(program);
+    let forbidden = FORBIDDEN.iter().find(|(name, ..)| *name == program);
+    // Names of files can look like options, and nobody knows how many there are.
+    let is_only_shown = READERS.contains(&program) && forbidden.is_none() || matches!(program, "sudo" | "timeout");
+    let may_be_option = |word: &String| word.starts_with([FILLED_IN, '-']) || program == "uniq";
+    if !is_only_shown && arguments.iter().any(|word| word.contains(FILLED_IN) && may_be_option(word)) {
+        return false;
+    }
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let arguments = after_place(program, &arguments);
     let first = arguments.first().copied();
     let is_option = |word: &&&str| word.starts_with('-') && word.len() > 1;
-    let has_forbidden = FORBIDDEN.iter().filter(|(name, ..)| *name == program).any(|(_, letters, long)| {
+    let with_value = WITH_VALUE.iter().find(|(name, _)| *name == program).map_or("", |(_, letters)| letters);
+    let has_forbidden = forbidden.is_some_and(|(_, letters, long)| {
         arguments.iter().any(|argument| {
-            let name = argument.split('=').next().unwrap_or_default();
-            let is_long = long.iter().any(|option| option.starts_with(name)) && name.len() > 2;
-            let is_short = !argument.starts_with("--")
-                && argument.starts_with('-')
-                && argument.contains(|letter| letters.contains(letter));
-            is_long || is_short
+            // `kubectl` takes both signs.
+            let name = argument.split('=').next().unwrap_or_default().replace('_', "-");
+            let is_long = long.iter().any(|option| option.starts_with(&name)) && name.len() > 2;
+            let short = argument.strip_prefix('-').filter(|short| !short.starts_with('-')).unwrap_or_default();
+            let mut options = short.chars().take_while(|letter| !with_value.contains(*letter));
+            is_long || options.any(|letter| letters.contains(letter))
         })
     });
     if has_forbidden {
@@ -353,8 +408,18 @@ fn is_reader(words: &[String]) -> bool {
         // Without this, it would wait for keys, some of which stop programs.
         "top" => arguments.iter().any(|argument| argument.starts_with("-b")),
         "ping" => arguments.iter().any(|argument| argument.starts_with("-c")),
-        // The second file would be written.
-        "uniq" => arguments.iter().filter(|word| !is_option(word)).count() <= 1,
+        // The second file would be written, and on BSD everything after the first is one.
+        "uniq" => arguments
+            .split_last()
+            .is_none_or(|(_, options)| options.iter().all(|word| is_option(&word) && *word != "--")),
+        // In some shells, these run what is in the brackets of `a[$(…)]`, and the option changes variables.
+        "printf" | "test" => {
+            let is_run = |word: &&str| word.contains('[') && word.contains(['$', '`']);
+            let has_option = program == "printf" && first.is_some_and(|word| word.starts_with('-'));
+            !has_option && !arguments.iter().any(is_run)
+        }
+        // The signature is checked by a program from the settings, which also makes files.
+        "git" if arguments.iter().any(|argument| argument.contains("%G")) => false,
         "date" => {
             arguments.iter().all(|argument| argument.starts_with('+') || matches!(*argument, "-u" | "-R" | "-Is"))
         }
@@ -364,7 +429,7 @@ fn is_reader(words: &[String]) -> bool {
         "ip" => {
             let words: Vec<_> = arguments
                 .iter()
-                .filter(|word| !matches!(**word, "-4" | "-6" | "-s" | "-br" | "-brief" | "-j"))
+                .filter(|word| !matches!(**word, "-4" | "-6" | "-s" | "-o" | "-d" | "-br" | "-brief" | "-j"))
                 .collect();
             let is_known =
                 |object: &str| matches!(object, "a" | "addr" | "address" | "link" | "route" | "r" | "neigh" | "rule");
@@ -404,12 +469,17 @@ fn is_reader(words: &[String]) -> bool {
                     "-m" | "--max-time" | "--connect-timeout" => {
                         arguments.next().is_some_and(|time| time.parse::<f32>().is_ok())
                     }
+                    "-o" | "--output" => arguments.next() == Some(&"/dev/null"),
+                    // It can name files to write to.
+                    "-w" | "--write-out" => arguments.next().is_some_and(|format| !format.contains("output{")),
                     flags if flags.starts_with('-') => {
                         flags.len() > 1 && flags[1..].chars().all(|flag| "sSfIikLv46".contains(flag))
                     }
                     // Others, such as `file:`, only read as well, but those of mail servers can do more.
                     address => {
-                        !address.contains("://") || address.starts_with("http://") || address.starts_with("https://")
+                        let is_web = address.starts_with("http://") || address.starts_with("https://");
+                        // Old versions send line breaks along, which some servers take for commands.
+                        (is_web || !address.contains("://")) && !address.contains(['\n', '\t'])
                     }
                 };
                 if !is_plain {
@@ -436,6 +506,7 @@ fn after_place<'a>(program: &str, mut arguments: &'a [&'a str]) -> &'a [&'a str]
         "kubectl" => (&[], &["-n", "--namespace", "--context"]),
         "git" => (&["--no-pager"], &["-C"]),
         "systemctl" => (&["--no-pager", "--user"], &[]),
+        "nft" => (&["-a", "-n", "-nn", "-s", "-j"], &[]),
         _ => return arguments,
     };
     loop {
@@ -454,6 +525,10 @@ fn starts_only_with_reading(program: &str, arguments: &[&str]) -> bool {
         // `git branch -a name` would make a branch, and `git remote -v add` works too.
         "git" if matches!(arguments[0], "branch" | "remote") => arguments.len() == 2,
         "nginx" | "sshd" | "apachectl" | "crontab" => arguments.len() == 1,
+        // It puts the words together, and reads them like a file with several commands.
+        "nft" => arguments.iter().all(|word| word.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))),
+        // Options could name programs to run.
+        "dpkg" => !arguments[1..].iter().any(|argument| argument.starts_with('-')),
         "systemctl" => {
             arguments[0] != "--failed" || arguments[1..].iter().all(|argument| argument.starts_with("--no-"))
         }

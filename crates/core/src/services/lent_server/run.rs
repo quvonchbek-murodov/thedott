@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Instant;
 
 use super::{LONGEST_LOG, LentEnd, LentRun, LentServer, folder, now, only_reads};
-use crate::services::{SshConnection, secrets};
+use crate::services::{SshConnection, script, secrets};
 
 /// As shells report a command that may not be run.
 const NOT_ALLOWED: i32 = 126;
@@ -47,8 +47,8 @@ pub fn run(arguments: &[String]) -> i32 {
         return refuse(&format!(
             "Not run on {name}: the user lets you only look there, and this could change something, or isn’t known to \
              only read. Use plain commands such as ls, cat, grep, find, ps, df, journalctl, systemctl status, docker ps, \
-             docker logs or kubectl get, without variables, $(…) or output to files. For anything else, tell the user \
-             the command."
+             docker logs or kubectl get, without variables, $(…) or output to files, with ./* instead of * and patterns \
+             in quotes. For anything else, tell the user the command."
         ));
     }
     if !server.socket.exists() {
@@ -57,7 +57,9 @@ pub fn run(arguments: &[String]) -> i32 {
     }
     note(LentEnd::Unknown);
     let start = Instant::now();
-    let child = Command::new(SshConnection::EXECUTABLE).args(&server.arguments).arg(&command).spawn();
+    // What only reads in `sh` could do more in the login shell: `2>&1` makes a file in `csh`.
+    let sent = if server.only_reads { script::encoded(&command) } else { command.clone() };
+    let child = Command::new(SshConnection::EXECUTABLE).args(&server.arguments).arg(sent).spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) => return refuse(&format!("ssh couldn’t be started: {error}")),

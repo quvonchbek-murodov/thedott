@@ -53,22 +53,24 @@ impl LogPane {
         let state = if log.is_running(cx) { ", live" } else { "" };
         let (grouped, sent, sender) = (self.log.clone(), self.log.clone(), self.session.clone());
         let (session, watched) = (self.session.clone(), self.log.clone());
-        div()
-            .flex_none()
+        let choices = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_2()
-            .p_1p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().w(px(230.0)).flex_none().child(Input::new(&log.filter).small().cleanable(true)))
+            .child(div().w(px(230.0)).min_w(px(80.0)).child(Input::new(&log.filter).small().cleanable(true)))
             .child(ui::segments(levels.into(), cx))
             .child(
                 Checkbox::new("group-similar")
                     .label("Group similar")
                     .checked(log.is_grouped())
                     .on_click(move |_, _, cx| grouped.update(cx, |log, cx| log.toggle_groups(cx))),
-            )
+            );
+        let actions = div()
+            .flex_auto()
+            .flex()
+            .items_center()
+            .gap_2()
             .child(
                 div()
                     .flex_1()
@@ -103,7 +105,20 @@ impl LogPane {
             )
             .child(icon_button("close-log", IconName::X, "Close").on_click(move |_, window, cx| {
                 session.update(cx, |session, cx| session.toggle_log(window, cx));
-            }))
+            }));
+        // In a narrow pane, they take two rows.
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .p_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(choices)
+            .child(actions)
     }
 }
 
@@ -128,8 +143,10 @@ impl LogPane {
         let row = div()
             .flex_none()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap_x_2()
+            .gap_y_1()
             .px_1p5()
             .py_1()
             .border_b_1()

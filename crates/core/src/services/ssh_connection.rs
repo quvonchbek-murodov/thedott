@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::models::{PortForward, SshHost};
 use crate::services::file_service::FileError;
-use crate::services::{app_paths, script, shell_integration};
+use crate::services::{app_paths, processes, script, shell_integration};
 
 /// One `ssh` login shared by the terminal and the file browser.
 ///
@@ -156,7 +156,7 @@ impl SshConnection {
     }
 
     pub(crate) fn sftp_command(&self) -> Command {
-        let mut command = Command::new(Self::EXECUTABLE);
+        let mut command = processes::command(Self::EXECUTABLE);
         // BatchMode: this process has no terminal, so it must never wait for a password.
         command
             .args(["-o", "ControlMaster=no", "-o", &self.control_path(), "-o", "BatchMode=yes", "-s"])
@@ -170,7 +170,7 @@ impl SshConnection {
 
     /// Runs a command on the server through the shared login, without a terminal.
     pub(crate) fn command(&self, remote: &str) -> Command {
-        let mut command = Command::new(Self::EXECUTABLE);
+        let mut command = processes::command(Self::EXECUTABLE);
         command.args(self.command_arguments()).arg(remote);
         command
     }
@@ -232,7 +232,7 @@ impl SshConnection {
     }
 
     fn control(&self, command: &[&str]) -> bool {
-        Command::new(Self::EXECUTABLE)
+        processes::command(Self::EXECUTABLE)
             // With the user’s config, `cancel` would also end the ports that are opened there.
             .args(["-F", "none", "-o", &self.control_path(), "-O"])
             .args(command)

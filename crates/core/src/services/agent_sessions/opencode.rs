@@ -1,6 +1,6 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -157,7 +157,7 @@ impl Rows {
         log.push("-wal");
         // While OpenCode runs, the latest changes are in a file of their own. Without one, nothing is about to change.
         let access = if Path::new(&log).exists() { "mode=ro&readonly_shm=1" } else { "immutable=1" };
-        let mut command = Command::new(SQLITE);
+        let mut command = processes::command(SQLITE);
         // The user’s own settings for SQLite could change how the answer looks.
         command.args(["-init", "/dev/null", "-batch", "-safe", "-readonly", "-list", "-noheader"]);
         // OpenCode may be tidying up at this moment.

@@ -10,13 +10,13 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::services::app_paths;
+use crate::services::{app_paths, processes};
 
 pub use run::run;
 
@@ -76,7 +76,7 @@ impl Keeper {
     /// Blocks until it is ready.
     pub fn start() -> io::Result<Self> {
         let name = format!("{PREFIX}{}", &Uuid::new_v4().simple().to_string()[..8]);
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = processes::command(std::env::current_exe()?);
         command.args([ARGUMENT, &name]).current_dir("/");
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         // SAFETY: `setsid` may be called between fork and exec, and only takes the process out of the app’s group.

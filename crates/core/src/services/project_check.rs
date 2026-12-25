@@ -1,14 +1,14 @@
 use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::models::file_item::join;
-use crate::services::{FileService, project_commands};
+use crate::services::{FileService, processes, project_commands};
 
 /// The end says most about what went wrong.
 const OUTPUT_LIMIT: usize = 200 * 1024;
@@ -41,7 +41,7 @@ pub fn run(command: &str, folder: &str, is_cancelled: &AtomicBool) -> io::Result
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     // csh takes the option for a login shell only on its own.
     let options = if shell.ends_with("csh") && !shell.ends_with("zsh") { "-ic" } else { "-ilc" };
-    let mut process = Command::new(&shell)
+    let mut process = processes::command(&shell)
         .args([options, "exec /bin/sh -c \"$THEDOTT_SCRIPT\""])
         .env("THEDOTT_SCRIPT", SCRIPT)
         .env("THEDOTT_APP", std::process::id().to_string())

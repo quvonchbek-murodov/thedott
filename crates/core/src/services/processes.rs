@@ -1,6 +1,7 @@
 use std::ffi::{CStr, OsStr, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::process::Command;
 
 /// The most that the system gives a program.
 const ARGUMENTS_LIMIT: usize = 1024 * 1024;
@@ -18,6 +19,18 @@ pub(super) struct Running {
     pub started: i64,
     /// Whether it can still be reached in a terminal.
     pub has_terminal: bool,
+}
+
+/// A command that this thread is going to start. In the background, macOS blocks nearly all signals, and what is started
+/// there takes that over: it could be ended neither by `kill` in a script nor by this app.
+pub(super) fn command(program: impl AsRef<OsStr>) -> Command {
+    // SAFETY: An empty set is valid, and this only changes what the current thread blocks.
+    unsafe {
+        let mut none = std::mem::zeroed();
+        libc::sigemptyset(&mut none);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+    }
+    Command::new(program)
 }
 
 /// `None` if there is no such process, or it is another user’s.

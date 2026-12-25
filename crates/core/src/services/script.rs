@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 
-use crate::services::{FileError, SshConnection};
+use crate::services::{FileError, SshConnection, processes};
 
 /// Reads a script and runs it if all of it has arrived. As an argument it could be too long, also for a shared login.
 const RECEIVE: &str = "exec sh -c 'S=$(cat); case $S in *\"#received\") eval \"$S\";; *) exit 2;; esac'";
@@ -25,7 +25,7 @@ pub(crate) fn run(connection: Option<&SshConnection>, script: &str, limit: usize
     let command = match connection {
         Some(connection) => connection.command(RECEIVE),
         None => {
-            let mut command = Command::new("/bin/sh");
+            let mut command = processes::command("/bin/sh");
             command.args(["-c", RECEIVE]);
             command
         }
@@ -74,7 +74,7 @@ pub(crate) fn run_within(
     let (mut command, input) = match connection {
         Some(connection) => (connection.command(RECEIVE), format!("{script}{END}")),
         None => {
-            let mut command = Command::new("/bin/sh");
+            let mut command = processes::command("/bin/sh");
             command.args(["-c", script]);
             (command, String::new())
         }

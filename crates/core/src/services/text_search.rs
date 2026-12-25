@@ -1,10 +1,10 @@
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::services::file_finder::folders_to_skip;
 use crate::services::shell_integration::quoted;
-use crate::services::{FileError, SshConnection, script};
+use crate::services::{FileError, SshConnection, processes, script};
 
 /// Longer lines are cut, since they are rarely written by hand.
 const LINE_LIMIT: usize = 300;
@@ -38,7 +38,7 @@ impl TextSearch {
         let mut command = match connection {
             Some(connection) => connection.command(&remote_command(&arguments)),
             None => {
-                let mut command = Command::new("/usr/bin/grep");
+                let mut command = processes::command("/usr/bin/grep");
                 command.args(arguments);
                 command
             }

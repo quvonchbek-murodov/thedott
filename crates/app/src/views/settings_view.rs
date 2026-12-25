@@ -128,6 +128,10 @@ impl SettingsView {
         )
     }
 
+    fn group(title: &'static str, cx: &App) -> Div {
+        div().pb_2().text_size(theme::SMALL_TEXT).text_color(cx.theme().muted_foreground).child(title)
+    }
+
     fn setting(title: &'static str, detail: &'static str, control: impl IntoElement, cx: &App) -> impl IntoElement {
         div()
             .flex()
@@ -176,9 +180,7 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .flex()
             .flex_col()
-            .child(
-                ui::dialog_header("Settings", cx.listener(|_, _, _, cx| cx.emit(DismissEvent))).pb_4(),
-            )
+            .child(Self::group("General", cx))
             .child(Self::setting("Start at login", "Opens thedott.dev when you log in to your Mac.", login, cx))
             .children(needs_approval.then(|| {
                 Self::setting(
@@ -198,6 +200,13 @@ impl Render for SettingsView {
                 cx,
             ))
             .child(Self::setting("Appearance", "Follows your Mac, or stays light or dark.", Self::appearance(cx), cx))
+            .child(Self::setting(
+                "Notifications",
+                "When an agent needs you or finishes, or a command that took over 10 seconds ends, while you’re in another app.",
+                Self::switch("notify", settings.notifies, |settings, is_on| settings.notifies = is_on),
+                cx,
+            ))
+            .child(Self::group("Terminal", cx).pt_5())
             .child(Self::setting("Font", "For the terminal and the editor.", self.font(cx), cx))
             .child(Self::setting("Text size", "For the terminal and the editor.", text_size, cx))
             .child(Self::setting(
@@ -232,12 +241,7 @@ impl Render for SettingsView {
                 }),
                 cx,
             ))
-            .child(Self::setting(
-                "Notifications",
-                "When an agent needs you or finishes, or a command that took over 10 seconds ends, while you’re in another app.",
-                Self::switch("notify", settings.notifies, |settings, is_on| settings.notifies = is_on),
-                cx,
-            ))
+            .child(Self::group("Agents", cx).pt_5())
             .child(Self::setting(
                 "Stay awake for agents",
                 "Your Mac doesn’t sleep on its own while an agent works on it. Closing the lid still puts it to sleep.",
@@ -253,6 +257,7 @@ impl Render for SettingsView {
                 }),
                 cx,
             ));
-        ui::dialog(px(500.0), content, cx)
+        let header = ui::dialog_header("Settings", cx.listener(|_, _, _, cx| cx.emit(DismissEvent)));
+        ui::dialog_with_header(px(500.0), header, content, cx)
     }
 }

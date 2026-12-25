@@ -66,6 +66,15 @@ pub fn dialog_with_buttons(
     )
 }
 
+/// A long dialog, whose title and Close button stay in view while the rest scrolls.
+pub fn dialog_with_header(width: Pixels, header: Div, content: impl IntoElement, cx: &App) -> impl IntoElement {
+    let content = div().id("dialog").flex_1().min_h_0().px_5().pb_5().overflow_y_scroll().child(content);
+    overlay(
+        popup(cx).w(width).max_w_full().max_h_full().child(header.flex_none().px_5().pt_5().pb_4()).child(content),
+        cx,
+    )
+}
+
 fn overlay(dialog: impl IntoElement, cx: &App) -> impl IntoElement {
     div()
         .absolute()

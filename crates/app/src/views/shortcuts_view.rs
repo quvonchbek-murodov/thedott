@@ -38,7 +38,6 @@ fn commands() -> Vec<Shortcut> {
         ("Next command", Box::new(NextCommand)),
         ("Latest output", Box::new(GoToLatestOutput)),
         ("Copy last output", Box::new(CopyLastOutput)),
-        ("Copy last answer", Box::new(CopyLastAnswer)),
         ("Filter output", Box::new(FilterOutput)),
         ("Clear", Box::new(ClearTerminal)),
     ]
@@ -50,6 +49,7 @@ fn agents() -> Vec<Shortcut> {
         ("Resume session", Box::new(ResumeSession)),
         ("Recap of this session", Box::new(ShowRecap)),
         ("Search this conversation", Box::new(SearchConversation)),
+        ("Copy last answer", Box::new(CopyLastAnswer)),
         ("Go to waiting terminal", Box::new(GoToWaiting)),
         ("Review changes", Box::new(ReviewChanges)),
         ("Send to agent", Box::new(SendToAgent)),
@@ -130,8 +130,8 @@ impl Render for ShortcutsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(ui::dialog_header("Keyboard shortcuts", cx.listener(|_, _, _, cx| cx.emit(DismissEvent))))
             .child(div().flex().gap_8().child(left).child(right));
-        ui::dialog(px(600.0), content, cx)
+        let header = ui::dialog_header("Keyboard shortcuts", cx.listener(|_, _, _, cx| cx.emit(DismissEvent)));
+        ui::dialog_with_header(px(600.0), header, content, cx)
     }
 }

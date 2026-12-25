@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::place::{COPILOT, OPENCODE, Place};
 use crate::models::file_item::{join, parent};
+use crate::services::kubectl::Environment;
 use crate::services::plain_text::one_line;
 use crate::services::{FileService, secrets};
 
@@ -33,8 +34,8 @@ pub struct Hook {
 }
 
 /// Finds the hooks of the agents in a folder. Those of plugins and extensions are left out. Blocks until done.
-pub fn find(files: &dyn FileService, folder: &str) -> Vec<AgentHooks> {
-    let place = Place::new(files, folder);
+pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) -> Vec<AgentHooks> {
+    let place = Place::new(files, folder, environment);
     let mut found = [claude(&place), codex(&place), copilot(&place), gemini(&place), opencode(&place), qwen(&place)];
     for agent in &mut found {
         agent.hooks.sort_by_key(|hook| hook.is_for_everything);
@@ -89,11 +90,12 @@ fn is_listed(names: &Value, hook: &Value) -> bool {
 /// <https://code.claude.com/docs/en/hooks>
 fn claude(place: &Place) -> AgentHooks {
     let mut notes = Vec::new();
-    let own = place.in_home(".claude/settings.json");
+    let own = join(&place.claude, "settings.json");
     let project = place.project_folders().iter().rev();
     let project = project
         .flat_map(|folder| [".claude/settings.local.json", ".claude/settings.json"].map(|name| join(folder, name)));
-    let paths = project.filter(|path| *path != own).map(|path| (path, false)).chain([(own.clone(), true)]);
+    let paths =
+        project.filter(|path| !place.is_own_claude(parent(path))).map(|path| (path, false)).chain([(own, true)]);
     let all: Vec<_> = paths.map(|(path, is_general)| (place.settings(&path, &mut notes), path, is_general)).collect();
     // The one that counts most decides.
     let is_off = all.iter().find_map(|(settings, ..)| settings["disableAllHooks"].as_bool()).unwrap_or(false);
@@ -107,7 +109,7 @@ fn claude(place: &Place) -> AgentHooks {
 /// <https://developers.openai.com/codex/hooks>
 fn codex(place: &Place) -> AgentHooks {
     let mut notes = Vec::new();
-    let own = place.in_home(".codex");
+    let own = place.codex.clone();
     let project = place.project_folders().iter().rev().map(|folder| join(folder, ".codex"));
     let mut folders: Vec<_> = project.filter(|folder| *folder != own).map(|folder| (folder, false)).collect();
     folders.extend([(own, true), ("/etc/codex".into(), true)]);

@@ -228,11 +228,12 @@ impl Workspace {
         }
         let Some(session) = self.session().cloned() else { return };
         let current = session.read(cx);
+        let environment = current.environment().clone();
         let Some(directory) = current.directory().map(String::from) else { return };
         let Some(files) = current.files().cloned() else {
             return prompt::show_disconnected(window, cx);
         };
-        let dialog = cx.new(|cx| AgentSetupDialog::new(files, directory, window, cx));
+        let dialog = cx.new(|cx| AgentSetupDialog::new(files, directory, environment, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &AgentSetupDialogEvent, window, cx| {
             this.dismiss(window, cx);
             match event {

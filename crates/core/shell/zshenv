@@ -15,10 +15,11 @@ if [[ -o interactive ]]; then
     local exit_status=$?
     # Run last, so that themes have already set the prompt.
     precmd_functions=(${precmd_functions:#__thedott_precmd} __thedott_precmd)
-    # Tells which cluster and Docker the tools here work with. PATH is where they are.
+    # Tells which cluster and Docker the tools here work with, and where agents keep their settings. PATH is
+    # where they are.
     local name value variables=()
     for name in KUBECONFIG AWS_PROFILE AWS_DEFAULT_PROFILE AWS_CONFIG_FILE AWS_ACCESS_KEY_ID DOCKER_HOST \
-      DOCKER_CONTEXT PATH; do
+      DOCKER_CONTEXT CLAUDE_CONFIG_DIR CODEX_HOME PATH; do
       value=
       [[ ${parameters[$name]-} == *export* ]] && value=${(P)name}
       # Whether there is a key is enough.

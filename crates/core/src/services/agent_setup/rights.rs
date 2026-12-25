@@ -4,7 +4,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::place::{COPILOT, Place};
-use crate::models::file_item::{file_name, join};
+use crate::models::file_item::{file_name, join, parent};
+use crate::services::kubectl::Environment;
 use crate::services::plain_text::one_line;
 use crate::services::{FileService, risky_commands, secrets};
 
@@ -65,8 +66,8 @@ pub struct Rule {
 
 /// Finds what the agents may do in a folder, as their settings say. What was only allowed for a session isn’t known.
 /// Blocks until done.
-pub fn find(files: &dyn FileService, folder: &str) -> Vec<AgentRights> {
-    let place = Place::new(files, folder);
+pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) -> Vec<AgentRights> {
+    let place = Place::new(files, folder, environment);
     let mut found = [claude(&place), codex(&place), copilot(&place), gemini(&place), opencode(&place), qwen(&place)];
     for agent in &mut found {
         agent.rules.sort_by_key(|rule| (rule.decision, rule.risk.is_none(), rule.is_for_everything));
@@ -206,19 +207,21 @@ fn first_text<'a>(sources: &'a [Source], value: impl Fn(&'a Value) -> &'a Value)
 fn claude(place: &Place) -> AgentRights {
     let mut notes = Vec::new();
     let managed = if place.files.is_local() { "/Library/Application Support/ClaudeCode" } else { "/etc/claude-code" };
-    let own = place.in_home(".claude/settings.json");
+    let own = join(&place.claude, "settings.json");
     let project = place.project_folders().iter().rev();
     let project = project
         .flat_map(|folder| [".claude/settings.local.json", ".claude/settings.json"].map(|name| join(folder, name)));
     let paths = std::iter::once((join(managed, "managed-settings.json"), true));
-    let paths = paths.chain(project.filter(|path| *path != own).map(|path| (path, false))).chain([(own.clone(), true)]);
+    let paths = paths
+        .chain(project.filter(|path| !place.is_own_claude(parent(path))).map(|path| (path, false)))
+        .chain([(own, true)]);
     let sources: Vec<_> = paths.map(|(path, is_general)| Source::read(place, path, is_general, &mut notes)).collect();
     let is_blocked =
         sources.iter().any(|source| source.settings["permissions"]["disableBypassPermissionsMode"] == "disable");
     let is_auto_blocked = sources.iter().any(|Source { settings, .. }| {
         settings["disableAutoMode"] == "disable" || settings["permissions"]["disableAutoMode"] == "disable"
     });
-    let start = sources.iter().find_map(|source| {
+    let found = sources.iter().find_map(|source| {
         let mode = source.settings["permissions"]["defaultMode"].as_str()?;
         // A project can’t give itself these.
         let is_refused = !source.is_general && ["auto", "bypassPermissions"].contains(&mode);
@@ -235,7 +238,10 @@ fn claude(place: &Place) -> AgentRights {
             _ => return None,
         })
     });
-    AgentRights { agent: "Claude Code", start, rules: permissions(&sources), notes }
+    // It decides by its version and the plan, which aren’t known here.
+    let usual =
+        if is_auto_blocked { ASKS } else { start("As usual. Since version 2.1.283, a model decides what to ask for.") };
+    AgentRights { agent: "Claude Code", start: found.or(Some(usual)), rules: permissions(&sources), notes }
 }
 
 /// The three lists that Claude Code and Qwen Code have.
@@ -250,7 +256,7 @@ fn permissions(sources: &[Source]) -> Vec<Rule> {
 /// <https://developers.openai.com/codex/agent-approvals-security> and <https://developers.openai.com/codex/rules>
 fn codex(place: &Place) -> AgentRights {
     let mut notes = Vec::new();
-    let own_folder = place.in_home(".codex");
+    let own_folder = place.codex.clone();
     let own = Source::read(place, join(&own_folder, "config.toml"), true, &mut notes);
     let folders = place.project_folders();
     let is_trusted = folders.iter().any(|folder| own.settings["projects"][folder]["trust_level"] == "trusted");
@@ -265,16 +271,20 @@ fn codex(place: &Place) -> AgentRights {
     // It can also be a table that says what to ask for.
     let approval =
         sources.iter().map(|source| &source.settings["approval_policy"]).find(|approval| !approval.is_null());
+    let reviewer = first_text(&sources, |settings| &settings["approvals_reviewer"]);
     let is_open = sandbox == Some("danger-full-access") || profile == Some(":danger-full-access");
     let is_closed = sandbox == Some("read-only") || profile == Some(":read-only");
     let start = match approval.map(|approval| approval.as_str().unwrap_or("granular")) {
         Some("never") if is_open => Some(EVERYTHING),
         Some("never") if is_closed => Some(start("Only reads, and never asks")),
         Some("never") => Some(start("Never asks, but stays in its sandbox")),
+        _ if !is_open && reviewer == Some("auto_review") => Some(start("A model decides what may leave its sandbox")),
         _ if is_open => Some(Start { text: "Works without a sandbox", is_risky: true }),
         _ if is_closed => Some(start("Only reads until it asks")),
-        Some(_) => Some(start("Asks to leave its sandbox")),
-        None => None,
+        Some(_) if reviewer.is_some() => Some(start("Asks to leave its sandbox")),
+        // That depends on its version and the provider.
+        Some(_) => Some(start("Asks to leave its sandbox. Since version 0.180, a model may answer in your place.")),
+        None => Some(start("As usual. Since version 0.180, a model may decide what can leave its sandbox.")),
     };
     let mut rules = Vec::new();
     for (folder, is_general) in project.iter().map(|folder| (folder, false)).chain([(&own_folder, true)]) {

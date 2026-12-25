@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use super::loose_json;
 use crate::models::file_item::{join, parent};
+use crate::services::kubectl::Environment;
 use crate::services::{FileError, FileService};
 
 /// Nobody writes instructions this long, and other files can be imported too.
@@ -17,6 +18,11 @@ pub const COPILOT: &str = ".copilot";
 pub struct Place<'a> {
     pub files: &'a dyn FileService,
     home: String,
+    /// The folders of Claude Code and Codex for all projects.
+    pub claude: String,
+    pub codex: String,
+    /// Whether the usual one of Claude Code isn’t used.
+    has_other_claude: bool,
     /// From the top down to the folder itself, without the root.
     pub folders: Vec<String>,
     /// The first of `folders` that is in the project, which begins where git does.
@@ -25,7 +31,7 @@ pub struct Place<'a> {
 }
 
 impl<'a> Place<'a> {
-    pub fn new(files: &'a dyn FileService, folder: &str) -> Self {
+    pub fn new(files: &'a dyn FileService, folder: &str, environment: &Environment) -> Self {
         let above = std::iter::successors(Some(folder), |folder| Some(parent(folder)).filter(|above| above != folder));
         let mut folders: Vec<String> = above.filter(|folder| *folder != "/").map(String::from).collect();
         folders.reverse();
@@ -33,9 +39,17 @@ impl<'a> Place<'a> {
         let repository = folders.iter().rposition(begins);
         let project = repository.unwrap_or(folders.len().saturating_sub(1));
         // Without it, only what is for everything is missing.
+        let home = files.home_directory().unwrap_or_default();
+        let chosen = |folder: &Option<String>| {
+            folder.as_deref().filter(|folder| folder.starts_with('/')).map(|folder| folder.trim_end_matches('/').into())
+        };
+        let (claude, usual) = (chosen(&environment.claude_folder), join(&home, ".claude"));
         Self {
             files,
-            home: files.home_directory().unwrap_or_default(),
+            has_other_claude: claude.as_ref().is_some_and(|folder| *folder != usual),
+            claude: claude.unwrap_or(usual),
+            codex: chosen(&environment.codex_folder).unwrap_or_else(|| join(&home, ".codex")),
+            home,
             folders,
             project,
             is_in_repository: repository.is_some(),
@@ -112,6 +126,17 @@ impl<'a> Place<'a> {
         let folders = std::iter::once(self.in_home(OPENCODE)).chain(project.iter().cloned()).chain(hidden);
         let folders = folders.chain([system.into()]);
         folders.flat_map(|folder| ["opencode.json", "opencode.jsonc"].map(|name| join(&folder, name))).collect()
+    }
+
+    /// The file in which Claude Code itself keeps what the user has set up.
+    pub fn claude_state(&self) -> String {
+        if self.has_other_claude { join(&self.claude, ".claude.json") } else { self.in_home(".claude.json") }
+    }
+
+    /// Whether this is the folder of Claude Code for all projects, or was it before the user chose another one. Both look
+    /// like the one of a project that is in the home folder.
+    pub fn is_own_claude(&self, folder: &str) -> bool {
+        folder == self.claude || folder == self.in_home(".claude")
     }
 
     pub fn in_home(&self, path: &str) -> String {

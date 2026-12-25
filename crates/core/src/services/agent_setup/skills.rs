@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::place::{COPILOT, OPENCODE, Place};
 use crate::models::file_item::{file_name, join, parent};
 use crate::services::FileService;
+use crate::services::kubectl::Environment;
 use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 
@@ -39,8 +40,8 @@ pub struct Skill {
 
 /// Finds the skills of the agents in a folder. Those of plugins and extensions, and those that come with an agent, are
 /// left out. Blocks until done.
-pub fn find(files: &dyn FileService, folder: &str) -> Vec<AgentSkills> {
-    let place = Place::new(files, folder);
+pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) -> Vec<AgentSkills> {
+    let place = Place::new(files, folder, environment);
     let mut shelves = Shelves { place: &place, known: HashMap::new() };
     let project: Vec<_> = place.project_folders().iter().rev().collect();
     let above: Vec<_> = place.folders.iter().rev().collect();
@@ -54,10 +55,21 @@ pub fn find(files: &dyn FileService, folder: &str) -> Vec<AgentSkills> {
     let (dot_claude, dot_opencode) = (".claude/skills", ".opencode/skills");
     // From what counts most to what counts least, as their documentation says.
     let places: [(_, Vec<Vec<String>>); 6] = [
-        (CLAUDE, vec![vec![join(managed, dot_claude)], own(&[dot_claude]), in_folders(&project, &[dot_claude])]),
+        (
+            CLAUDE,
+            vec![
+                vec![join(managed, dot_claude)],
+                vec![join(&place.claude, "skills")],
+                in_folders(&project, &[dot_claude]),
+            ],
+        ),
         (
             "Codex",
-            vec![in_folders(&project, &[SHARED]), own(&[SHARED, ".codex/skills"]), vec!["/etc/codex/skills".into()]],
+            vec![
+                in_folders(&project, &[SHARED]),
+                vec![place.in_home(SHARED), join(&place.codex, "skills")],
+                vec!["/etc/codex/skills".into()],
+            ],
         ),
         ("Copilot CLI", vec![in_folders(&project, &[".github/skills", SHARED, dot_claude]), own(&[&copilot, SHARED])]),
         ("Gemini CLI", vec![in_folders(&here, &[SHARED, ".gemini/skills"]), own(&[SHARED, ".gemini/skills"])]),

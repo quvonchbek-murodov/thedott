@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::place::Place;
 use crate::models::file_item::join;
+use crate::services::kubectl::Environment;
 use crate::services::plain_text::is_hidden;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileService, secrets};
@@ -254,8 +255,8 @@ fn shell_word(word: &str) -> String {
 }
 
 /// Finds the MCP servers that the agents have in a folder. Blocks until done.
-pub fn find(files: &dyn FileService, folder: &str) -> Vec<AgentServers> {
-    let place = Place::new(files, folder);
+pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) -> Vec<AgentServers> {
+    let place = Place::new(files, folder, environment);
     let mut found =
         vec![claude(&place), codex(&place), copilot(&place), gemini(&place), opencode(&place), qwen(&place)];
     let names: Vec<(_, BTreeSet<_>)> = found
@@ -317,7 +318,7 @@ fn lists(names: &Value, name: &str) -> bool {
 /// <https://code.claude.com/docs/en/mcp>
 fn claude(place: &Place) -> AgentServers {
     let mut finder = Finder::new(CLAUDE, place);
-    let own_path = place.in_home(".claude.json");
+    let own_path = place.claude_state();
     let own = finder.settings(&own_path);
     let folders: Vec<_> = place.project_folders().iter().rev().cloned().collect();
     let projects: Vec<&Value> = folders.iter().map(|folder| &own["projects"][folder]).collect();
@@ -347,7 +348,7 @@ fn claude(place: &Place) -> AgentServers {
 /// <https://developers.openai.com/codex/mcp>
 fn codex(place: &Place) -> AgentServers {
     let mut finder = Finder::new(CODEX, place);
-    let own_path = place.in_home(".codex/config.toml");
+    let own_path = join(&place.codex, "config.toml");
     let own = finder.settings(&own_path);
     let is_off = |entry: &Value| (entry["enabled"] == false).then_some("Off");
     let folders = place.project_folders();

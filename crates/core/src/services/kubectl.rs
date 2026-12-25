@@ -55,7 +55,7 @@ ask() {
 }
 "#;
 
-/// What decides in the user’s shell which cluster `kubectl` works with.
+/// What decides in the user’s shell which cluster `kubectl` works with, and which settings others use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Environment {
     /// These are empty if they aren’t set, and `None` if the shell hasn’t told.
@@ -68,6 +68,9 @@ pub struct Environment {
     /// These say which Docker to work with.
     pub docker_host: Option<String>,
     pub docker_context: Option<String>,
+    /// Where these agents keep their settings, if not in the usual folder.
+    pub claude_folder: Option<String>,
+    pub codex_folder: Option<String>,
     pub path: Option<String>,
     /// Paths in the variables can start from here.
     pub directory: Option<String>,
@@ -87,6 +90,8 @@ impl Environment {
             }
             "DOCKER_HOST" => &mut self.docker_host,
             "DOCKER_CONTEXT" => &mut self.docker_context,
+            "CLAUDE_CONFIG_DIR" => &mut self.claude_folder,
+            "CODEX_HOME" => &mut self.codex_folder,
             "PATH" => &mut self.path,
             _ => return,
         };

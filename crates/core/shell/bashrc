@@ -13,9 +13,9 @@ __thedott_variables=
 # Only the shell on the Mac gets THEDOTT_SOCKETS.
 __thedott_scope=${THEDOTT_SOCKETS:+local}
 __thedott_scope=${__thedott_scope:-server}
-# Tells which cluster and Docker the tools here work with. PATH is where they are.
+# Tells which cluster and Docker the tools here work with, and where agents keep their settings. PATH is where they are.
 __thedott_report() {
-  local kubeconfig= profile= default_profile= config= key= docker_host= docker_context=
+  local kubeconfig= profile= default_profile= config= key= docker_host= docker_context= claude= codex=
   # Asking whether they are exported takes a process, so that is only done if they are set.
   [ -n "${KUBECONFIG:-}" ] && [[ $(declare -p KUBECONFIG) =~ ^declare\ -[a-z]*x ]] && kubeconfig=$KUBECONFIG
   [ -n "${AWS_PROFILE:-}" ] && [[ $(declare -p AWS_PROFILE) =~ ^declare\ -[a-z]*x ]] && profile=$AWS_PROFILE
@@ -27,13 +27,16 @@ __thedott_report() {
   [ -n "${DOCKER_HOST:-}" ] && [[ $(declare -p DOCKER_HOST) =~ ^declare\ -[a-z]*x ]] && docker_host=$DOCKER_HOST
   [ -n "${DOCKER_CONTEXT:-}" ] && [[ $(declare -p DOCKER_CONTEXT) =~ ^declare\ -[a-z]*x ]] &&
     docker_context=$DOCKER_CONTEXT
-  local variables="$kubeconfig;$profile;$default_profile;$config;$key;$docker_host;$docker_context;$PATH"
+  [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [[ $(declare -p CLAUDE_CONFIG_DIR) =~ ^declare\ -[a-z]*x ]] &&
+    claude=$CLAUDE_CONFIG_DIR
+  [ -n "${CODEX_HOME:-}" ] && [[ $(declare -p CODEX_HOME) =~ ^declare\ -[a-z]*x ]] && codex=$CODEX_HOME
+  local variables="$kubeconfig;$profile;$default_profile;$config;$key;$docker_host;$docker_context;$claude;$codex;$PATH"
   [ "$variables" = "$__thedott_variables" ] && return
   __thedott_variables=$variables
   local value
   for value in "KUBECONFIG=$kubeconfig" "AWS_PROFILE=$profile" "AWS_DEFAULT_PROFILE=$default_profile" \
     "AWS_CONFIG_FILE=$config" "AWS_ACCESS_KEY_ID=$key" "DOCKER_HOST=$docker_host" "DOCKER_CONTEXT=$docker_context" \
-    "PATH=$PATH"; do
+    "CLAUDE_CONFIG_DIR=$claude" "CODEX_HOME=$codex" "PATH=$PATH"; do
     builtin printf '\e]7717;%s;variable;{{key}};%s\a' "$__thedott_scope" "${value//[[:cntrl:]]/}"
   done
 }

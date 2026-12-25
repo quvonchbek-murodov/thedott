@@ -73,7 +73,7 @@ impl Session {
     }
 
     /// What the shell in front has reported about itself.
-    pub(super) fn environment(&self) -> &Environment {
+    pub fn environment(&self) -> &Environment {
         &self.shell().environment
     }
 

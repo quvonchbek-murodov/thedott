@@ -10,6 +10,7 @@ use super::place::{COPILOT, OPENCODE, Place};
 use super::servers::LONGEST_PATTERN;
 use crate::models::file_item::{file_name, join, parent};
 use crate::services::FileService;
+use crate::services::kubectl::Environment;
 use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 
@@ -56,8 +57,8 @@ impl InstructionFile {
 }
 
 /// Finds out what the agents read in a folder, as their documentation says. Blocks until done.
-pub fn find(files: &dyn FileService, folder: &str) -> Vec<Instructions> {
-    let place = Place::new(files, folder);
+pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) -> Vec<Instructions> {
+    let place = Place::new(files, folder, environment);
     let mut found =
         vec![claude(&place), codex(&place), copilot(&place), gemini(&place), opencode(&place), qwen(&place)];
     for instructions in &mut found {
@@ -104,17 +105,17 @@ static PATHS: LazyLock<Regex> =
 
 /// <https://code.claude.com/docs/en/memory>
 fn claude(place: &Place) -> Instructions {
-    let own = place.in_home(".claude");
+    let own = &place.claude;
     let managed = if place.files.is_local() { "/Library/Application Support/ClaudeCode" } else { "/etc/claude-code" };
-    let general = [join(managed, "CLAUDE.md"), join(&own, "CLAUDE.md")];
+    let general = [join(managed, "CLAUDE.md"), join(own, "CLAUDE.md")];
     let mut files: Vec<_> = general.into_iter().filter_map(|path| place.for_everything(path)).collect();
-    let rules = place.rules(&join(&own, "rules"), RULE_DEPTH).into_iter();
+    let rules = place.rules(&join(own, "rules"), RULE_DEPTH).into_iter();
     files.extend(rules.map(|rule| InstructionFile { is_for_everything: true, ..rule }));
 
     let named = |names: &[&str], folder: &String| -> Vec<InstructionFile> {
         let paths = names.iter().map(|name| join(folder, name));
         // What is in the home folder’s `.claude` is for everything.
-        paths.filter(|path| parent(path) != own).filter_map(|path| place.file(path)).collect()
+        paths.filter(|path| !place.is_own_claude(parent(path))).filter_map(|path| place.file(path)).collect()
     };
     let mut project = Vec::new();
     let mut is_told = false;
@@ -122,7 +123,7 @@ fn claude(place: &Place) -> Instructions {
         let mut own_files = named(&["CLAUDE.md", ".claude/CLAUDE.md"], folder);
         let private = named(&["CLAUDE.local.md"], folder);
         is_told |= !own_files.is_empty() || !private.is_empty();
-        if join(folder, ".claude") != own {
+        if !place.is_own_claude(&join(folder, ".claude")) {
             own_files.extend(place.rules(&join(folder, ".claude/rules"), RULE_DEPTH));
         }
         project.extend(own_files.into_iter().chain(private));
@@ -210,14 +211,14 @@ fn from(folder: &str, path: &str) -> Option<String> {
 
 /// <https://developers.openai.com/codex/guides/agents-md>
 fn codex(place: &Place) -> Instructions {
-    let settings = place.text(&place.in_home(".codex/config.toml"));
+    let settings = place.text(&join(&place.codex, "config.toml"));
     let settings: Option<toml::Table> = settings.and_then(|settings| settings.parse().ok());
     let setting = |name: &str| settings.as_ref().and_then(|settings| settings.get(name));
     let others = setting("project_doc_fallback_filenames").and_then(|names| names.as_array()).into_iter().flatten();
     let own = ["AGENTS.override.md", "AGENTS.md"];
     let names: Vec<_> = own.into_iter().chain(others.filter_map(|name| name.as_str())).collect();
 
-    let general = own.iter().find_map(|name| place.for_everything(join(&place.in_home(".codex"), name)));
+    let general = own.iter().find_map(|name| place.for_everything(join(&place.codex, name)));
     let first = |folder: &String| names.iter().find_map(|name| place.file(join(folder, name)));
     let project: Vec<_> = place.project_folders().iter().filter_map(first).collect();
     let limit = setting("project_doc_max_bytes").and_then(|limit| limit.as_integer());

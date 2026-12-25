@@ -13,6 +13,7 @@ use thedott_core::services::agent_setup::instructions::{self, InstructionFile, I
 use thedott_core::services::agent_setup::rights::{self, AgentRights, Decision, Rule};
 use thedott_core::services::agent_setup::servers::{self, AgentServers, ToolServer};
 use thedott_core::services::agent_setup::skills::{self, AgentSkills, Skill};
+use thedott_core::services::kubectl::Environment;
 
 use crate::{theme, ui};
 
@@ -96,12 +97,18 @@ pub struct AgentSetupDialog {
 impl EventEmitter<AgentSetupDialogEvent> for AgentSetupDialog {}
 
 impl AgentSetupDialog {
-    pub fn new(files: Arc<dyn FileService>, folder: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        files: Arc<dyn FileService>,
+        folder: String,
+        environment: Environment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let skills = cx.background_executor().spawn({
-            let (files, folder) = (files.clone(), folder.clone());
-            async move { skills::find(&*files, &folder) }
+            let (files, folder, environment) = (files.clone(), folder.clone(), environment.clone());
+            async move { skills::find(&*files, &folder, &environment) }
         });
         let finding_skills = cx.spawn(async move |this, cx| {
             let skills = skills.await;
@@ -117,10 +124,10 @@ impl AgentSetupDialog {
                 // Without it, paths are only longer.
                 let home = files.home_directory().unwrap_or_default();
                 let found = Found {
-                    instructions: instructions::find(&*files, &folder),
-                    servers: servers::find(&*files, &folder),
-                    hooks: hooks::find(&*files, &folder),
-                    rights: rights::find(&*files, &folder),
+                    instructions: instructions::find(&*files, &folder, &environment),
+                    servers: servers::find(&*files, &folder, &environment),
+                    hooks: hooks::find(&*files, &folder, &environment),
+                    rights: rights::find(&*files, &folder, &environment),
                 };
                 (home, found)
             }

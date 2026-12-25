@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -104,15 +105,19 @@ fn write(log: &Path, key: u32, run: &LentRun) {
 /// The runs with their keys. How one ended takes the place of its start.
 pub(super) fn read_log(log: &Path) -> Vec<(u32, LentRun)> {
     let mut contents = Vec::new();
-    if let Ok(file) = fs::File::open(log) {
+    if let Ok(mut file) = fs::File::open(log) {
+        // Only the end of a long one, so that nothing can push the latest out of sight.
+        let length = file.metadata().map_or(0, |metadata| metadata.len());
+        let _ = file.seek(SeekFrom::Start(length.saturating_sub(LONGEST_LOG)));
         // What can be read is still of use.
         let _ = file.take(LONGEST_LOG).read_to_end(&mut contents);
     }
     let mut runs: Vec<(u32, LentRun)> = Vec::new();
+    let mut places = HashMap::new();
     for line in contents.split(|byte| *byte == b'\n') {
         let Ok((key, run)) = serde_json::from_slice::<(u32, LentRun)>(line) else { continue };
-        let is_same = |(other, start): &&mut (u32, LentRun)| *other == key && start.started == run.started;
-        match runs.iter_mut().rev().take(100).find(is_same) {
+        let place = *places.entry((key, run.started)).or_insert(runs.len());
+        match runs.get_mut(place) {
             Some((_, start)) => start.end = run.end,
             None => runs.push((key, run)),
         }

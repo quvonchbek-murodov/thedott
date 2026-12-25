@@ -36,7 +36,7 @@ has_repository() {
   # Swift itself keeps the packages it has loaded as repositories.
   [ "${path##*/}" != .build ] && find "$path" -xdev -maxdepth 3 -name .git 2>/dev/null </dev/null | grep -q .
 }
-$gently find . -xdev -maxdepth 7 \( -path ./Library -o -name .git -o -name .Trash \) -prune -o -type d \( \
+$gently find . -xdev -maxdepth 7 \( -path "$library" -o -name .git -o -name .Trash \) -prune -o -type d \( \
   -name node_modules -o -name .next -o -name .nuxt -o -name .svelte-kit -o -name .angular -o -name .turbo -o \
   -name .parcel-cache -o -name target -o -name .venv -o -name venv -o -name .gradle -o -name build -o -name .build \
   \) -prune -print 2>/dev/null | head -n 1000 | while IFS= read -r path; do
@@ -85,7 +85,7 @@ pub fn look(
     is_cancelled: &AtomicBool,
 ) -> Result<FolderSpace, FileError> {
     let home = app_paths::home();
-    let has_other_apps = connection.is_none() && [home.clone(), home.join("Library")].iter().any(|own| *own == *folder);
+    let has_other_apps = connection.is_none() && (home.starts_with(folder) || home.join("Library") == *folder);
     let start = if has_other_apps { SKIP_OTHER_APPS } else { "set --\n" };
     let answer = run(connection, folder, &format!("{start}{LOOK}"), is_cancelled)?;
     let mut parts = answer.split(SEPARATOR);
@@ -109,7 +109,15 @@ pub fn rebuildable(
     is_cancelled: &AtomicBool,
 ) -> Result<Vec<UsedSpace>, FileError> {
     let find_git = if connection.is_none() { FIND_GIT } else { "" };
-    let answer = run(connection, folder, &format!("{find_git}{FIND_REBUILDABLE}"), is_cancelled)?;
+    // The data of other apps is in there.
+    let library = app_paths::home().join("Library");
+    let library = library.strip_prefix(folder).ok().filter(|_| connection.is_none());
+    let library = library.map(|path| match path.as_os_str().is_empty() {
+        true => ".".into(),
+        false => format!("./{}", path.to_string_lossy()),
+    });
+    let script = format!("{find_git}library={}\n{FIND_REBUILDABLE}", quoted(&library.unwrap_or_default()));
+    let answer = run(connection, folder, &script, is_cancelled)?;
     Ok(largest(items(&answer, folder, true)))
 }
 

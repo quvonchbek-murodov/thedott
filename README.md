@@ -11,7 +11,9 @@ they changed, and keeps your servers and their files in the same window.
 
 - The sidebar shows whether Claude Code, Codex, Gemini CLI, Qwen Code or OpenCode is working, done or waiting for you.
 - Review what an agent changed in its last turn, comment on lines, discard files, go back to an earlier turn, and commit.
-- Give each task its own Git worktree, so that several agents can work on one project.
+- Give each task its own Git worktree, so that several agents can work on one project, and see early which
+  of them would conflict.
+- Let an agent on your Mac look around on a server, or change something there only after you have allowed the command.
 - Run a check such as `make test` whenever an agent has changed something.
 - Search and resume past conversations, and read a recap of what happened while you were away.
 - Quit or update the app while agents and connections go on, and find everything as you left it.
@@ -23,9 +25,16 @@ they changed, and keeps your servers and their files in the same window.
 - Get asked before a risky command runs on a host, a cluster or an AWS profile that you mark.
 - Run one command on many hosts, and see which of them answers differently.
 
+**When something breaks**
+
+- See what has changed on a server lately: restarts, packages, settings, services, containers and logins.
+- Read any log with levels, times and counts, and group messages that say the same.
+- Check how an address answers, from your Mac and from a server.
+- Copy a timeline of what you and your agents ran, for the report afterwards.
+
 **Docker, Kubernetes and Terraform**
 
-- See which containers and pods have a problem, and why.
+- See which containers and pods have a problem, and why, also in your other clusters.
 - Read a saved Terraform plan with what is deleted or replaced first.
 - Follow the checks of a pull request, and send a failed job to your agent.
 

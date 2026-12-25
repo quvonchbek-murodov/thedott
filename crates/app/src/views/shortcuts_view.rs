@@ -38,6 +38,7 @@ fn commands() -> Vec<Shortcut> {
         ("Next command", Box::new(NextCommand)),
         ("Latest output", Box::new(GoToLatestOutput)),
         ("Copy last output", Box::new(CopyLastOutput)),
+        ("Copy last answer", Box::new(CopyLastAnswer)),
         ("Filter output", Box::new(FilterOutput)),
         ("Clear", Box::new(ClearTerminal)),
     ]
@@ -48,6 +49,7 @@ fn agents() -> Vec<Shortcut> {
         ("New agent task", Box::new(NewAgentTask)),
         ("Resume session", Box::new(ResumeSession)),
         ("Recap of this session", Box::new(ShowRecap)),
+        ("Search this conversation", Box::new(SearchConversation)),
         ("Go to waiting terminal", Box::new(GoToWaiting)),
         ("Review changes", Box::new(ReviewChanges)),
         ("Send to agent", Box::new(SendToAgent)),

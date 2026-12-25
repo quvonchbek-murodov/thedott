@@ -190,7 +190,7 @@ impl Log {
         let words: Vec<_> = filter.split_whitespace().collect();
         let fits = |entry: &Entry| {
             self.level.is_none_or(|level| entry.level >= Some(level))
-                && self.conditions.iter().all(|(name, value)| entry.value(name) == Some(value))
+                && self.conditions.iter().all(|(name, value)| entry.has(name, value))
                 && entry.matches(&words)
         };
         self.entries.iter().enumerate().filter(|(_, entry)| fits(entry)).map(|(index, _)| index).collect()

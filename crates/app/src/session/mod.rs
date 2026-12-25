@@ -39,7 +39,8 @@ use thedott_core::services::git_branch::Checkout;
 use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
-    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, file_to_edit,
+    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths,
+    file_to_edit::{self, FileToEdit},
     secrets, shell_integration, timeline, worktree_ports,
 };
 
@@ -128,6 +129,8 @@ pub struct Session {
     shared_connection: Option<Arc<SshConnection>>,
     connecting: Option<Task<()>>,
     requests: VecDeque<OpenRequest>,
+    /// While the terminal is being closed, the files that programs still wait for.
+    unfinished: Option<Vec<FileToEdit>>,
     opening: Option<Task<()>>,
     local_directory: Option<String>,
     server_directory: Option<String>,
@@ -241,6 +244,7 @@ impl Session {
             shared_connection: None,
             connecting: None,
             requests: VecDeque::new(),
+            unfinished: None,
             opening: None,
             local_directory: None,
             server_directory: None,
@@ -604,9 +608,11 @@ impl Session {
                 let directory = last.map_or_else(app_paths::home, PathBuf::from);
                 self.local_directory = Some(directory.to_string_lossy().into());
                 let mut launch = shell_integration::local_launch(Settings::get(cx).shows_claude_limits)?;
-                if Settings::get(cx).edits_for_programs {
-                    let editor = file_to_edit::command()?;
-                    launch.environment.extend(["EDITOR", "VISUAL"].map(|name| (name.into(), editor.clone())));
+                if Settings::get(cx).edits_for_programs
+                    && let Some(editor) = file_to_edit::command()
+                {
+                    // Not `VISUAL`, which would go before an `EDITOR` of the user.
+                    launch.environment.insert("EDITOR".into(), editor);
                 }
                 worktree_ports::set(&Settings::get(cx).worktree_ports, &directory, &mut launch.environment);
                 let process = Process {

@@ -494,6 +494,11 @@ fn quit(cx: &mut App) {
             if let Ok(Some(confirming)) = confirming
                 && !confirming.await
             {
+                cx.update(|cx| {
+                    for (session, _) in sessions(cx) {
+                        session.update(cx, |session, _| session.stay_open());
+                    }
+                });
                 return;
             }
         }
@@ -521,9 +526,10 @@ fn quit(cx: &mut App) {
     .detach();
 }
 
-/// Writes down which commands end with the app.
+/// Writes down which commands end with the app, and leaves those alone that go on.
 fn note_ended(cx: &mut App) {
     for (session, _) in sessions(cx) {
+        session.update(cx, |session, cx| session.leave_waiting(cx));
         if let Some(done) = session.update(cx, |session, cx| session.cut_off(cx)) {
             // Like the history, this is worth no message if it fails.
             let _ = timeline::add(done);

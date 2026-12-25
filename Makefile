@@ -13,7 +13,7 @@ build:
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp target/$(PROFILE)/thedott $(APP)/Contents/MacOS/
 	cp Resources/Info.plist $(APP)/Contents/
-	cp Resources/AppIcon.icns $(APP)/Contents/Resources/
+	cp Resources/AppIcon.icns Resources/edit $(APP)/Contents/Resources/
 	python3 dev/licenses.py $(APP)/Contents/Resources/Licenses.txt
 	codesign --force --sign - $(APP)
 

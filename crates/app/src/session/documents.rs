@@ -6,7 +6,7 @@ use thedott_core::models::file_item::{file_name, join};
 use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::{FileError, FileService, LocalFileService};
 
-use super::{Document, Session, SessionStatus};
+use super::{Document, Session, SessionEvent, SessionStatus};
 use crate::prompt;
 use crate::saved_state::SavedTerminal;
 use crate::settings::Settings;
@@ -45,6 +45,9 @@ impl Session {
     /// Opens a file that a program in this terminal waits for.
     pub fn edit(&mut self, file: FileToEdit, window: &mut Window, cx: &mut Context<Self>) {
         file.accept();
+        // It would open behind them.
+        self.close_panes(cx);
+        cx.emit(SessionEvent::Attention);
         self.requests.push_back(OpenRequest {
             path: file.path.clone(),
             line: file.line,
@@ -56,6 +59,21 @@ impl Session {
             waiting: Some(file),
         });
         self.open_requested(window, cx);
+    }
+
+    /// The user doesn’t want to close the terminal after all, or another one that was to be closed with it.
+    pub fn stay_open(&mut self) {
+        self.unfinished = None;
+    }
+
+    /// Lets programs that wait for files go on doing so when the app is opened again.
+    pub fn leave_waiting(&mut self, cx: &mut App) {
+        let mut waiting = self.unfinished.take().unwrap_or_default();
+        waiting.extend(self.requests.iter_mut().filter_map(|request| request.waiting.take()));
+        for document in &self.documents {
+            waiting.append(&mut document.update(cx, |document, _| std::mem::take(&mut document.waiting)));
+        }
+        waiting.into_iter().for_each(FileToEdit::leave);
     }
 
     /// The program with this number has stopped waiting.
@@ -425,14 +443,18 @@ impl Session {
         let Some(index) = self.documents.iter().position(|open| open == document) else { return };
         self.documents.remove(index);
         let waiting = document.update(cx, |document, _| std::mem::take(&mut document.waiting));
-        waiting.into_iter().for_each(FileToEdit::finish);
+        let was_awaited = !waiting.is_empty();
+        match &mut self.unfinished {
+            Some(unfinished) => unfinished.extend(waiting),
+            None => waiting.into_iter().for_each(FileToEdit::finish),
+        }
         // The decoded picture would stay in memory otherwise.
         if let Some(picture) = document.read(cx).picture.clone() {
             picture.remove_asset(cx);
         }
         if self.active_document.as_ref() == Some(document) {
             self.active_document = self.documents.get(index).or(self.documents.last()).cloned();
-            if self.active_document.is_some() {
+            if self.active_document.is_some() && !was_awaited {
                 self.focus_editor(window, cx);
             } else {
                 self.focus_terminal(window, cx);
@@ -458,6 +480,20 @@ impl Session {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
+        // Git would go on with a list of commits that the user didn’t want to save, before its terminal is closed.
+        self.unfinished = Some(Vec::new());
+        let closing = self.confirm_each(asks_about_command, window, cx);
+        cx.spawn(async move |this, cx| {
+            let is_closing = closing.await;
+            if !is_closing {
+                // Fails only if the terminal has closed.
+                let _ = this.update(cx, |this, _| this.stay_open());
+            }
+            is_closing
+        })
+    }
+
+    fn confirm_each(&mut self, asks_about_command: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 let closing = this.update_in(cx, |this, window, cx| {

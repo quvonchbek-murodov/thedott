@@ -30,6 +30,8 @@ git=$(command -v git) || git=git
 root=$("$git" rev-parse --show-toplevel) && cd -- "$root" || exit 1
 dir=$("$git" rev-parse --git-dir) && common=$("$git" rev-parse --git-common-dir) || exit 1
 dir=$(cd -- "$dir" && pwd) && objects=$(cd -- "$common/objects" && pwd) || exit 1
+# Colons separate several, and older versions of git don’t know quotes.
+case $objects in *:*) objects=\"$(printf '%s' "$objects" | sed 's/[\\"]/\\&/g')\" ;; esac
 mkdir -p "$STORE/objects" && chmod 700 "$STORE" || exit 1
 HEAD_NOW=$("$git" rev-parse -q --verify 'HEAD^{commit}') || HEAD_NOW=
 rm -f "$STORE/index" "$STORE/index.lock"

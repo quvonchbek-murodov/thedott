@@ -140,6 +140,8 @@ impl Workspace {
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
                 {
+                    // Fails only if the window has closed.
+                    let _ = this.update(cx, |this, cx| this.stay_open(cx));
                     return false;
                 }
             }
@@ -149,7 +151,10 @@ impl Workspace {
             let is_removed = removed.is_ok();
             let _ = this.update_in(cx, |this, window, cx| match removed {
                 Ok(()) => sessions.iter().for_each(|session| this.remove(session, window, cx)),
-                Err(error) => prompt::show_error(NOT_DELETED, &error.to_string(), window, cx),
+                Err(error) => {
+                    this.stay_open(cx);
+                    prompt::show_error(NOT_DELETED, &error.to_string(), window, cx);
+                }
             });
             is_removed
         })

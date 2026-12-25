@@ -461,11 +461,19 @@ impl Workspace {
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
                 {
+                    // Fails only if the window has closed.
+                    let _ = this.update(cx, |this, cx| this.stay_open(cx));
                     return false;
                 }
             }
             true
         })
+    }
+
+    pub fn stay_open(&self, cx: &mut Context<Self>) {
+        for session in &self.sessions {
+            session.update(cx, |session, _| session.stay_open());
+        }
     }
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

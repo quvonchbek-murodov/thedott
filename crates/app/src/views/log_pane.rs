@@ -374,7 +374,7 @@ fn details(entry: &Entry, log: &Entity<Log>, cx: &App) -> impl IntoElement + use
             .tooltip(|window, cx| Tooltip::new("Show only messages with this").build(window, cx))
             .on_click(move |_, _, cx| log.update(cx, |log, cx| log.require(condition.clone(), cx)))
             .child(div().w(px(140.0)).flex_none().truncate().text_color(muted).child(name.clone()))
-            .child(div().flex_1().min_w_0().child(value.clone()))
+            .child(div().flex_1().min_w_0().child(without_disguises(value)))
     });
     let copied = std::iter::once(&entry.text).chain(&entry.more).cloned().collect::<Vec<_>>().join("\n");
     div()

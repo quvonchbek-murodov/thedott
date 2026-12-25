@@ -46,6 +46,8 @@ main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 base=$(git -C "$main" rev-parse -q --verify 'HEAD^{commit}')
 tree=$(git -C "$main" rev-parse -q --verify 'HEAD^{tree}')
 objects=$(cd -- "$(git rev-parse --git-common-dir)/objects" && pwd) || exit 1
+# Colons separate several, and older versions of git don’t know quotes.
+case $objects in *:*) objects=\"$(printf '%s' "$objects" | sed 's/[\\"]/\\&/g')\" ;; esac
 tried=$(mktemp -d "${TMPDIR:-/tmp}/thedott.XXXXXX") || exit 1
 trap 'rm -rf -- "$tried"' EXIT
 printf '%s\0%s\0%s\0' "$main" "$(git -C "$main" symbolic-ref -q --short HEAD)" \
@@ -81,6 +83,8 @@ const COLLIDE: &str = r#"
 export GIT_OPTIONAL_LOCKS=0
 base=$(git rev-parse -q --verify 'HEAD^{commit}') || exit 0
 objects=$(cd -- "$(git rev-parse --git-common-dir)/objects" && pwd) || exit 1
+# Colons separate several, and older versions of git don’t know quotes.
+case $objects in *:*) objects=\"$(printf '%s' "$objects" | sed 's/[\\"]/\\&/g')\" ;; esac
 tried=$(mktemp -d "${TMPDIR:-/tmp}/thedott.XXXXXX") || exit 1
 trap 'rm -rf -- "$tried"' EXIT
 # Without this, "no conflicts" could also mean that nothing was compared.
@@ -89,14 +93,23 @@ trap 'rm -rf -- "$tried"' EXIT
 # Everything below is only for the programs in these brackets, and settings that would write elsewhere are off. Prints
 # the commit, or one with the changes that aren’t committed.
 as_it_is() (
-  index=$(git rev-parse --git-path index) && root=$(git rev-parse --show-toplevel) && cp -- "$index" "$tried/index" || exit 1
+  # Conflicts that aren’t solved yet say nothing about later ones.
+  [ -z "$(git ls-files -u | head -n 1)" ] || exit 1
+  index=$(cd -- "$(git rev-parse --git-dir)" && pwd)/index && cd -- "$(git rev-parse --show-toplevel)" || exit 1
+  merged=$(git rev-parse -q --verify MERGE_HEAD)
+  # With its age, git knows which files it has to look at again.
+  cp -p -- "$index" "$tried/index" || exit 1
   export GIT_INDEX_FILE="$tried/index" GIT_OBJECT_DIRECTORY="$tried" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
   export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a
   own() { git -c core.splitIndex=false -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.safecrlf=false "$@"; }
   own update-index --no-split-index
+  # Filters may keep copies of large files in the repository, as git-lfs does, so these files stay as they were.
+  own diff-files --name-only -z | own check-attr -z --stdin filter | tr '\n\0' '\001\n' |
+    awk 'NR % 3 == 1 { file = $0 } NR % 3 == 0 && $0 != "unspecified" && $0 != "unset" { print file }' |
+    tr '\n\001' '\0\n' | own update-index -z --assume-unchanged --stdin
   # A file that can’t be read stays as it was committed.
-  own add -u --ignore-errors -- "$root"
-  [ $? -lt 128 ] && all=$(own write-tree) && own commit-tree "$all" -p HEAD -m a
+  own add -u --ignore-errors
+  [ $? -lt 128 ] && all=$(own write-tree) && own commit-tree "$all" -p HEAD ${merged:+-p $merged} -m a
 )
 collide() {
   files=$(export GIT_OBJECT_DIRECTORY="$tried" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
@@ -108,7 +121,7 @@ collide() {
 number=0
 for path do
   number=$((number + 1))
-  # During a merge, there is only what was committed before.
+  # Without the changes, there is still what was committed.
   commit=$(cd -- "$path" 2>/dev/null && { as_it_is || git rev-parse -q --verify HEAD; }) || continue
   collide "$base" "$commit" $number 0
   while read -r other before; do

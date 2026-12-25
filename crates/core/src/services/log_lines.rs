@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::services::plain_text::without_disguises;
+
 /// In rising order, so that levels can be compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -40,6 +42,8 @@ pub struct Group {
 const LEVEL: &str = "level";
 const SOURCE_NAME: &str = "container";
 const DAY: u32 = 24 * 60 * 60;
+/// How late a message may be, in seconds.
+const LATEST: u32 = 60 * 60;
 const MOST_NAMES: usize = 20;
 /// Among so few messages, all values may differ by chance.
 const FEW: usize = 10;
@@ -302,7 +306,7 @@ fn set(entry: &mut Entry, key: String, value: String) {
         entry.message = value;
         return;
     }
-    entry.fields.push((key, value));
+    entry.fields.push((without_disguises(&key), value));
 }
 
 fn time_of_day(value: &str) -> Option<String> {
@@ -384,6 +388,11 @@ impl Entry {
         })
     }
 
+    /// Whether it has this value under this name, which can be there more than once.
+    pub fn has(&self, name: &str, value: &str) -> bool {
+        self.value(name) == Some(value) || self.fields.iter().any(|(field, held)| field == name && held == value)
+    }
+
     /// The time of the day in seconds.
     fn second(&self) -> Option<u32> {
         let mut parts = self.time.as_deref()?.splitn(3, ':').map(|part| part.get(..2)?.parse::<u32>().ok());
@@ -446,7 +455,7 @@ pub fn moments(entries: &[Entry]) -> Vec<Option<u32>> {
     let (mut day, mut last) = (0, 0);
     let moments = entries.iter().map(|entry| {
         let second = entry.second()?;
-        if second > last + DAY / 2 && day > 0 {
+        if day > 0 && last < LATEST && second >= DAY - LATEST {
             return Some(day - DAY + second);
         }
         if second + DAY / 2 < last {

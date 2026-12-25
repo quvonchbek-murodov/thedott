@@ -1,0 +1,6 @@
+#!/bin/sh
+# For EDITOR. Programs, and zsh, take that for a name without arguments. It is here because zsh chooses vi keys if it
+# finds "vi" anywhere in the path, so also in the name of a user.
+app=$(dirname -- "$0")/../MacOS/thedott
+[ ! -x "$app" ] || exec "$app" edit "$@"
+exec vi "$@"

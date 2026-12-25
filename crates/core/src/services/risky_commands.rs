@@ -101,7 +101,7 @@ fn is_told_to_delete(first: &[String], second: &[String]) -> bool {
     let name = without_wrappers(first).first().map_or("", |name| file_name(name));
     matches!(name, "echo" | "printf")
         && second.iter().any(|word| DATABASES.contains(&file_name(word)))
-        && first.iter().any(|argument| deletes_data(argument))
+        && deletes_data(&first.join(" "))
 }
 
 /// All commands in a line with their words, also those that another program is given to run. Those get the words in front

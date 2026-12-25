@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::file_item::{file_name, join};
-use thedott_core::services::{FileError, FileService, LocalFileService};
+use thedott_core::services::{FileError, FileService, LocalFileService, service_settings};
 
 use super::{Document, Session, SessionStatus};
 use crate::prompt;
@@ -174,6 +174,11 @@ impl Session {
         }));
     }
 
+    /// Whether the shell in front runs where this file is.
+    pub fn is_beside(&self, document: &Document) -> bool {
+        document.server == self.server
+    }
+
     pub fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(document) = &self.active_document {
             // A picture has nothing to type in.
@@ -212,6 +217,7 @@ impl Session {
             prompt::show_error(&title, &detail, window, cx);
             return Task::ready(false);
         };
+        let user = self.host().map(|host| host.user.clone());
         cx.spawn_in(window, async move |this, cx| {
             let _saving = saving.lock().await;
             let background = cx.background_executor().clone();
@@ -293,7 +299,13 @@ impl Session {
                     };
                     match written {
                         Ok(false) => return false,
-                        Ok(true) => background.spawn(async move { Ok((unsaved, files.info(&path)?)) }).await,
+                        Ok(true) => {
+                            let saved = background.spawn(async move {
+                                let info = files.info(&path)?;
+                                Ok((unsaved, info, service_settings::next_step(&path, user.as_deref(), &*files)))
+                            });
+                            saved.await
+                        }
                         Err(error) => Err(error),
                     }
                 }
@@ -303,8 +315,8 @@ impl Session {
             };
             let is_saved = result.is_ok();
             let shown = cx.update(|window, cx| match result {
-                Ok((unsaved, info)) => {
-                    document.update(cx, |document, cx| document.mark_saved(unsaved, info, window, cx));
+                Ok((unsaved, info, next_step)) => {
+                    document.update(cx, |document, cx| document.mark_saved(unsaved, info, next_step, window, cx));
                 }
                 Err(error) => prompt::show_error(&title, &error.to_string(), window, cx),
             });

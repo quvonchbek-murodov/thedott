@@ -8,6 +8,7 @@ use gpui_kit::*;
 use thedott_core::models::FileInfo;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::config_syntax::{self, SyntaxProblem};
+use thedott_core::services::service_settings::NextStep;
 use thedott_core::services::{FileError, runbook, unsaved_changes};
 
 use super::language;
@@ -28,6 +29,8 @@ pub struct Document {
     pub language_name: &'static str,
     /// Shown instead of the editor.
     pub picture: Option<Arc<Image>>,
+    /// How the program that this file belongs to can be told of the saved version.
+    pub next_step: Option<NextStep>,
     /// What a save would change, shown instead of the editor.
     pub changes: Option<Entity<EditorState>>,
     /// Shown instead of the editor.
@@ -114,6 +117,7 @@ impl Document {
                 editor,
                 language_name,
                 picture,
+                next_step: None,
                 changes: None,
                 reading: None,
                 checking: None,
@@ -164,8 +168,16 @@ impl Document {
         cx.background_executor().spawn(async move { config_syntax::new_problem(&path, &saved, &text) })
     }
 
-    pub fn mark_saved(&mut self, saved: Unsaved, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn mark_saved(
+        &mut self,
+        saved: Unsaved,
+        info: FileInfo,
+        next_step: Option<NextStep>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.info = info;
+        self.next_step = next_step;
         self.saved_text = saved.text;
         self.saved_revision = saved.revision;
         self.hide_changes(window, cx);

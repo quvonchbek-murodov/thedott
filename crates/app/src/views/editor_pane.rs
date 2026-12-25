@@ -169,6 +169,20 @@ impl RenderOnce for EditorPane {
                 document.update(cx, |document, cx| document.toggle_changes(window, cx));
             })
         });
+        // A file of this Mac may be open beside the terminal of a server.
+        let is_same_place = self.session.read(cx).is_beside(document);
+        let next_step = document.next_step.clone().filter(|_| !document.is_dirty() && is_same_place).map(|step| {
+            let session = self.session.clone();
+            Button::new("next-step")
+                .flex_none()
+                .small()
+                .ghost()
+                .label(step.label)
+                .tooltip(format!("Puts “{}” at the prompt", step.command))
+                .on_click(move |_, window, cx| {
+                    session.update(cx, |session, cx| session.suggest(&step.command, window, cx));
+                })
+        });
         let theme = cx.theme();
         div()
             .size_full()
@@ -185,7 +199,8 @@ impl RenderOnce for EditorPane {
                     .border_color(theme.border)
                     .child(div().id("documents").flex_1().min_w_0().flex().gap_1().overflow_x_scroll().children(tabs))
                     .children(read)
-                    .children(show_changes),
+                    .children(show_changes)
+                    .children(next_step),
             )
             .child(div().flex_1().min_h_0().child(content))
             .child(

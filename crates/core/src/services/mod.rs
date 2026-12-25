@@ -58,6 +58,7 @@ pub mod saved_plan;
 mod script;
 pub mod secrets;
 pub mod server_checks;
+pub mod service_settings;
 pub mod sftp_client;
 pub mod shell_events;
 pub mod shell_integration;

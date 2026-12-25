@@ -258,18 +258,18 @@ impl Workspace {
         }
         let Some(session) = self.session().cloned() else { return };
         let current = session.read(cx);
-        let environment = current.environment().clone();
+        let (connection, environment) = (current.connection().cloned(), current.environment().clone());
         let Some(directory) = current.directory().map(String::from) else { return };
         let Some(files) = current.files().cloned() else {
             return prompt::show_disconnected(window, cx);
         };
-        let dialog = cx.new(|cx| AgentSetupDialog::new(files, directory, environment, window, cx));
+        let dialog = cx.new(|cx| AgentSetupDialog::new(files, connection, directory, environment, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &AgentSetupDialogEvent, window, cx| {
             this.dismiss(window, cx);
             match event {
                 AgentSetupDialogEvent::Close => {}
-                AgentSetupDialogEvent::Open(path) => {
-                    session.update(cx, |session, cx| session.open(path.clone(), None, window, cx));
+                AgentSetupDialogEvent::Open(path, line) => {
+                    session.update(cx, |session, cx| session.open(path.clone(), *line, window, cx));
                 }
                 AgentSetupDialogEvent::Propose(command) => this.propose_command(command.clone(), window, cx),
             }

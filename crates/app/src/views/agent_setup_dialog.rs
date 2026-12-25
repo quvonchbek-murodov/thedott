@@ -1,3 +1,5 @@
+mod exposed;
+
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -7,19 +9,21 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::HostColor;
-use thedott_core::services::FileService;
+use thedott_core::services::agent_setup::exposed::{self as secrets, Exposed};
 use thedott_core::services::agent_setup::hooks::{self, AgentHooks, Hook};
 use thedott_core::services::agent_setup::instructions::{self, InstructionFile, Instructions};
 use thedott_core::services::agent_setup::rights::{self, AgentRights, Decision, Rule};
 use thedott_core::services::agent_setup::servers::{self, AgentServers, ToolServer};
 use thedott_core::services::agent_setup::skills::{self, AgentSkills, Skill};
 use thedott_core::services::kubectl::Environment;
+use thedott_core::services::{FileService, SshConnection};
 
 use crate::{theme, ui};
 
 pub enum AgentSetupDialogEvent {
     Close,
-    Open(String),
+    /// With the line to go to.
+    Open(String, Option<usize>),
     /// Puts a command at the prompt.
     Propose(String),
 }
@@ -77,6 +81,7 @@ struct Found {
     servers: Vec<AgentServers>,
     hooks: Vec<AgentHooks>,
     rights: Vec<AgentRights>,
+    exposed: Vec<Exposed>,
 }
 
 /// Shows what coding agents get in a folder: the files that tell them how to work, their skills, their MCP servers, what
@@ -99,6 +104,7 @@ impl EventEmitter<AgentSetupDialogEvent> for AgentSetupDialog {}
 impl AgentSetupDialog {
     pub fn new(
         files: Arc<dyn FileService>,
+        connection: Option<Arc<SshConnection>>,
         folder: String,
         environment: Environment,
         window: &mut Window,
@@ -123,12 +129,12 @@ impl AgentSetupDialog {
             async move {
                 // Without it, paths are only longer.
                 let home = files.home_directory().unwrap_or_default();
-                let found = Found {
-                    instructions: instructions::find(&*files, &folder, &environment),
-                    servers: servers::find(&*files, &folder, &environment),
-                    hooks: hooks::find(&*files, &folder, &environment),
-                    rights: rights::find(&*files, &folder, &environment),
-                };
+                let servers = servers::find(&*files, &folder, &environment);
+                let hooks = hooks::find(&*files, &folder, &environment);
+                let rights = rights::find(&*files, &folder, &environment);
+                let exposed = secrets::collect(connection.as_deref(), &rights, &hooks, &servers);
+                let instructions = instructions::find(&*files, &folder, &environment);
+                let found = Found { instructions, servers, hooks, rights, exposed };
                 (home, found)
             }
         });
@@ -192,7 +198,7 @@ impl AgentSetupDialog {
             )
             .child(ui::small(cx).flex_none().child(detail))
             .child(ui::small(cx).flex_none().w(px(88.0)).text_right().child(tokens(file.tokens())))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone()))))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
     fn section(&self, index: usize, found: &Instructions, cx: &mut Context<Self>) -> Div {
@@ -269,7 +275,7 @@ impl AgentSetupDialog {
             }))
             .child(ui::small(cx).flex_none().child(place(server.is_for_everything)))
             .children((!server.offers.is_empty()).then_some(copy))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone()))))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
     fn servers(&self, index: usize, found: &AgentServers, cx: &mut Context<Self>) -> Div {
@@ -312,7 +318,7 @@ impl AgentSetupDialog {
             .children(skill.is_only_by_hand.then(|| ui::small(cx).flex_none().child("Only by hand")))
             .child(ui::small(cx).flex_none().child(place(skill.is_for_everything)))
             .children((!skill.offers.is_empty()).then_some(share))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone()))))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
     fn skills(&self, index: usize, found: &AgentSkills, cx: &mut Context<Self>) -> Div {
@@ -356,7 +362,7 @@ impl AgentSetupDialog {
                     .when(!hook.is_for_everything && !hook.is_off, |place| place.text_color(orange))
                     .child(place(hook.is_for_everything)),
             )
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone()))))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
     fn hooks(&self, index: usize, found: &AgentHooks, cx: &mut Context<Self>) -> Div {
@@ -403,7 +409,7 @@ impl AgentSetupDialog {
                 }),
             )
             .child(ui::small(cx).flex_none().child(place(rule.is_for_everything)))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone()))))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
     fn rights(&self, index: usize, found: &AgentRights, cx: &mut Context<Self>) -> Div {
@@ -472,6 +478,7 @@ impl Render for AgentSetupDialog {
             }
         };
         let list = list.unwrap_or_else(|| vec![ui::small(cx).px_2().child("Looking…")]);
+        let exposed = self.found.as_ref().and_then(|found| self.exposed(&found.exposed, cx));
         let tabs = Part::ALL.map(|part| {
             ui::segment(part.label(), self.shown == part, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -507,6 +514,7 @@ impl Render for AgentSetupDialog {
                     .flex_col()
                     .gap_5()
                     .overflow_y_scroll()
+                    .children(exposed)
                     .children(list),
             )
             .child(ui::small(cx).child(self.shown.explanation()));

@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::exposed::{self, Secret};
 use super::place::{COPILOT, Place};
 use crate::models::file_item::{file_name, join, parent};
 use crate::services::kubectl::Environment;
@@ -62,6 +63,8 @@ pub struct Rule {
     /// The file it is in.
     pub path: String,
     pub is_for_everything: bool,
+    /// If a password or key was allowed along with the command.
+    pub secret: Option<Secret>,
 }
 
 /// Finds what the agents may do in a folder, as their settings say. What was only allowed for a session isn’t known.
@@ -76,6 +79,8 @@ pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) ->
             agent.notes.push("There are more than are shown here.".into());
         }
     }
+    let rules = found.iter_mut().flat_map(|agent| &mut agent.rules);
+    exposed::locate(&place, rules.filter_map(|rule| Some((&*rule.path, rule.secret.as_mut()?))));
     found.into()
 }
 
@@ -109,8 +114,18 @@ impl Source {
 
     fn rule(&self, decision: Decision, text: &str) -> Rule {
         let risk = (decision == Decision::Allowed && text == "*").then_some("This is everything.");
-        let text = one_line(&secrets::hide_in_command(text), LONGEST_RULE);
-        Rule { decision, text, risk, path: self.path.clone(), is_for_everything: self.is_general }
+        // Otherwise the end of `Bash(mysql -p:*)` looks like a password.
+        let inside = text.split_once('(').map_or(text, |(_, inside)| inside.trim_end().trim_end_matches(')'));
+        let has_secret = secrets::is_in_command(opened(inside).0);
+        let shown = one_line(&secrets::hide_in_command(text), LONGEST_RULE);
+        Rule {
+            decision,
+            risk,
+            path: self.path.clone(),
+            is_for_everything: self.is_general,
+            secret: has_secret.then(|| Secret::new(shown.clone(), text)),
+            text: shown,
+        }
     }
 
     /// Rules such as `Bash(git push:*)`, as most agents write them.
@@ -338,7 +353,11 @@ fn prefix_rules(text: &str, source: &Source) -> Vec<Rule> {
             commands = longer.take(MOST_CHOICES).collect();
         }
         let risk = commands.iter().find_map(|command| risk(command, true)).filter(|_| decision == Decision::Allowed);
-        Some(Rule { risk, ..source.rule(decision, &shown) })
+        let line = text[..rule.get(1)?.start()].matches('\n').count() + 1;
+        let rule = source.rule(decision, &shown);
+        // Its words are apart in the file.
+        let secret = rule.secret.map(|secret| Secret::at(secret.shown, line));
+        Some(Rule { risk, secret, ..rule })
     });
     rules.collect()
 }

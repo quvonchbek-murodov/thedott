@@ -6,6 +6,8 @@ use regex::Regex;
 const HIDDEN: &str = "[hidden]";
 /// Of a variable with its default value, more than anybody writes.
 const LONGEST_VARIABLE: usize = 200;
+/// Anything shorter is rather a part of a pattern.
+const SHORTEST_GIVEN: usize = 3;
 const NAMES: &str =
     r"(?:pass(?:word|wd|phrase)|[_-](?:pass|pwd)|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)";
 /// Parts of values that only stand for a real one.
@@ -173,6 +175,31 @@ pub fn hide_in_command(command: &str) -> String {
         }
     }
     without(&command, given)
+}
+
+/// Whether a command, or a rule about commands, seems to hold a password or key itself. Unlike hiding, this passes over
+/// what only stands for one or says where it is, because nobody should have to look at that.
+pub fn is_in_command(command: &str) -> bool {
+    let hidden = hide_in_command(command);
+    let mut parts = hidden.split(HIDDEN);
+    let mut rest = parts.next().and_then(|start| command.strip_prefix(start)).unwrap_or_default();
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        let end = if parts.peek().is_none() { rest.len().checked_sub(part.len()) } else { rest.find(part) };
+        let Some((value, after)) = end.and_then(|end| rest.split_at_checked(end)) else { return true };
+        if is_given(value) {
+            return true;
+        }
+        rest = after.strip_prefix(part).unwrap_or_default();
+    }
+    false
+}
+
+fn is_given(value: &str) -> bool {
+    let value = value.trim_matches(['"', '\'', '\\']);
+    // As in `docker build --secret id=…` and in patterns.
+    let is_other = ["*", "id=", "type=", HIDDEN].iter().any(|start| value.starts_with(start));
+    value.chars().count() >= SHORTEST_GIVEN && !is_other && is_real(value)
 }
 
 /// Where a text ends that began with this quotation mark.

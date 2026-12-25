@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use super::exposed::{self, Secret};
 use super::place::{COPILOT, OPENCODE, Place};
 use crate::models::file_item::{join, parent};
 use crate::services::kubectl::Environment;
@@ -31,6 +32,7 @@ pub struct Hook {
     pub path: String,
     pub is_for_everything: bool,
     pub is_off: bool,
+    pub secret: Option<Secret>,
 }
 
 /// Finds the hooks of the agents in a folder. Those of plugins and extensions are left out. Blocks until done.
@@ -44,6 +46,8 @@ pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) ->
             agent.notes.push("There are more than are shown here.".into());
         }
     }
+    let hooks = found.iter_mut().flat_map(|agent| &mut agent.hooks);
+    exposed::locate(&place, hooks.filter_map(|hook| Some((&*hook.path, hook.secret.as_mut()?))));
     found.into()
 }
 
@@ -58,9 +62,13 @@ fn read(settings: &Value, path: &str, is_for_everything: bool, is_off: impl Fn(&
                 let Some(action) = action(hook).filter(|_| !is_full(&hooks)) else { continue };
                 let matcher = group["matcher"].as_str().filter(|matcher| !["", "*"].contains(matcher));
                 let when = matcher.map_or_else(|| event.clone(), |matcher| format!("{event} {matcher}"));
+                let shown = one_line(&secrets::hide_in_command(&action), LONGEST_ACTION);
+                // With arguments, the action isn’t in the file as it is here.
+                let start = hook["command"].as_str().unwrap_or(&action);
                 hooks.push(Hook {
                     when: one_line(&when, LONGEST_WHEN),
-                    action: one_line(&secrets::hide_in_command(&action), LONGEST_ACTION),
+                    secret: secrets::is_in_command(&action).then(|| Secret::new(shown.clone(), start)),
+                    action: shown,
                     path: path.into(),
                     is_for_everything,
                     is_off: is_off(hook),
@@ -249,5 +257,5 @@ fn opencode(place: &Place) -> AgentHooks {
 
 fn plugin(name: &str, path: &str, is_for_everything: bool) -> Hook {
     let action = one_line(&secrets::hide(name), LONGEST_ACTION);
-    Hook { when: "Plugin".into(), action, path: path.into(), is_for_everything, is_off: false }
+    Hook { when: "Plugin".into(), action, path: path.into(), is_for_everything, is_off: false, secret: None }
 }

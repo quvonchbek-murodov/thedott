@@ -5,6 +5,7 @@ use glob::Pattern;
 use regex::Regex;
 use serde_json::{Value, json};
 
+use super::exposed::{self, Secret};
 use super::place::Place;
 use crate::models::file_item::join;
 use crate::services::kubectl::Environment;
@@ -46,6 +47,7 @@ pub struct ToolServer {
     /// The variables it is given. Their values are often secret.
     variables: Vec<String>,
     has_headers: bool,
+    pub secret: Option<Secret>,
     /// For the agents that don’t have it: the agent and the command that sets it up there.
     pub offers: Vec<(&'static str, String)>,
 }
@@ -91,7 +93,7 @@ impl ToolServer {
         let is_set = |name: &str| entry.get(name).is_some_and(|value| !value.is_null());
         let has_headers = ["headers", "headersHelper", "http_headers", "env_http_headers", "bearer_token_env_var"];
         let variables = entry["env"].as_object().into_iter().flatten().map(|(name, _)| name.clone());
-        Some(Self {
+        let mut server = Self {
             name: name.into(),
             path: path.into(),
             is_for_everything,
@@ -99,8 +101,35 @@ impl ToolServer {
             kind,
             variables: variables.collect(),
             has_headers: has_headers.into_iter().any(is_set),
+            secret: None,
             offers: Vec::new(),
-        })
+        };
+        server.secret = server.find_secret(entry);
+        Some(server)
+    }
+
+    /// The first password or key that is in the entry itself, instead of the name of a variable.
+    fn find_secret(&self, entry: &Value) -> Option<Secret> {
+        let name = self.shown_name();
+        let texts = |names: &[&str]| -> Vec<(String, String)> {
+            let tables = names.iter().filter_map(|name| entry[name].as_object()).flatten();
+            tables.filter_map(|(name, value)| Some((name.clone(), value.as_str()?.into()))).collect()
+        };
+        let is_variable = |(name, value): &(String, String)| secrets::is_in_command(&format!("{name}={value}"));
+        let is_header = |(name, value): &(String, String)| secrets::is_in_command(&format!(" -H {name}: {value}"));
+        let variable = texts(&["env"]).into_iter().find(is_variable);
+        let given = variable.or_else(|| texts(&["headers", "http_headers"]).into_iter().find(is_header));
+        if let Some((given, value)) = given {
+            return Some(Secret::new(format!("{name}: {} {HIDDEN}", clean(&given)), &value));
+        }
+        let words = self.words();
+        let helper = entry["headersHelper"].as_str().filter(|helper| secrets::is_in_command(helper));
+        if let Some(helper) = helper {
+            return Some(Secret::new(format!("{name}: {}", clean(&secrets::hide_in_command(helper))), helper));
+        }
+        // The word that holds it is the best place to go to, if it can be told alone.
+        let place = words.iter().find(|word| secrets::is_in_command(word)).or(words.first())?;
+        secrets::is_in_command(&words.join(" ")).then(|| Secret::new(format!("{name}: {}", self.summary()), place))
     }
 
     /// The command that sets it up for another agent, unless that would show something secret or can’t work there.
@@ -270,6 +299,8 @@ pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) ->
             server.offers = others.filter_map(|(other, _)| Some((*other, server.offer(other)?))).collect();
         }
     }
+    let servers = found.iter_mut().flat_map(|agent| &mut agent.servers);
+    exposed::locate(&place, servers.filter_map(|server| Some((&*server.path, server.secret.as_mut()?))));
     found
 }
 

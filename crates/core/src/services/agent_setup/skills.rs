@@ -109,7 +109,7 @@ pub fn find(files: &dyn FileService, folder: &str, environment: &Environment) ->
                 all.iter().filter(misses).map(|other| other.agent).partition(|agent| *agent == CLAUDE);
             let offers = [(claude, dot_claude), (others, SHARED)].into_iter().filter(|(agents, _)| !agents.is_empty());
             skill.offers =
-                offers.filter_map(|(agents, shelf)| Some((list(&agents), share(skill, shelf, files)?))).collect();
+                offers.filter_map(|(agents, shelf)| Some((list(&agents), share(skill, shelf, &place)?))).collect();
         }
     }
     found
@@ -185,7 +185,7 @@ fn about(text: &str) -> Vec<(String, String)> {
 }
 
 /// The command that links a skill into the folder that other agents look in, beside the one it is in.
-fn share(skill: &Skill, shelf: &str, files: &dyn FileService) -> Option<String> {
+fn share(skill: &Skill, shelf: &str, place: &Place) -> Option<String> {
     let folder = parent(&skill.path);
     let (dot, name) = (parent(parent(folder)), file_name(folder));
     // Others are for one agent only, or kept by an administrator.
@@ -195,9 +195,15 @@ fn share(skill: &Skill, shelf: &str, files: &dyn FileService) -> Option<String> 
         return None;
     }
     let shelf = join(parent(dot), shelf);
+    // Agents don’t look beside a folder that the user chose for another one.
+    let is_looked_in = parent(dot) == place.in_home("").trim_end_matches('/')
+        && (shelf != place.in_home(".claude/skills") || place.is_usual_claude());
+    if skill.is_for_everything && !is_looked_in {
+        return None;
+    }
     let link = join(&shelf, name);
     // If a folder without a skill is there, the link would end up in it.
-    if files.info(&link).is_ok() {
+    if place.files.info(&link).is_ok() {
         return None;
     }
     // So that it still fits if the project is somewhere else.

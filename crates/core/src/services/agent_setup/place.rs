@@ -139,6 +139,11 @@ impl<'a> Place<'a> {
         folder == self.claude || folder == self.in_home(".claude")
     }
 
+    /// Whether Claude Code looks in the folder that other agents take for its own.
+    pub fn is_usual_claude(&self) -> bool {
+        self.claude == self.in_home(".claude")
+    }
+
     pub fn in_home(&self, path: &str) -> String {
         join(&self.home, path)
     }

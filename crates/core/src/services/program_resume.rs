@@ -80,6 +80,11 @@ impl ResumeReports {
         Self { token, ..Self::default() }
     }
 
+    /// Whether this is about the terminal with this secret.
+    pub fn knows(&self, token: &str) -> bool {
+        self.token.as_deref() == Some(token)
+    }
+
     /// The command of the program that reported last. It is only worth something while that still runs.
     pub fn command(&self) -> Option<&ResumeCommand> {
         self.command.as_ref()

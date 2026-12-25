@@ -16,7 +16,7 @@ use crate::services::plain_text::without_disguises;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, app_paths};
 
-pub use asking::{Question, QuestionEvent, listen};
+pub use asking::Question;
 pub use only_reads::only_reads;
 pub use run::run;
 

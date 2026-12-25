@@ -308,6 +308,11 @@ impl TerminalView {
         &self.window_title
     }
 
+    /// Whether programs in this terminal have this secret.
+    pub fn knows(&self, token: &str) -> bool {
+        self.resume_reports.knows(token)
+    }
+
     /// How the program that reported last says it can be brought back.
     pub fn program_resume(&self) -> Option<&ResumeCommand> {
         self.resume_reports.command()

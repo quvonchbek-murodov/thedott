@@ -36,6 +36,8 @@ pub struct Settings {
     pub notifies: bool,
     /// Keeps the Mac from sleeping while an agent works on it.
     pub stays_awake: bool,
+    /// Programs in new terminals that ask for an editor get the one of the app.
+    pub edits_for_programs: bool,
     /// Lets each Claude Code tell how much of its plan is used, for which it loads a plugin from this app.
     pub shows_claude_limits: bool,
     /// Shows the app from any other one.
@@ -81,6 +83,7 @@ impl Default for Settings {
             remembers_commands: true,
             notifies: true,
             stays_awake: true,
+            edits_for_programs: false,
             shows_claude_limits: false,
             global_shortcut: GlobalShortcut::Off,
             agent_command: DEFAULT_AGENT.into(),

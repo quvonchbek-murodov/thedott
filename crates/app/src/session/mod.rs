@@ -39,8 +39,8 @@ use thedott_core::services::git_branch::Checkout;
 use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
-    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, secrets,
-    shell_integration, timeline, worktree_ports,
+    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, file_to_edit,
+    secrets, shell_integration, timeline, worktree_ports,
 };
 
 pub use attempt::Attempt;
@@ -604,6 +604,10 @@ impl Session {
                 let directory = last.map_or_else(app_paths::home, PathBuf::from);
                 self.local_directory = Some(directory.to_string_lossy().into());
                 let mut launch = shell_integration::local_launch(Settings::get(cx).shows_claude_limits)?;
+                if Settings::get(cx).edits_for_programs {
+                    let editor = file_to_edit::command()?;
+                    launch.environment.extend(["EDITOR", "VISUAL"].map(|name| (name.into(), editor.clone())));
+                }
                 worktree_ports::set(&Settings::get(cx).worktree_ports, &directory, &mut launch.environment);
                 let process = Process {
                     executable: launch.executable,

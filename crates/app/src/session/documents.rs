@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::file_item::{file_name, join};
+use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::{FileError, FileService, LocalFileService};
 
 use super::{Document, Session, SessionStatus};
@@ -15,8 +16,11 @@ pub(super) struct OpenRequest {
     line: Option<usize>,
     files: Arc<dyn FileService>,
     server: Option<String>,
-    /// Part of what was open last time, so it opens without taking the keyboard or complaining.
+    /// Part of what was open last time, so it opens without complaining.
     is_restored: bool,
+    takes_keyboard: bool,
+    /// The program that asked for it.
+    waiting: Option<FileToEdit>,
 }
 
 /// Opens, saves and closes files.
@@ -26,8 +30,61 @@ impl Session {
             return self.activate(document, line, window, cx);
         }
         let Some(files) = self.files.clone() else { return };
-        self.requests.push_back(OpenRequest { path, line, files, server: self.server.clone(), is_restored: false });
+        self.requests.push_back(OpenRequest {
+            path,
+            line,
+            files,
+            server: self.server.clone(),
+            is_restored: false,
+            takes_keyboard: true,
+            waiting: None,
+        });
         self.open_requested(window, cx);
+    }
+
+    /// Opens a file that a program in this terminal waits for.
+    pub fn edit(&mut self, file: FileToEdit, window: &mut Window, cx: &mut Context<Self>) {
+        file.accept();
+        self.requests.push_back(OpenRequest {
+            path: file.path.clone(),
+            line: file.line,
+            files: Arc::new(LocalFileService),
+            server: None,
+            is_restored: false,
+            // The user may be typing in another terminal by now.
+            takes_keyboard: self.terminal.focus_handle(cx).is_focused(window),
+            waiting: Some(file),
+        });
+        self.open_requested(window, cx);
+    }
+
+    /// The program with this number has stopped waiting.
+    pub fn forget_waiting(&mut self, number: u64, cx: &mut Context<Self>) {
+        for request in &mut self.requests {
+            request.waiting.take_if(|file| file.number == number);
+        }
+        for document in &self.documents {
+            document.update(cx, |document, cx| {
+                document.waiting.retain(|file| file.number != number);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Saves a file and closes it, for a program that waits for that.
+    pub fn finish(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) {
+        if !document.read(cx).is_dirty() {
+            return self.remove(&document, window, cx);
+        }
+        let saving = self.save(document.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            // What was typed during a slow save isn’t in the file, so it stays open.
+            if saving.await && !document.read_with(cx, |document, _| document.is_dirty()) {
+                // Fails only if the window has closed.
+                let _ = this.update_in(cx, |this, window, cx| this.remove(&document, window, cx));
+            }
+        })
+        .detach();
     }
 
     /// Opens the files that were open when the app quit. One that has been deleted since is left out.
@@ -41,7 +98,15 @@ impl Session {
                 _ => (Arc::new(LocalFileService), None),
             };
             let line = Some(document.line);
-            self.requests.push_back(OpenRequest { path: document.path, line, files, server, is_restored: true });
+            self.requests.push_back(OpenRequest {
+                path: document.path,
+                line,
+                files,
+                server,
+                is_restored: true,
+                takes_keyboard: false,
+                waiting: None,
+            });
         }
         self.open_requested(window, cx);
     }
@@ -87,9 +152,10 @@ impl Session {
                                 document
                             }
                         };
+                        document.update(cx, |document, _| document.waiting.extend(request.waiting));
                         // On a slow server, the user may have gone on typing somewhere else.
                         let focused = window.focused(cx);
-                        let focused = focused.filter(|now| request.is_restored || Some(now) != focus.as_ref());
+                        let focused = focused.filter(|now| !request.takes_keyboard || Some(now) != focus.as_ref());
                         this.activate(document, request.line, window, cx);
                         if let Some(focused) = focused {
                             window.focus(&focused, cx);
@@ -358,6 +424,8 @@ impl Session {
     fn remove(&mut self, document: &Entity<Document>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.documents.iter().position(|open| open == document) else { return };
         self.documents.remove(index);
+        let waiting = document.update(cx, |document, _| std::mem::take(&mut document.waiting));
+        waiting.into_iter().for_each(FileToEdit::finish);
         // The decoded picture would stay in memory otherwise.
         if let Some(picture) = document.read(cx).picture.clone() {
             picture.remove_asset(cx);

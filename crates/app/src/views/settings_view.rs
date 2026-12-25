@@ -244,6 +244,15 @@ impl Render for SettingsView {
                 }),
                 cx,
             ))
+            .child(Self::setting(
+                "Edit files for other programs",
+                "Git, Claude Code (⌃G), kubectl edit and others open files here instead of in vi, in terminals you \
+                 open from now on. An editor that your shell’s own settings name goes first.",
+                Self::switch("edits-for-programs", settings.edits_for_programs, |settings, is_on| {
+                    settings.edits_for_programs = is_on;
+                }),
+                cx,
+            ))
             .child(Self::group("Agents", cx).pt_5())
             .child(Self::setting(
                 "Stay awake for agents",

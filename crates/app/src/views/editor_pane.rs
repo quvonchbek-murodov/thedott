@@ -195,6 +195,18 @@ impl RenderOnce for EditorPane {
                     session.update(cx, |session, cx| session.suggest(&step.command, window, cx));
                 })
         });
+        let done = (!document.waiting.is_empty()).then(|| {
+            let (session, document) = (self.session.clone(), self.document.clone());
+            Button::new("done")
+                .flex_none()
+                .small()
+                .primary()
+                .label("Done")
+                .tooltip("Saves and closes the file. The program that opened it waits for that.")
+                .on_click(move |_, window, cx| {
+                    session.update(cx, |session, cx| session.finish(document.clone(), window, cx));
+                })
+        });
         let theme = cx.theme();
         div()
             .size_full()
@@ -212,7 +224,8 @@ impl RenderOnce for EditorPane {
                     .child(div().id("documents").flex_1().min_w_0().flex().gap_1().overflow_x_scroll().children(tabs))
                     .children(read)
                     .children(show_changes)
-                    .children(next_step),
+                    .children(next_step)
+                    .children(done),
             )
             .child(div().flex_1().min_h_0().child(content))
             .child(

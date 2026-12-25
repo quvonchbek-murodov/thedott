@@ -6,9 +6,11 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::services::app_requests::{self, AppRequest};
 use thedott_core::services::code_changes;
 use thedott_core::services::command_history::is_private;
-use thedott_core::services::lent_server::{self, Question, QuestionEvent};
+use thedott_core::services::file_to_edit::FileToEdit;
+use thedott_core::services::lent_server::Question;
 use thedott_core::services::program_keeper::{self, Keeper};
 use thedott_core::services::timeline;
 use url::Url;
@@ -71,7 +73,7 @@ pub fn run() {
         open_folders(opened, cx);
         follow_global_shortcut(cx);
         follow_quit_requests(cx);
-        follow_questions(cx);
+        follow_requests(cx);
         cx.on_system_notification_response(|response, cx| show_terminal(response.tag, cx));
         cx.activate(true);
     });
@@ -178,32 +180,58 @@ fn question_tag(number: u64) -> String {
     format!("question-{number}")
 }
 
-/// Collects what agents want to run on servers, for the windows to show.
-fn follow_questions(cx: &mut App) {
-    let (sender, mut events) = unbounded();
-    lent_server::listen(move |event| {
+/// Collects what agents want to run on servers, for the windows to show, and opens files that programs want edited.
+fn follow_requests(cx: &mut App) {
+    let (sender, mut requests) = unbounded();
+    app_requests::listen(move |request| {
         // Fails only while the app quits.
-        let _ = sender.unbounded_send(event);
+        let _ = sender.unbounded_send(request);
     });
     let questions = cx.global::<Windows>().stores.questions.clone();
     cx.spawn(async move |cx| {
-        while let Some(event) = events.next().await {
-            cx.update(|cx| {
-                match &event {
-                    QuestionEvent::Asked(question) => announce(question, cx),
-                    QuestionEvent::Gone(number) => cx.dismiss_system_notification(&question_tag(*number)).detach(),
+        while let Some(request) = requests.next().await {
+            cx.update(|cx| match request {
+                AppRequest::Question(question) => {
+                    announce(&question, cx);
+                    questions.update(cx, |questions, cx| {
+                        questions.0.push(question);
+                        cx.notify();
+                    });
                 }
-                questions.update(cx, |questions, cx| {
-                    match event {
-                        QuestionEvent::Asked(question) => questions.0.push(question),
-                        QuestionEvent::Gone(number) => questions.0.retain(|question| question.number != number),
+                AppRequest::File(file) => edit(file, cx),
+                AppRequest::Gone(number) => {
+                    cx.dismiss_system_notification(&question_tag(number)).detach();
+                    questions.update(cx, |questions, cx| {
+                        questions.0.retain(|question| question.number != number);
+                        cx.notify();
+                    });
+                    for (session, _) in sessions(cx) {
+                        session.update(cx, |session, cx| session.forget_waiting(number, cx));
                     }
-                    cx.notify();
-                });
+                }
             });
         }
     })
     .detach();
+}
+
+/// Opens a file beside the terminal of the program that wants it edited. If there is none, the program is told so.
+fn edit(file: FileToEdit, cx: &mut App) {
+    let asking = sessions(cx).into_iter().find(|(session, _)| session.read(cx).terminal.read(cx).knows(&file.terminal));
+    let Some((session, window)) = asking else { return };
+    // Fails only if the window has closed.
+    let _ = window.update(cx, |_, window, cx| session.update(cx, |session, cx| session.edit(file, window, cx)));
+}
+
+/// All terminals, with their windows.
+fn sessions(cx: &App) -> Vec<(Entity<Session>, AnyWindowHandle)> {
+    let open = cx.global::<Windows>().open.iter();
+    let open = open.filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?)));
+    open.flat_map(|(window, workspace)| {
+        let sessions = workspace.read(cx).sessions().to_vec();
+        sessions.into_iter().map(move |session| (session, window))
+    })
+    .collect()
 }
 
 /// Shows the app when the user presses the keys they chose for that, or hides it if it is in front already.
@@ -486,7 +514,7 @@ fn quit(cx: &mut App) {
             save_windows(open.into_iter().map(|(_, saved)| saved).collect(), cx);
             cx.global_mut::<Windows>().is_quitting = true;
             quit_request::allow();
-            note_ended(&windows, cx);
+            note_ended(cx);
             cx.quit();
         });
     })
@@ -494,10 +522,8 @@ fn quit(cx: &mut App) {
 }
 
 /// Writes down which commands end with the app.
-fn note_ended(windows: &[OpenWindow], cx: &mut App) {
-    let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
-    let sessions: Vec<_> = workspaces.flat_map(|workspace| workspace.read(cx).sessions().to_vec()).collect();
-    for session in sessions {
+fn note_ended(cx: &mut App) {
+    for (session, _) in sessions(cx) {
         if let Some(done) = session.update(cx, |session, cx| session.cut_off(cx)) {
             // Like the history, this is worth no message if it fails.
             let _ = timeline::add(done);

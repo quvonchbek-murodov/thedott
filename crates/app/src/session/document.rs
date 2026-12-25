@@ -8,6 +8,7 @@ use gpui_kit::*;
 use thedott_core::models::FileInfo;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::config_syntax::{self, SyntaxProblem};
+use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::service_settings::{self, NextStep};
 use thedott_core::services::{FileError, FileService, runbook, unsaved_changes};
 
@@ -31,6 +32,8 @@ pub struct Document {
     pub picture: Option<Arc<Image>>,
     /// How the program that this file belongs to can be told of the saved version.
     pub next_step: Option<NextStep>,
+    /// Programs that go on when the file is closed.
+    pub waiting: Vec<FileToEdit>,
     /// What a save would change, shown instead of the editor.
     pub changes: Option<Entity<EditorState>>,
     /// Shown instead of the editor.
@@ -96,7 +99,7 @@ impl Document {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language)
-                .soft_wrap(false)
+                .soft_wrap(language == "markdown")
                 .cursor_surrounding_lines(Some(LINES_AROUND))
                 .default_value(text.clone())
         });
@@ -118,6 +121,7 @@ impl Document {
                 language_name,
                 picture,
                 next_step: None,
+                waiting: Vec::new(),
                 changes: None,
                 reading: None,
                 checking: None,

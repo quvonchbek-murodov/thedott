@@ -16,6 +16,7 @@ they changed, and keeps your servers and their files in the same window.
 - Let an agent on your Mac look around on a server, or change something there only after you have allowed the command.
 - Run a check such as `make test` whenever an agent has changed something.
 - Search and resume past conversations, and read a recap of what happened while you were away.
+- Write long prompts and commit messages in the app's editor, whenever a program asks for `$EDITOR`.
 - Quit or update the app while agents and connections go on, and find everything as you left it.
 
 **Servers**

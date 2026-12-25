@@ -330,6 +330,7 @@ impl DockerPane {
         let (refreshed, session) = (self.monitor.clone(), self.session.clone());
         let help =
             problem.command.clone().map(|command| {
+                let command = session.read(cx).for_user(command);
                 Button::new("help-docker").small().label("Put at the prompt").tooltip(command.clone()).on_click(
                     move |_, window, cx| session.update(cx, |session, cx| session.suggest(&command, window, cx)),
                 )

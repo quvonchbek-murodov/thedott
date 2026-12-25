@@ -8,6 +8,7 @@ use gpui_kit::*;
 use thedott_core::services::CommandHistory;
 
 use crate::actions::{BiggerText, SmallerText};
+use crate::global_shortcut::GlobalShortcut;
 use crate::login_item::LoginItem;
 use crate::settings::{Appearance, Settings};
 use crate::ui::{self, icon_button};
@@ -93,6 +94,26 @@ impl SettingsView {
         })
     }
 
+    fn global_shortcut(cx: &App) -> impl IntoElement + use<> {
+        let current = Settings::get(cx).global_shortcut;
+        Button::new("global-shortcut").small().outline().label(current.label()).dropdown_caret(true).dropdown_menu(
+            move |menu, _, _| {
+                GlobalShortcut::ALL.into_iter().fold(menu, |menu, shortcut| {
+                    let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if shortcut.apply() {
+                            Settings::update(cx, |settings| settings.global_shortcut = shortcut);
+                        } else {
+                            current.apply();
+                            let detail = "Another app may use it. Choose a different one.";
+                            prompt::show_error("The shortcut couldn’t be used", detail, window, cx);
+                        }
+                    };
+                    menu.item(PopupMenuItem::new(shortcut.label()).checked(shortcut == current).on_click(choose))
+                })
+            },
+        )
+    }
+
     fn scrollback(cx: &App) -> impl IntoElement + use<> {
         let current = Settings::get(cx).scrollback;
         let label = |lines: usize| if lines < 1000 { lines.to_string() } else { format!("{},000", lines / 1000) };
@@ -170,6 +191,12 @@ impl Render for SettingsView {
                     cx,
                 )
             }))
+            .child(Self::setting(
+                "Show from any app",
+                "Keys that bring thedott.dev to the front, and hide it again. They stop working in other apps.",
+                Self::global_shortcut(cx),
+                cx,
+            ))
             .child(Self::setting("Appearance", "Follows your Mac, or stays light or dark.", Self::appearance(cx), cx))
             .child(Self::setting("Font", "For the terminal and the editor.", self.font(cx), cx))
             .child(Self::setting("Text size", "For the terminal and the editor.", text_size, cx))

@@ -233,6 +233,15 @@ impl Session {
         .detach();
     }
 
+    /// The command as the user of the shell needs it. `root` may do everything, and small servers have no `sudo`.
+    pub fn for_user(&self, command: String) -> String {
+        let is_root = self.host().is_some_and(|host| host.user == "root");
+        match command.strip_prefix("sudo ") {
+            Some(rest) if is_root => rest.into(),
+            _ => command,
+        }
+    }
+
     /// Puts a command at the prompt for the user to check and run.
     pub fn suggest(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_at_prompt(cx) {

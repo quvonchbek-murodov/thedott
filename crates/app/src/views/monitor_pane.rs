@@ -130,7 +130,7 @@ impl MonitorPane {
                 .child(div().flex_1().min_w_0().truncate().child(process.name().to_string()))
                 .child(number(format!("{:.1}%", process.processor_use)))
                 .child(number(size(process.memory)))
-                .child(self.command_button("End", ("end", process.id as usize), command))
+                .child(self.command_button("End", ("end", process.id as usize), command, cx))
         });
         section("Processes", Some(ui::segments(order.into(), cx).into_any_element()), cx).children(rows)
     }
@@ -180,7 +180,8 @@ impl MonitorPane {
                     .when(is_left_over, |state| state.text_color(theme::host_color(HostColor::Orange, cx)));
                 Some(state)
             });
-            let stop = server.map(|server| self.command_button("Stop", ("stop-port", index), server.stop_command()));
+            let stop =
+                server.map(|server| self.command_button("Stop", ("stop-port", index), server.stop_command(), cx));
             row(("port", index), detail.unwrap_or_else(|| label.into()), cx)
                 .child(div().w(px(48.0)).flex_none().child(number.to_string()))
                 .child(div().flex_1().min_w(PORT_NAME_WIDTH).truncate().child(name))
@@ -204,13 +205,11 @@ impl MonitorPane {
                     .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
                     .child(div().flex_1().min_w(CONTAINER_NAME_WIDTH).truncate().child(container.name.clone()))
                     .child(small(container.status.clone(), cx).flex_shrink(1.0).min_w_0().truncate())
-                    .child(self.command_button("Log", ("container-log", index), container.log_command()))
-                    .children(
-                        container.is_up().then(|| {
-                            self.command_button("Shell", ("container-shell", index), container.shell_command())
-                        }),
-                    )
-                    .child(self.command_button(start, ("container-start", index), start_command))
+                    .child(self.command_button("Log", ("container-log", index), container.log_command(), cx))
+                    .children(container.is_up().then(|| {
+                        self.command_button("Shell", ("container-shell", index), container.shell_command(), cx)
+                    }))
+                    .child(self.command_button(start, ("container-start", index), start_command, cx))
                     .children((container.state() == ContainerState::Failing).then(|| {
                         self.send_button(("container-send", index), BrokenProgram::Container(container.clone()))
                     }))
@@ -237,7 +236,7 @@ impl MonitorPane {
             row(("tmux", index), session.name.clone(), cx)
                 .child(div().flex_1().min_w_0().truncate().child(session.name.clone()))
                 .child(small(detail, cx))
-                .child(self.command_button("Attach", ("tmux-attach", index), session.attach_command()))
+                .child(self.command_button("Attach", ("tmux-attach", index), session.attach_command(), cx))
         });
         let is_cut = sessions.len() > MAX_TMUX_SESSIONS;
         let note = is_cut.then(|| small(format!("{MAX_TMUX_SESSIONS} of {}", sessions.len()), cx).into_any_element());
@@ -249,7 +248,7 @@ impl MonitorPane {
             row(("unit", index), unit.clone(), cx)
                 .child(div().size_1p5().flex_none().rounded_full().bg(cx.theme().danger))
                 .child(div().flex_1().min_w_0().truncate().child(unit.clone()))
-                .children(self.unit_buttons(index, unit))
+                .children(self.unit_buttons(index, unit, cx))
                 .child(self.send_button(("unit-send", index), BrokenProgram::Unit(unit.clone())))
         });
         section("Failed services", None, cx).children(rows)
@@ -260,8 +259,9 @@ impl MonitorPane {
         let rows = findings.iter().enumerate().map(|(index, finding)| {
             let color = if finding.is_urgent { cx.theme().danger } else { theme::host_color(HostColor::Orange, cx) };
             let command = finding.command.clone();
-            finding_row(("finding", index), &finding.text, color, cx)
-                .children(command.map(|(label, command)| self.command_button(label, ("finding-show", index), command)))
+            finding_row(("finding", index), &finding.text, color, cx).children(
+                command.map(|(label, command)| self.command_button(label, ("finding-show", index), command, cx)),
+            )
         });
         let session = self.session.read(cx);
         let message = server_checks::message(session.host().map(SshHost::display_name), findings);
@@ -277,7 +277,7 @@ impl MonitorPane {
             let name = service.unit.trim_end_matches(".service").to_string();
             row(("service", index), format!("{}: {}", service.unit, service.description), cx)
                 .child(div().flex_1().min_w_0().truncate().child(name))
-                .children(self.unit_buttons(index, &service.unit))
+                .children(self.unit_buttons(index, &service.unit, cx))
         });
         let is_cut = services.len() > MAX_SERVICES;
         let note = is_cut.then(|| small(format!("{MAX_SERVICES} of {}", services.len()), cx).into_any_element());
@@ -293,7 +293,7 @@ impl MonitorPane {
             row(("timer", index), format!("Starts {}", timer.unit), cx)
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(small(format!("{last}, {next}"), cx))
-                .children(self.timer_buttons(index, &timer.unit))
+                .children(self.timer_buttons(index, &timer.unit, cx))
         });
         section("Timers", None, cx).children(rows)
     }
@@ -305,24 +305,24 @@ impl MonitorPane {
             row(("cron", index), format!("{user}{}", job.command), cx)
                 .child(div().flex_1().min_w_0().truncate().child(job.command.clone()))
                 .child(small(job.schedule.clone(), cx))
-                .children(run.map(|command| self.command_button("Run now", ("cron-run", index), command)))
+                .children(run.map(|command| self.command_button("Run now", ("cron-run", index), command, cx)))
         });
         let is_cut = jobs.len() > MAX_CRON_JOBS;
         let note = is_cut.then(|| small(format!("{MAX_CRON_JOBS} of {}", jobs.len()), cx).into_any_element());
         section("Cron jobs", note, cx).children(rows)
     }
 
-    fn timer_buttons(&self, index: usize, unit: &str) -> [Button; 2] {
+    fn timer_buttons(&self, index: usize, unit: &str, cx: &App) -> [Button; 2] {
         [
-            self.command_button("Log", ("timer-log", index), overview::log_command(unit)),
-            self.command_button("Run now", ("timer-run", index), overview::start_command(unit)),
+            self.command_button("Log", ("timer-log", index), overview::log_command(unit), cx),
+            self.command_button("Run now", ("timer-run", index), overview::start_command(unit), cx),
         ]
     }
 
-    fn unit_buttons(&self, index: usize, unit: &str) -> [Button; 2] {
+    fn unit_buttons(&self, index: usize, unit: &str, cx: &App) -> [Button; 2] {
         [
-            self.command_button("Log", ("unit-log", index), overview::log_command(unit)),
-            self.command_button("Restart", ("unit-restart", index), overview::restart_command(unit)),
+            self.command_button("Log", ("unit-log", index), overview::log_command(unit), cx),
+            self.command_button("Restart", ("unit-restart", index), overview::restart_command(unit), cx),
         ]
     }
 
@@ -351,8 +351,9 @@ impl MonitorPane {
         })
     }
 
-    fn command_button(&self, label: &'static str, id: (&'static str, usize), command: String) -> Button {
+    fn command_button(&self, label: &'static str, id: (&'static str, usize), command: String, cx: &App) -> Button {
         let session = self.session.clone();
+        let command = session.read(cx).for_user(command);
         action(label, id).tooltip(format!("Puts “{command}” at the prompt")).on_click(move |_, window, cx| {
             session.update(cx, |session, cx| session.suggest(&command, window, cx));
         })

@@ -6,6 +6,8 @@ use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 use thedott_core::services::app_paths;
 
+use crate::global_shortcut::GlobalShortcut;
+
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 9.0..=32.0;
 pub const DEFAULT_AGENT: &str = "claude";
 const MAX_SCROLLBACK: usize = 100_000;
@@ -36,6 +38,8 @@ pub struct Settings {
     pub stays_awake: bool,
     /// Lets each Claude Code tell how much of its plan is used, for which it loads a plugin from this app.
     pub shows_claude_limits: bool,
+    /// Shows the app from any other one.
+    pub global_shortcut: GlobalShortcut,
     /// Starts a coding agent.
     pub agent_command: String,
     /// Starts the agent that looks at the work of another one, or goes on with it.
@@ -78,6 +82,7 @@ impl Default for Settings {
             notifies: true,
             stays_awake: true,
             shows_claude_limits: false,
+            global_shortcut: GlobalShortcut::Off,
             agent_command: DEFAULT_AGENT.into(),
             reviewer_command: DEFAULT_AGENT.into(),
             setup_commands: BTreeMap::new(),

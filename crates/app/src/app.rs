@@ -14,7 +14,7 @@ use crate::saved_state::{self, SavedWindow};
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::views::{Workspace, palette};
-use crate::{actions, menus, prompt, terminal, theme};
+use crate::{actions, global_shortcut, menus, prompt, terminal, theme};
 
 /// Every open window, and what they share.
 struct Windows {
@@ -59,6 +59,7 @@ pub fn run() {
         keep_saved(cx);
         remove_old_copies(cx);
         open_folders(opened, cx);
+        follow_global_shortcut(cx);
         cx.on_system_notification_response(|response, cx| show_terminal(response.tag, cx));
         cx.activate(true);
     });
@@ -112,6 +113,32 @@ fn open_folder(path: &str, cx: &mut App) -> bool {
     });
     cx.activate(true);
     shown.unwrap_or(false)
+}
+
+/// Shows the app when the user presses the keys they chose for that, or hides it if it is in front already.
+fn follow_global_shortcut(cx: &mut App) {
+    let mut presses = global_shortcut::presses();
+    // Whoever chose the keys sees in the settings if they don’t work.
+    Settings::get(cx).global_shortcut.apply();
+    cx.spawn(async move |cx| {
+        while presses.next().await.is_some() {
+            cx.update(|cx| {
+                if cx.active_window().is_some() {
+                    return cx.hide();
+                }
+                if cx.windows().is_empty() {
+                    open_saved_windows(cx);
+                } else if cx.window_stack().is_some_and(|windows| windows.is_empty())
+                    && let Some(window) = cx.windows().first()
+                {
+                    // All are minimized. Fails only if the window has closed.
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                }
+                cx.activate(true);
+            });
+        }
+    })
+    .detach();
 }
 
 /// Shows the terminal that a notification is about.

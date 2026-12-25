@@ -1,5 +1,6 @@
 mod actions;
 mod app;
+mod global_shortcut;
 mod login_item;
 mod menus;
 mod prompt;

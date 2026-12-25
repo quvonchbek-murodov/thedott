@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::Workspace;
 use crate::prompt;
-use crate::session::Session;
+use crate::session::{Session, SessionKind};
 use crate::settings::Settings;
 use crate::ui::{self, card};
 use crate::views::cluster_pane::ClusterPane;
@@ -170,6 +170,25 @@ impl Workspace {
             self.pairs.push([active, self.sessions[index].clone()]);
         }
         self.show(index, window, cx);
+    }
+
+    /// Puts a command at a prompt on this Mac.
+    pub(super) fn propose_on_this_mac(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let is_free = |session: &Entity<Session>| {
+            let session = session.read(cx);
+            session.is_on_this_mac() && session.is_at_prompt(cx)
+        };
+        let active = self.session().filter(|session| is_free(session)).map(|_| self.active);
+        match active.or_else(|| self.sessions.iter().rposition(is_free)) {
+            Some(index) => {
+                self.show(index, window, cx);
+                self.sessions[index].clone().update(cx, |session, cx| session.suggest(&command, window, cx));
+            }
+            None => {
+                self.open(SessionKind::Local, window, cx);
+                self.sessions[self.active].update(cx, |session, _| session.propose_at_start(command));
+            }
+        }
     }
 
     /// Shows a terminal beside the one in front.

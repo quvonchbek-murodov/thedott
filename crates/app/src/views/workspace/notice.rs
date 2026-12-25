@@ -1,11 +1,16 @@
+use std::fs;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::SshHost;
+use thedott_core::services::app_paths;
+use thedott_core::services::login_problems::{Fix, LoginProblem};
 
 use super::Workspace;
+use crate::prompt;
 use crate::session::{RECONNECT_ATTEMPTS, Session, SessionStatus, SharedCodexNotice};
 use crate::theme;
 
@@ -61,8 +66,12 @@ impl Workspace {
                 );
             }
             SessionStatus::Ended => {
+                let problem = session.login_problem();
+                let text = problem.map_or_else(|| "Session ended".into(), |problem| problem.text.clone());
+                let fix = problem.and_then(|problem| self.fix_button(&entity, problem, cx));
                 return Some(
-                    notice(IconName::Unplug, "Session ended".into())
+                    notice(IconName::Unplug, text)
+                        .children(fix)
                         .child(
                             Button::new("close-ended").small().ghost().label("Close").on_click(
                                 cx.listener(move |this, _, window, cx| this.close(entity.clone(), window, cx)),
@@ -79,6 +88,17 @@ impl Workspace {
                 );
             }
             _ => {}
+        }
+        if let Some(problem) = session.login_problem() {
+            let dismissed = entity.clone();
+            let dismiss = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                dismissed.update(cx, |session, cx| session.dismiss_login_problem(cx));
+            };
+            return Some(
+                notice(IconName::Unplug, problem.text.clone())
+                    .child(Button::new("dismiss-login-problem").small().ghost().label("Dismiss").on_click(dismiss))
+                    .children(self.fix_button(&entity, problem, cx)),
+            );
         }
         if let Some(shared) = session.shared_codex_notice() {
             let dismissed = entity.clone();
@@ -148,5 +168,34 @@ impl Workspace {
                     },
                 ))),
         )
+    }
+
+    /// Helps with a login that has failed.
+    fn fix_button(&self, session: &Entity<Session>, problem: &LoginProblem, cx: &Context<Self>) -> Option<Button> {
+        let button = |label: &'static str| Button::new("fix-login").small().ghost().label(label);
+        Some(match problem.fix.clone()? {
+            Fix::Command { label, command } => {
+                button(label).tooltip(format!("Puts “{command}” at a prompt on this Mac")).on_click(
+                    cx.listener(move |this, _, window, cx| this.propose_on_this_mac(command.clone(), window, cx)),
+                )
+            }
+            Fix::EditHost => {
+                // What was typed is easier to change at the prompt.
+                let host = session.read(cx).intended_host()?.clone();
+                button("Edit host…")
+                    .on_click(cx.listener(move |this, _, window, cx| this.edit_host(host.clone(), window, cx)))
+            }
+            Fix::CopyKey(file) => {
+                let tooltip = format!("Copies {}. It isn’t secret.", app_paths::abbreviate_home(&file));
+                button("Copy public key").tooltip(tooltip).on_click(move |_, window, cx| {
+                    match fs::read_to_string(&file) {
+                        Ok(key) => cx.write_to_clipboard(ClipboardItem::new_string(key.trim_end().into())),
+                        Err(error) => {
+                            prompt::show_error("The key couldn’t be read", &error.to_string(), window, cx);
+                        }
+                    }
+                })
+            }
+        })
     }
 }

@@ -36,6 +36,7 @@ use thedott_core::models::{Bookmark, HostColor, SshHost};
 use thedott_core::services::agent_sessions::limits::Limit;
 use thedott_core::services::file_comparison::Computer;
 use thedott_core::services::git_branch::Checkout;
+use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
     FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, secrets,
@@ -152,6 +153,8 @@ pub struct Session {
     /// How often the lost connection has been tried again.
     attempts: usize,
     retrying: Option<Task<()>>,
+    login_problem: Option<LoginProblem>,
+    explaining: Option<Task<()>>,
     /// Checks now and then that the server still answers.
     watching: Option<Task<()>>,
     is_silent: bool,
@@ -249,6 +252,8 @@ impl Session {
             lost_directory: None,
             attempts: 0,
             retrying: None,
+            login_problem: None,
+            explaining: None,
             watching: None,
             is_silent: false,
             connected_since: None,
@@ -399,6 +404,15 @@ impl Session {
         saved.iter().find(|saved| saved.id == host.id || saved.is_same_target(host))
     }
 
+    /// Takes over what the user has changed about the host, for the next login.
+    pub fn refresh_host(&mut self, cx: &App) {
+        if let SessionKind::Ssh(host) = &mut self.kind
+            && let Some(saved) = self.stores.hosts.read(cx).hosts().iter().find(|saved| saved.id == host.id)
+        {
+            *host = saved.clone();
+        }
+    }
+
     /// A bookmark for a folder where this terminal is.
     pub fn bookmark(&self, path: String) -> Bookmark {
         Bookmark { host: self.host().cloned(), path }
@@ -506,6 +520,14 @@ impl Session {
         self.active_document.as_ref()
     }
 
+    /// The server that it was opened for, also while there is no connection.
+    pub fn intended_host(&self) -> Option<&SshHost> {
+        match &self.kind {
+            SessionKind::Local => None,
+            SessionKind::Ssh(host) => Some(host),
+        }
+    }
+
     pub fn suggested_host(&self) -> Option<&SshHost> {
         self.suggested_host.as_ref()
     }
@@ -555,6 +577,7 @@ impl Session {
             return self.resume(place, window, cx);
         }
         self.retrying = None;
+        self.dismiss_login_problem(cx);
         self.status = SessionStatus::Connecting;
         self.files_error = None;
         if let Err(error) = self.launch(window, cx) {

@@ -204,13 +204,18 @@ impl TerminalView {
         (!text.is_empty()).then(|| text.into())
     }
 
-    /// Whether the last thing on screen is that `ssh` got no answer from the server, so that it didn’t try to log in.
-    pub fn shows_unreachable(&self) -> bool {
-        let Some(emulator) = &self.emulator else { return false };
+    /// About as many lines as fit on the screen, from the end of the output.
+    pub fn end_of_output(&self) -> String {
+        let Some(emulator) = &self.emulator else { return String::new() };
         let term = emulator.term.lock();
         let bottom = term.bottommost_line();
         let top = (bottom - term.screen_lines()).max(term.topmost_line());
-        let text = term.bounds_to_string(GridPoint::new(top, Column(0)), GridPoint::new(bottom, term.last_column()));
+        term.bounds_to_string(GridPoint::new(top, Column(0)), GridPoint::new(bottom, term.last_column()))
+    }
+
+    /// Whether the last thing on screen is that `ssh` got no answer from the server, so that it didn’t try to log in.
+    pub fn shows_unreachable(&self) -> bool {
+        let text = self.end_of_output();
         // With a jump host, a second `ssh` adds this.
         let mut lines = text
             .lines()

@@ -42,6 +42,7 @@ mod keep_awake;
 pub mod kubectl;
 pub mod lent_server;
 pub mod log_lines;
+pub mod login_problems;
 mod migration_hints;
 pub mod old_versions;
 pub mod open_requests;

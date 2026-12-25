@@ -112,7 +112,7 @@ impl TerminalView {
         } else if modifiers.shift {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         } else if self.is_at_prompt() {
-            self.paste_text(&as_word(&text), cx);
+            self.paste_text(&shell_integration::word(&text), cx);
         } else {
             self.paste_text(&text, cx);
         }
@@ -176,15 +176,6 @@ impl TerminalView {
 
 fn label_starts_with(labels: &HashMap<String, String>, pick: &Pick, typed: &str) -> bool {
     labels.get(&pick.text).is_some_and(|label| label.starts_with(typed))
-}
-
-/// Text for the prompt of a shell, in quotes only if it needs them.
-fn as_word(text: &str) -> String {
-    let is_plain = |c: char| c.is_alphanumeric() || "/._-:@+%,".contains(c);
-    match text.strip_prefix("~/").unwrap_or(text).chars().all(is_plain) {
-        true => text.into(),
-        false => shell_integration::quoted(text),
-    }
 }
 
 /// What can be picked on the visible part of the screen, the lowest first, and each text only once.

@@ -209,7 +209,10 @@ impl SshConnection {
     }
 
     fn host_arguments(&self) -> Vec<String> {
-        let host = &self.host;
+        Self::arguments_for(&self.host)
+    }
+
+    pub(crate) fn arguments_for(host: &SshHost) -> Vec<String> {
         let mut arguments = Vec::new();
         if let Some(port) = host.port {
             arguments.extend(["-p".into(), port.to_string()]);

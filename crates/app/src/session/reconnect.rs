@@ -3,8 +3,12 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use gpui_kit::*;
+use thedott_core::models::SshHost;
+use thedott_core::services::login_problems::{self, LoginProblem};
+use thedott_core::services::ssh_command_parser;
 
 use super::{Session, SessionEvent, SessionKind, SessionStatus};
+use crate::terminal::FinishedCommand;
 
 /// How `ssh` ends when the connection itself failed, rather than the last command.
 const CONNECTION_FAILED: u32 = 255;
@@ -50,6 +54,11 @@ impl Session {
             && (was_connected || self.attempts > 0);
         let Some(connection) = connection.filter(|_| may_be_lost) else {
             self.attempts = 0;
+            if let SessionKind::Ssh(host) = self.kind.clone()
+                && exit_status == CONNECTION_FAILED
+            {
+                self.explain_login(host, cx);
+            }
             return;
         };
         // The last command on the server may have ended like this too. Then the login is still there.
@@ -101,7 +110,54 @@ impl Session {
         self.retrying = None;
         self.attempts = 0;
         self.status = SessionStatus::Ended;
+        if let SessionKind::Ssh(host) = self.kind.clone() {
+            self.explain_login(host, cx);
+        }
         cx.notify();
+    }
+
+    /// Why the last login failed, if that is known.
+    pub fn login_problem(&self) -> Option<&LoginProblem> {
+        self.login_problem.as_ref()
+    }
+
+    pub fn dismiss_login_problem(&mut self, cx: &mut Context<Self>) {
+        self.explaining = None;
+        self.login_problem = None;
+        cx.notify();
+    }
+
+    /// Finds out why `ssh` has failed.
+    fn explain_login(&mut self, host: SshHost, cx: &mut Context<Self>) {
+        let terminal = self.terminal.downgrade();
+        let is_typed = matches!(self.kind, SessionKind::Local);
+        self.explaining = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LAST_WORDS).await;
+            let output = terminal.read_with(cx, |terminal, _| match terminal.last_command() {
+                // Of an `ssh` that was typed. Below it is the next prompt.
+                Some(prompt) if is_typed => terminal.output(prompt).unwrap_or_default(),
+                _ => terminal.end_of_output(),
+            });
+            let Ok(output) = output else { return };
+            let explaining = cx.background_spawn(async move { login_problems::explain(&output, &host) });
+            let problem = explaining.await;
+            // Fails only if the terminal has closed.
+            let _ = this.update(cx, |this, cx| {
+                this.login_problem = problem;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Looks at an `ssh` that the user has typed.
+    pub(super) fn typed_login_ended(&mut self, finished: &FinishedCommand, cx: &mut Context<Self>) {
+        let has_failed = finished.exit_status == Some(CONNECTION_FAILED.cast_signed());
+        // On a server, the user’s own settings say nothing about it.
+        let is_here = matches!(self.kind, SessionKind::Local) && self.connection().is_none();
+        let host = (has_failed && is_here).then(|| ssh_command_parser::host(&finished.command)).flatten();
+        if let Some(host) = host.filter(|host| host.other_options.is_empty()) {
+            self.explain_login(host, cx);
+        }
     }
 
     /// Whether the server has stopped answering. `ssh` itself only gives up much later.

@@ -197,6 +197,7 @@ impl Workspace {
 
     /// Starts a terminal. Of several on the same server only one logs in, and the others then use its login.
     fn connect(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        session.update(cx, |session, cx| session.refresh_host(cx));
         let Some(host) = session.read(cx).host().cloned() else {
             return session.update(cx, |session, cx| session.start(window, cx));
         };

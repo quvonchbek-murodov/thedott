@@ -124,6 +124,13 @@ pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
+/// Text as one word for the prompt, in quotes only if it needs them, because the user reads it there.
+pub fn word(text: &str) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "/._-:@+%,".contains(c);
+    let is_word = !text.is_empty() && text.strip_prefix("~/").unwrap_or(text).chars().all(is_plain);
+    if is_word { text.into() } else { quoted(text) }
+}
+
 /// The command that starts a tracked login shell on a server. Encoded so that any login shell can pass it on.
 pub(crate) fn remote_command(directory: Option<&str>) -> String {
     let start = directory.map(|path| format!("{} 2>/dev/null\n", go_to(path))).unwrap_or_default();

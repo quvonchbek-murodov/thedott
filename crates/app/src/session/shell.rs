@@ -40,6 +40,7 @@ impl Session {
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
                 self.docker_command_finished(&finished.command, cx);
+                self.typed_login_ended(finished, cx);
                 if coding_agents::agent_in(&finished.command).is_some() {
                     // What is left was meant for this agent, and not for the one that is started next.
                     self.pause_queue();
@@ -117,6 +118,7 @@ impl Session {
                 self.update_context(cx);
             }
             ShellEvent::Execute { command, is_exact } => {
+                self.dismiss_login_problem(cx);
                 self.waiting_command = None;
                 self.offered_tmux = None;
                 // Agents that don’t report their status are followed from here.

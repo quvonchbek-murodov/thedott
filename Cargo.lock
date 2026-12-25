@@ -6732,7 +6732,7 @@ dependencies = [
 
 [[package]]
 name = "thedott"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6751,7 +6751,7 @@ dependencies = [
 
 [[package]]
 name = "thedott-core"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "base64 0.22.1",
  "flate2",

@@ -25,7 +25,7 @@ impl GlobalShortcut {
             Self::Off => "Off",
             Self::OptionSpace => "⌥Space",
             Self::ShiftOptionSpace => "⇧⌥Space",
-            Self::ControlBacktick => "⌃`",
+            Self::ControlBacktick => "⌃` (backtick)",
         }
     }
 

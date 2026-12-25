@@ -1,6 +1,7 @@
 use crate::services::plain_text::without_disguises;
 use crate::services::program_status::{self, StatusReport};
 use crate::services::shell_integration::report_key;
+use crate::services::terminal_pictures;
 
 /// What the shell reports through its integration script.
 ///
@@ -54,6 +55,8 @@ pub enum Piece {
     Notification(String),
     /// A program asks about the dark and the light look.
     Appearance(AppearanceRequest),
+    /// About pictures, for a `PictureReader`.
+    Picture(String),
     /// A program asks which terminal this is.
     Name,
     /// A program has put the terminal back to how it started. The output before this holds the request.
@@ -106,11 +109,15 @@ impl ShellScanner {
     pub fn scan(&mut self, bytes: &[u8]) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut output = Vec::with_capacity(bytes.len());
-        for &byte in bytes {
-            if self.held.is_empty() && byte != START[0] {
-                output.push(byte);
-                continue;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if self.held.is_empty() {
+                let text = rest.iter().position(|byte| *byte == START[0]).unwrap_or(rest.len());
+                output.extend_from_slice(&rest[..text]);
+                rest = &rest[text..];
             }
+            let Some((&byte, next)) = rest.split_first() else { break };
+            rest = next;
             self.held.push(byte);
             match self.state() {
                 State::Partial => {}
@@ -136,9 +143,12 @@ impl ShellScanner {
                     }
                 }
                 State::Complete(end) => {
-                    let report = String::from_utf8_lossy(&self.held[START.len()..end]).into_owned();
+                    let is_picture = terminal_pictures::REPORTS.iter().any(|it| self.held.starts_with(it.as_bytes()));
+                    let start = if is_picture { 1 } else { START.len() };
+                    let report = String::from_utf8_lossy(&self.held[start..end]).into_owned();
                     self.held.clear();
-                    if let Some(piece) = parse(&report) {
+                    let piece = if is_picture { Some(Piece::Picture(report)) } else { parse(&report) };
+                    if let Some(piece) = piece {
                         if !output.is_empty() {
                             pieces.push(Piece::Output(std::mem::take(&mut output)));
                         }
@@ -155,14 +165,23 @@ impl ShellScanner {
 
     fn state(&self) -> State {
         let held = &self.held;
+        // Most sequences are about colors and the cursor, and there can be millions of them.
+        if held.starts_with(b"\x1b[") && held.get(2).is_some_and(|byte| !matches!(byte, b'?' | b'>')) {
+            return State::Other;
+        }
         if let Some((sequence, request)) = REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
             return if held.len() == sequence.len() { State::Request(request.clone()) } else { State::Partial };
         }
-        let is_ours = REPORTS.iter().any(|prefix| {
+        let begins = |prefix: &&str| {
             let shared = held.len().min(prefix.len());
             held[..shared] == prefix.as_bytes()[..shared]
-        });
-        if !is_ours || held.len() > LIMIT {
+        };
+        let limit = match () {
+            _ if terminal_pictures::REPORTS.iter().any(begins) => terminal_pictures::LIMIT,
+            _ if REPORTS.iter().any(begins) => LIMIT,
+            _ => return State::Other,
+        };
+        if held.len() > limit {
             return State::Other;
         }
         if held.ends_with(b"\x07") {

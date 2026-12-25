@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, PipeWriter, Write};
 use std::os::fd::OwnedFd;
 use std::panic::{self, AssertUnwindSafe};
@@ -22,9 +22,11 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use thedott_core::services::program_status::{SUPPORT_REPLY, StatusReport};
 use thedott_core::services::shell_events::{AppearanceRequest, Piece, ShellEvent, ShellScanner};
+use thedott_core::services::terminal_pictures::{PictureEvent, PictureReader};
 
 use super::drawing;
 use super::palette::{Palette, rgb_of};
+use super::pictures::Pictures;
 use super::pty::{Next, Pty};
 use super::unfinished::unfinished;
 
@@ -195,6 +197,8 @@ pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
 /// A program running in a terminal, and what it has drawn.
 pub struct Emulator {
     pub term: SharedTerm,
+    /// Locked after `term`.
+    pub pictures: Arc<Mutex<Pictures>>,
     outlets: Arc<Mutex<Outlets>>,
     input: Sender<Vec<u8>>,
     size: Arc<Mutex<GridSize>>,
@@ -270,6 +274,7 @@ impl Emulator {
             None => Self::screen(current, size, scrollback),
         };
 
+        let pictures = previous.as_ref().map(|previous| previous.pictures.clone()).unwrap_or_default();
         let wakeup_sent = Arc::new(AtomicBool::new(false));
         let output = OutputReader {
             term: term.clone(),
@@ -278,6 +283,9 @@ impl Emulator {
             wakeup_sent: wakeup_sent.clone(),
             processor: Processor::new(),
             scanner: ShellScanner::default(),
+            picture_reader: PictureReader::default(),
+            pictures: pictures.clone(),
+            size: size.clone(),
             prompt,
         };
         let reading = Some(output.start(pty.clone(), false)?);
@@ -289,7 +297,7 @@ impl Emulator {
             drop(events.unbounded_send(EmulatorEvent::Exited(status)));
         })?;
         write_in_background(pty.clone(), pending)?;
-        Ok(Self { term, outlets, input, size, pty, reading, has_exited, wakeup_sent })
+        Ok(Self { term, pictures, outlets, input, size, pty, reading, has_exited, wakeup_sent })
     }
 
     /// Goes on with a program that was kept running while the app was closed. `output` is what it has printed since.
@@ -315,6 +323,7 @@ impl Emulator {
         };
         let (term, outlets, size) = Self::screen(current, kept.size, scrollback);
         Processor::<StdSyncHandler>::new().advance(&mut *term.lock(), kept.drawing.as_bytes());
+        let pictures = Arc::<Mutex<Pictures>>::default();
         let wakeup_sent = Arc::new(AtomicBool::new(false));
         let mut reader = OutputReader {
             term: term.clone(),
@@ -323,6 +332,9 @@ impl Emulator {
             wakeup_sent: wakeup_sent.clone(),
             processor: Processor::new(),
             scanner: ShellScanner::default(),
+            picture_reader: PictureReader::default(),
+            pictures: pictures.clone(),
+            size: size.clone(),
             prompt: kept.prompt,
         };
         if !is_cut {
@@ -336,7 +348,7 @@ impl Emulator {
         if is_cut || is_full_screen {
             redraw(pty.clone(), size.clone())?;
         }
-        Ok(Self { term, outlets, input, size, pty, reading, has_exited: Arc::default(), wakeup_sent })
+        Ok(Self { term, pictures, outlets, input, size, pty, reading, has_exited: Arc::default(), wakeup_sent })
     }
 
     /// Stops reading from the program without ending it, so that it can be kept. `None` if it has ended.
@@ -449,6 +461,9 @@ fn redraw(pty: Arc<Pty>, size: Arc<Mutex<GridSize>>) -> io::Result<()> {
 
 struct OutputReader {
     term: SharedTerm,
+    pictures: Arc<Mutex<Pictures>>,
+    picture_reader: PictureReader,
+    size: Arc<Mutex<GridSize>>,
     outlets: Arc<Mutex<Outlets>>,
     events: UnboundedSender<EmulatorEvent>,
     wakeup_sent: Arc<AtomicBool>,
@@ -504,6 +519,10 @@ impl OutputReader {
 
     fn process(&mut self, bytes: &[u8]) {
         let pieces = self.scanner.scan(bytes);
+        // Unpacking takes a moment, during which the window has to be able to draw.
+        let reports =
+            pieces.iter().filter_map(|piece| if let Piece::Picture(report) = piece { Some(report) } else { None });
+        let mut pictures: VecDeque<_> = reports.map(|report| self.picture_reader.read(report)).collect();
         let mut term = self.term.lock();
         for piece in pieces {
             match piece {
@@ -528,6 +547,11 @@ impl OutputReader {
                 Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
                 Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
                 Piece::Appearance(request) => self.answer_appearance(request),
+                Piece::Picture(_) => {
+                    for event in pictures.pop_front().unwrap_or_default() {
+                        self.handle_picture(event, &mut term);
+                    }
+                }
                 Piece::Name => self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(NAME_REPLY),
                 Piece::Reset => {
                     self.answer_appearance(AppearanceRequest::Follow(false));
@@ -545,6 +569,14 @@ impl OutputReader {
         }
         drop(term);
         self.wake();
+    }
+
+    fn handle_picture(&self, event: PictureEvent, term: &mut Term<Listener>) {
+        let size = *self.size.lock().unwrap_or_else(PoisonError::into_inner);
+        let reply = self.pictures.lock().unwrap_or_else(PoisonError::into_inner).handle(event, term, size);
+        if let Some(reply) = reply {
+            self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(reply);
+        }
     }
 
     /// Sends the answers to what the output has asked.

@@ -6,6 +6,7 @@ mod find_bar;
 mod keys;
 mod links;
 mod palette;
+mod pictures;
 mod pty;
 mod unfinished;
 mod view;

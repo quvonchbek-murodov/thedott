@@ -16,6 +16,7 @@ gpui-kit = { version = "1", features = [
     "tree-sitter-svelte", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript",
     "tree-sitter-yaml",
 ] }
+image = { version = "0.25", default-features = false }
 libc = "0.2"
 objc2 = "0.6"
 objc2-service-management = "0.3"

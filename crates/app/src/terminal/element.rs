@@ -1,3 +1,4 @@
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use alacritty_terminal::Term;
@@ -12,6 +13,7 @@ use gpui_kit::*;
 use super::box_drawing;
 use super::emulator::{GridSize, Listener, prompt_at};
 use super::palette::{Palette, readable};
+use super::pictures::joined;
 use super::view::{CommandRecord, TerminalView};
 
 /// Space on the left for the marks beside each command.
@@ -127,6 +129,8 @@ impl Underline {
 pub struct Drawing {
     fills: Vec<PaintQuad>,
     boxes: Vec<(char, Bounds<Pixels>, Hsla)>,
+    /// What is visible of each picture, and where all of it would be.
+    pictures: Vec<(Bounds<Pixels>, Bounds<Pixels>, Arc<RenderImage>)>,
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     cursor: Vec<PaintQuad>,
     cursor_lines: Vec<(Point<Pixels>, ShapedLine)>,
@@ -223,6 +227,10 @@ impl Element for TerminalElement {
             for (character, bounds, color) in drawing.boxes.drain(..) {
                 box_drawing::paint(character, bounds, color, window);
             }
+            for (visible, area, picture) in drawing.pictures.drain(..) {
+                // One that can’t be drawn leaves its place empty.
+                let _ = window.paint_image(visible, area, Corners::default(), picture, 0, false);
+            }
             let row_height = drawing.row_height;
             // A glyph that can't be drawn leaves a gap; the rest of the screen is still useful.
             for (origin, line) in drawing.lines.drain(..) {
@@ -282,6 +290,8 @@ fn draw(
     let suggestion = is_focused.then(|| view.suggestion(cx)).flatten();
     let emulator = view.emulator.as_ref()?;
     let term = emulator.term.lock();
+    let pictures = emulator.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut slices = Vec::new();
     let content = term.renderable_content();
     let display_offset = content.display_offset;
     let mode = content.mode;
@@ -337,7 +347,9 @@ fn draw(
             }
         };
 
-        if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN) {
+        if pictures.covers(content_cell, at.column.0, origin, &mut slices)
+            || flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN)
+        {
             continue;
         }
         if !is_shape(content_cell.c) && !content_cell.c.is_whitespace() && !flags.contains(Flags::DIM) {
@@ -392,6 +404,8 @@ fn draw(
         }
     }
     drawing.fills.extend(fill_run.map(|(area, color)| fill(area, color)));
+    drawing.pictures = joined(slices, cell.height).iter().filter_map(|slice| pictures.drawing(slice, cell)).collect();
+    drop(pictures);
 
     let shape = |text: String, style: TextStyleKey, width: Option<Pixels>| {
         let run = TextRun {

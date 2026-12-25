@@ -74,6 +74,7 @@
 <h3>Find a tool</h3><p>The button with four squares at the top right lists everything the app can show for this terminal: changes, pull requests, worktrees, past conversations, the overview, Docker, the cluster and more. You find the same by name with <kbd>⌘P</kbd>.</p>
 <h3>Quit without stopping your programs</h3><p>If something is running when you quit, choose <b>Keep running</b>. Agents, commands and connections to servers go on in the background. When you open the app again, for example after an update, everything is there as you left it, with what was printed in the meantime. What the terminals show stays in memory and is never written to disk. Logging out or restarting your Mac stops the programs. If your Mac sleeps, they sleep too.</p>
 <h3>After a restart</h3><p>Your terminals open again in the folders they were in. If an agent was running, the command to continue is already typed. Press Return to run it. Agents that support it go on with the same conversation, others with the last one in the folder.</p>
+<h3>Pictures</h3><p>Programs can show pictures between the lines of the terminal, also over SSH: <code>kitten icat</code>, <code>imgcat</code>, the file manager yazi, and libraries that draw charts. Both common ways are understood, the one of kitty and the one of iTerm2. Pictures scroll with the text. After the app has restarted, their places are empty. They don’t work inside tmux.</p>
 <h3>Colors</h3><p>Programs choose colors without knowing whether your background is light or dark. Text that could hardly be read on its background is made lighter or darker. Faint text and text that a program hides stay as they are.</p>
 <h3>Keys and special letters</h3><p>Hold a key to repeat it. On Polish Pro, Latvian and Estonian keyboards, Option types the letters of the language. Other keys with Option go to the program. Programs that ask for it change between dark and light together with the app. If a program crashes or a connection breaks, the next prompt puts the screen and the cursor back in order.</p>
 </section>
@@ -169,6 +170,7 @@
 <h2>Pull requests and CI</h2>
 <p>Choose <b>Agent › Pull Request and CI…</b> to see the pull request of your branch, its checks and the review comments that are still open. It asks through <code>gh</code> for GitHub or <code>glab</code> for GitLab, with the login you have there. Nothing is asked until you open it.</p>
 <p>Open the log of a failed check to read how it ended, and send it to your agent. Review comments can be sent the same way. <b>Rerun failed jobs</b> puts the command at the prompt.</p>
+<h3>All your pull requests</h3><p>Choose <b>Agent › Your Pull Requests…</b> to see all your open pull requests on GitHub, in every repository, and those waiting for your review. Those that need you come first: failed checks, requested changes, merge conflicts, reviews, then what is ready to merge. Drafts come last. Press Return to open one in your browser. The list stays open for the next one. It asks through <code>gh</code>, with your own login, when you open it or click <b>Refresh</b>.</p>
 </section>
 
 <section id="hosts">
@@ -179,7 +181,6 @@
 <li><b>Start in</b> and <b>Run first</b> set the folder, and a command such as <code>tmux new -A -s main</code>.</li>
 <li><b>Track commands</b> makes the marks beside commands work. It changes no files on the server. Turn it off for routers and restricted shells.</li>
 <li><b>Color</b> is shown in the sidebar and in the title bar.</li></ul>
-<h3>All your pull requests</h3><p>Choose <b>Agent › Your Pull Requests…</b> to see all your open pull requests on GitHub, in every repository, and those waiting for your review. Those that need you come first: failed checks, requested changes, merge conflicts, reviews, then what is ready to merge. Drafts come last. Press Return to open one in your browser. The list stays open for the next one. It asks through <code>gh</code>, with your own login, when you open it or click <b>Refresh</b>.</p>
 <h3>When the connection is lost</h3><p>The app tries five times within about two minutes, and takes you back to the folder you were in. If the server can’t be reached at all, for example without network, it goes on each minute for about an hour. After that, or if the server refuses the login, click Reconnect. Programs that ran without tmux or screen have ended by then.</p>
 </section>
 

@@ -6738,6 +6738,7 @@ dependencies = [
  "anyhow",
  "futures",
  "gpui-kit",
+ "image",
  "libc",
  "objc2 0.6.5",
  "objc2-service-management",
@@ -6753,8 +6754,10 @@ name = "thedott-core"
 version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "glob",
  "granit-parser",
+ "image",
  "libc",
  "markdown",
  "natord",

@@ -52,7 +52,10 @@ impl fmt::Display for FileError {
             Self::Status { code, message } if message.is_empty() => write!(f, "The server reported an error ({code})."),
             Self::Status { message, .. } => write!(f, "The server reported: {message}."),
             Self::Malformed => f.write_str("The server sent a reply that couldn’t be understood."),
-            Self::TooLarge => f.write_str("This file is larger than 10 MB, so it can’t be opened in the editor."),
+            Self::TooLarge => f.write_str(
+                "This file is larger than 10 MB, so it can’t be opened in the editor. To read the end of a log, \
+                 right-click it and choose “Follow in terminal”.",
+            ),
         }
     }
 }

@@ -112,7 +112,7 @@ pub fn go_to(directory: &str) -> String {
 
 /// The command that shows the end of a file and then what is added to it, also after a log has been rotated.
 pub fn follow(path: &str) -> String {
-    format!("tail -n 100 -F -- {}", quoted(path))
+    format!("tail -n 1000 -F -- {}", quoted(path))
 }
 
 /// Text as one word for a shell, in quotes if it needs them.

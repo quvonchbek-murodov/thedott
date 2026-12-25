@@ -111,6 +111,7 @@ impl Session {
                         self.propose(command, cx);
                     }
                 }
+                self.end_shared_codex_wait();
                 // The last command may have switched to another one.
                 self.update_branch(cx);
                 self.update_context(cx);
@@ -123,6 +124,7 @@ impl Session {
                     self.begin_turn(cx);
                 }
                 self.follow_turns(command, cx);
+                self.look_for_shared_codex(command, cx);
                 self.cluster_command_started(cx);
                 if Settings::get(cx).remembers_commands && *is_exact {
                     let (place, directory) = self.place();

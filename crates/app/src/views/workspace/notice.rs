@@ -6,7 +6,7 @@ use gpui_kit::*;
 use thedott_core::models::SshHost;
 
 use super::Workspace;
-use crate::session::{RECONNECT_ATTEMPTS, Session, SessionStatus};
+use crate::session::{RECONNECT_ATTEMPTS, Session, SessionStatus, SharedCodexNotice};
 use crate::theme;
 
 impl Workspace {
@@ -79,6 +79,36 @@ impl Workspace {
                 );
             }
             _ => {}
+        }
+        if let Some(shared) = session.shared_codex_notice() {
+            let dismissed = entity.clone();
+            let dismiss = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                dismissed.update(cx, |session, cx| session.dismiss_shared_codex(cx));
+            };
+            let own_command = session.own_codex_command(cx).unwrap_or_default();
+            return Some(match shared {
+                SharedCodexNotice::Found(_) => {
+                    let text = "Codex shares a background process that is older than this terminal. Commands it runs \
+                                may get older variables, such as AWS_PROFILE or KUBECONFIG.";
+                    notice(IconName::Info, text.into())
+                        .child(Button::new("dismiss-shared-codex").small().ghost().label("Dismiss").on_click(dismiss))
+                        .child(
+                            Button::new("use-own-codex")
+                                .small()
+                                .primary()
+                                .label("Start without it")
+                                .tooltip(format!("Puts “{own_command}” at the prompt"))
+                                .on_click(move |_, window, cx| {
+                                    entity.update(cx, |session, cx| session.use_own_codex(window, cx));
+                                }),
+                        )
+                }
+                SharedCodexNotice::Waiting => {
+                    let text = "Quit Codex, and the command that starts it on its own is put at the prompt.";
+                    notice(IconName::Info, text.into())
+                        .child(Button::new("cancel-own-codex").small().ghost().label("Cancel").on_click(dismiss))
+                }
+            });
         }
         if let Some(left) = session.offered_tmux(cx) {
             let ignored = entity.clone();

@@ -10,6 +10,8 @@ pub(super) struct Running {
     pub name: String,
     /// The command that it belongs to, by the number of its first process.
     pub group: i32,
+    /// What started it, or 1 if that has ended.
+    pub parent: i32,
     /// In seconds since 1970.
     pub started: i64,
 }
@@ -22,6 +24,7 @@ pub(super) fn running(process: i32) -> Option<Running> {
     Some(Running {
         name,
         group: i32::try_from(info.pbi_pgid).ok()?,
+        parent: i32::try_from(info.pbi_ppid).ok()?,
         started: i64::try_from(info.pbi_start_tvsec).ok()?,
     })
 }

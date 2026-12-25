@@ -18,6 +18,7 @@ mod pasted_files;
 mod queue;
 mod reconnect;
 mod review;
+mod shared_codex;
 mod shell;
 mod transfers;
 
@@ -56,6 +57,7 @@ use queue::Queue;
 pub use reconnect::ATTEMPTS as RECONNECT_ATTEMPTS;
 use review::Kept as ReviewKept;
 pub use review::{CommitRequested, History, Outcome as ReviewOutcome, Review, Row as ReviewRow, Turn};
+pub use shared_codex::SharedCodexNotice;
 pub use transfers::Transfer;
 
 use crate::prompt;
@@ -180,6 +182,7 @@ pub struct Session {
     continue_command: Option<(i32, String)>,
     measuring: Option<Task<()>>,
     codex: agent_turns::CodexState,
+    shared_codex: shared_codex::SharedCodex,
     review: Option<Entity<Review>>,
     /// What the user hasn’t finished in the changes that were closed.
     kept_review: Option<ReviewKept>,
@@ -264,6 +267,7 @@ impl Session {
             continue_command: None,
             measuring: None,
             codex: agent_turns::CodexState::default(),
+            shared_codex: shared_codex::SharedCodex::default(),
             review: None,
             kept_review: None,
             changing_review: None,

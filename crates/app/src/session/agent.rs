@@ -180,7 +180,7 @@ impl Session {
     }
 
     /// How the program in front says it can be brought back.
-    fn reported_resume<'a>(&self, cx: &'a App) -> Option<&'a ResumeCommand> {
+    pub(super) fn reported_resume<'a>(&self, cx: &'a App) -> Option<&'a ResumeCommand> {
         let terminal = self.terminal.read(cx);
         let front = terminal.front_process()?;
         terminal.program_resume().filter(|command| command.is_part_of(front))

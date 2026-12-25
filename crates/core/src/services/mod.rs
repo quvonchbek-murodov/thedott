@@ -60,6 +60,7 @@ pub mod secrets;
 pub mod server_checks;
 pub mod service_settings;
 pub mod sftp_client;
+pub mod shared_codex;
 pub mod shell_events;
 pub mod shell_integration;
 pub mod snippet_store;

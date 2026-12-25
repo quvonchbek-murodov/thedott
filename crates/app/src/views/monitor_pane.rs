@@ -38,7 +38,7 @@ const MAX_TMUX_SESSIONS: usize = 40;
 const LITTLE_MEMORY: u64 = 20 * 1024 * 1024;
 const GRAPH_HEIGHT: f32 = 22.0;
 /// The status gives way before the name does.
-const CONTAINER_NAME_WIDTH: Pixels = px(130.0);
+const CONTAINER_NAME_WIDTH: Pixels = px(80.0);
 const PORT_NAME_WIDTH: Pixels = px(80.0);
 
 /// How a computer is doing. Its buttons only put commands at the prompt, so nothing happens that the user hasn’t seen.
@@ -444,7 +444,8 @@ impl RenderOnce for MonitorPane {
         let content = monitor.overview().map(|overview| {
             let services = div()
                 .flex_1()
-                .min_w(px(260.0))
+                // Room for all the buttons of a container.
+                .min_w(px(320.0))
                 .flex()
                 .flex_col()
                 .gap_5()

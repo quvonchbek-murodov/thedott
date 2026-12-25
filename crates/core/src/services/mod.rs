@@ -76,6 +76,7 @@ pub mod snippet_store;
 pub mod ssh_command_parser;
 pub mod ssh_config_parser;
 pub mod ssh_connection;
+mod terminal_capabilities;
 pub mod terminal_memory;
 pub mod terminal_pictures;
 pub mod terraform_plan;

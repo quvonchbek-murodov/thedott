@@ -1,7 +1,7 @@
 use crate::services::plain_text::without_disguises;
 use crate::services::program_status::{self, StatusReport};
 use crate::services::shell_integration::report_key;
-use crate::services::terminal_pictures;
+use crate::services::{terminal_capabilities, terminal_pictures};
 
 /// What the shell reports through its integration script.
 ///
@@ -59,6 +59,8 @@ pub enum Piece {
     Picture(String),
     /// A program asks which terminal this is.
     Name,
+    /// Goes back to a program that asked something.
+    Answer(String),
     /// A program has put the terminal back to how it started. The output before this holds the request.
     Reset,
 }
@@ -78,6 +80,8 @@ pub enum AppearanceRequest {
 const START: &[u8] = b"\x1b]";
 /// Longer reports are not ours, so they go to the terminal unread.
 const LIMIT: usize = 64 * 1024;
+/// Of what is only a few words long.
+const SHORT_LIMIT: usize = 4096;
 
 /// How the reports begin that are taken out of the output.
 const REPORTS: [&str; 6] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]777;"];
@@ -117,7 +121,7 @@ impl ShellScanner {
                 rest = &rest[text..];
             }
             let Some((&byte, next)) = rest.split_first() else { break };
-            rest = next;
+            let before = std::mem::replace(&mut rest, next);
             self.held.push(byte);
             match self.state() {
                 State::Partial => {}
@@ -142,12 +146,24 @@ impl ShellScanner {
                         self.held.push(byte);
                     }
                 }
+                State::Broken => {
+                    // The escape begins another sequence, which may be one of ours.
+                    self.held.truncate(self.held.len() - 2);
+                    output.append(&mut self.held);
+                    self.held.push(START[0]);
+                    rest = before;
+                }
                 State::Complete(end) => {
                     let is_picture = terminal_pictures::REPORTS.iter().any(|it| self.held.starts_with(it.as_bytes()));
                     let start = if is_picture { 1 } else { START.len() };
                     let report = String::from_utf8_lossy(&self.held[start..end]).into_owned();
+                    let is_question = self.held.starts_with(terminal_capabilities::QUESTION);
                     self.held.clear();
-                    let piece = if is_picture { Some(Piece::Picture(report)) } else { parse(&report) };
+                    let piece = match () {
+                        _ if is_picture => Some(Piece::Picture(report)),
+                        _ if is_question => Some(Piece::Answer(terminal_capabilities::answer(&report[2..]))),
+                        _ => parse(&report),
+                    };
                     if let Some(piece) = piece {
                         if !output.is_empty() {
                             pieces.push(Piece::Output(std::mem::take(&mut output)));
@@ -165,17 +181,22 @@ impl ShellScanner {
 
     fn state(&self) -> State {
         let held = &self.held;
-        // Most sequences are about colors and the cursor, and there can be millions of them.
-        if held.starts_with(b"\x1b[") && held.get(2).is_some_and(|byte| !matches!(byte, b'?' | b'>')) {
-            return State::Other;
+        match held.get(1) {
+            None => return State::Partial,
+            // Most sequences are about colors and the cursor, and there can be millions of them.
+            Some(b'[') if held.get(2).is_some_and(|byte| !matches!(byte, b'?' | b'>')) => return State::Other,
+            Some(b'[') => {
+                return match REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
+                    Some((sequence, request)) if held.len() == sequence.len() => State::Request(request.clone()),
+                    Some(_) => State::Partial,
+                    None => State::Other,
+                };
+            }
+            Some(b']' | b'_') => {}
+            Some(_) if begins(held, terminal_capabilities::QUESTION) => return short_state(held),
+            Some(_) => return State::Other,
         }
-        if let Some((sequence, request)) = REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
-            return if held.len() == sequence.len() { State::Request(request.clone()) } else { State::Partial };
-        }
-        let begins = |prefix: &&str| {
-            let shared = held.len().min(prefix.len());
-            held[..shared] == prefix.as_bytes()[..shared]
-        };
+        let begins = |prefix: &&str| begins(held, prefix.as_bytes());
         let limit = match () {
             _ if terminal_pictures::REPORTS.iter().any(begins) => terminal_pictures::LIMIT,
             _ if REPORTS.iter().any(begins) => LIMIT,
@@ -194,9 +215,29 @@ impl ShellScanner {
     }
 }
 
+/// Whether this is the start of something with this prefix, or already more than the prefix.
+fn begins(held: &[u8], prefix: &[u8]) -> bool {
+    let shared = held.len().min(prefix.len());
+    held[..shared] == prefix[..shared]
+}
+
+/// The state of a sequence that holds a few words in one line. Anything else in it means that its end is missing, and
+/// what follows has to show.
+fn short_state(held: &[u8]) -> State {
+    match held {
+        [_, _, .., b'\x1b', b'\\'] => State::Complete(held.len() - 2),
+        [_, _, .., b'\x1b', _] => State::Broken,
+        [_, .., last] if last.is_ascii_control() && *last != START[0] => State::Other,
+        _ if held.len() > SHORT_LIMIT => State::Other,
+        _ => State::Partial,
+    }
+}
+
 enum State {
     Partial,
     Other,
+    /// Another sequence begins with the last two bytes, before this one has ended.
+    Broken,
     Request(Piece),
     /// The report ends before this index.
     Complete(usize),

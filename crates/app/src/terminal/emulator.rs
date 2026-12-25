@@ -553,6 +553,7 @@ impl OutputReader {
                     }
                 }
                 Piece::Name => self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(NAME_REPLY),
+                Piece::Answer(text) => self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(text),
                 Piece::Reset => {
                     self.answer_appearance(AppearanceRequest::Follow(false));
                     self.send(EmulatorEvent::Reset);

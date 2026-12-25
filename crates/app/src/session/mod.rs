@@ -649,7 +649,10 @@ impl Session {
         for transfer in &self.transfers {
             transfer.progress.cancel();
         }
-        self.terminal.update(cx, |terminal, _| terminal.stop());
+        let ended = self.terminal.update(cx, |terminal, _| terminal.stop());
+        if let Some(finished) = ended {
+            shell::note_done(&finished, true, cx);
+        }
         self.disconnect(cx);
     }
 

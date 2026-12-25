@@ -64,7 +64,7 @@ pub enum TerminalViewEvent {
     /// The shell or `ssh` has ended with this status, and with it the command that was running.
     Exited {
         status: u32,
-        command: Option<String>,
+        command: Option<FinishedCommand>,
     },
 }
 
@@ -204,9 +204,11 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub fn stop(&mut self) {
+    /// Ends the program and returns the command that was running. A program that was handed over goes on.
+    pub fn stop(&mut self) -> Option<FinishedCommand> {
         self._reader = None;
-        self.emulator = None;
+        self.emulator.take()?;
+        self.end_command()
     }
 
     fn handle(&mut self, event: EmulatorEvent, cx: &mut Context<Self>) {
@@ -261,8 +263,7 @@ impl TerminalView {
             }
             EmulatorEvent::Exited(status) => {
                 self.awaits_command = false;
-                let command = self.running_command().map(String::from);
-                self.end_command();
+                let command = self.end_command();
                 self.update_statuses(ProgramStatuses::program_ended, cx);
                 cx.emit(TerminalViewEvent::Exited { status, command });
             }

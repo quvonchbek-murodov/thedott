@@ -211,7 +211,12 @@ impl Timeline {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().font_family(cx.theme().mono_font_family.clone()).child(command))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(command.replace('\n', " ⏎ ")),
+                    )
                     .child(detail),
             )
             .children(warning)

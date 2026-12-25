@@ -76,7 +76,7 @@ impl TerminalView {
                 command: record.command.clone(),
                 is_exact: record.is_exact,
                 place: record.place.clone(),
-                started: record.started.and_then(|started| SystemTime::now().checked_sub(started.elapsed())),
+                started: record.started_at,
                 duration: record.duration,
                 exit_status: record.exit_status,
             };
@@ -129,6 +129,7 @@ impl KeptCommand {
             is_exact: self.is_exact,
             place: self.place,
             started,
+            started_at: self.started,
             duration: self.duration,
             exit_status: self.exit_status,
         }

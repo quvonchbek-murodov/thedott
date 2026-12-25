@@ -107,7 +107,7 @@ impl CommandSearch {
                     .truncate()
                     .font_family(theme.mono_font_family.clone())
                     .text_size(theme::SMALL_TEXT)
-                    .child(past.command.clone()),
+                    .child(past.command.replace('\n', " ⏎ ")),
             )
             .children(
                 failed.then(|| div().flex_none().text_size(theme::SMALL_TEXT).text_color(theme.danger).child("Failed")),

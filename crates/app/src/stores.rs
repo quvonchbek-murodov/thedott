@@ -1,5 +1,4 @@
 use std::io;
-use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -21,7 +20,7 @@ pub struct Stores {
 
 /// Commands of agents for servers that wait until the user allows them, the oldest first.
 #[derive(Default)]
-pub struct Questions(pub Vec<(Question, Instant)>);
+pub struct Questions(pub Vec<Question>);
 
 impl Stores {
     pub fn new(cx: &mut App) -> Self {

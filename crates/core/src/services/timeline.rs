@@ -29,11 +29,14 @@ pub struct DoneCommand {
     pub started: u64,
     pub seconds: u64,
     pub exit_status: Option<i32>,
+    /// Whether its terminal or connection ended before it did.
+    #[serde(default)]
+    pub is_cut_off: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum By {
-    User { seconds: u64, exit_status: Option<i32> },
+    User { seconds: u64, exit_status: Option<i32>, is_cut_off: bool },
     Agent(LentEnd),
 }
 
@@ -62,11 +65,13 @@ impl Entry {
             (status, seconds) => (format!("Exit {status} after {}", duration(seconds)), true),
         };
         match self.by {
-            By::User { seconds, exit_status } => ended(exit_status.unwrap_or(0), seconds),
+            By::User { is_cut_off: true, .. } => ("Ended with its terminal or connection".into(), true),
+            By::User { seconds, exit_status, .. } => ended(exit_status.unwrap_or(0), seconds),
             By::Agent(LentEnd::Unknown) => ("Not finished".into(), false),
             By::Agent(LentEnd::Stopped) => ("Stopped waiting. It may still run there.".into(), true),
             By::Agent(LentEnd::Refused) => ("Not run, because it could change something".into(), true),
             By::Agent(LentEnd::NotAllowed) => ("Not run, because you didn’t allow it".into(), true),
+            By::Agent(LentEnd::Unanswered) => ("Not run without your answer".into(), true),
             By::Agent(LentEnd::Exited { status, seconds }) => ended(status, seconds),
         }
     }
@@ -87,8 +92,10 @@ pub fn add(command: DoneCommand) -> io::Result<()> {
 
 /// Everything of the last 30 days, the latest first. Blocks until read.
 pub fn entries() -> Vec<Entry> {
-    let own = read().into_iter().map(|done| Entry {
-        by: By::User { seconds: done.seconds, exit_status: done.exit_status },
+    // What can be read is still of use.
+    let (own, _) = read();
+    let own = own.into_iter().map(|done| Entry {
+        by: By::User { seconds: done.seconds, exit_status: done.exit_status, is_cut_off: done.is_cut_off },
         command: done.command,
         place: done.place,
         directory: done.directory,
@@ -113,8 +120,11 @@ pub fn forget_old() -> io::Result<()> {
     if !file().exists() {
         return Ok(());
     }
+    let (commands, result) = read();
+    // Otherwise what couldn’t be read would be lost.
+    result?;
     let mut lines = Vec::new();
-    for command in read() {
+    for command in commands {
         serde_json::to_writer(&mut lines, &command)?;
         lines.push(b'\n');
     }
@@ -172,21 +182,21 @@ fn duration(seconds: u64) -> String {
     }
 }
 
-/// The oldest first.
-fn read() -> Vec<DoneCommand> {
+/// The oldest first, and whether everything could be read.
+fn read() -> (Vec<DoneCommand>, io::Result<()>) {
     let mut contents = Vec::new();
-    if let Ok(mut file) = fs::File::open(file()) {
-        let length = file.metadata().map_or(0, |metadata| metadata.len());
-        let _ = file.seek(SeekFrom::Start(length.saturating_sub(LONGEST_FILE)));
-        // What can be read is still of use.
-        let _ = file.take(LONGEST_FILE).read_to_end(&mut contents);
-    }
+    let result = match fs::File::open(file()) {
+        Ok(mut file) => {
+            let start = file.metadata().map(|metadata| metadata.len().saturating_sub(LONGEST_FILE));
+            let start = start.and_then(|start| file.seek(SeekFrom::Start(start)));
+            start.and_then(|_| file.take(LONGEST_FILE).read_to_end(&mut contents)).map(|_| ())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    };
     let oldest = lent_server::now().saturating_sub(KEPT);
-    let lines = contents.split(|byte| *byte == b'\n');
-    lines
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .filter(|done: &DoneCommand| done.started >= oldest)
-        .collect()
+    let lines = contents.split(|byte| *byte == b'\n').filter_map(|line| serde_json::from_slice(line).ok());
+    (lines.filter(|done: &DoneCommand| done.started >= oldest).collect(), result)
 }
 
 /// One at a time, so that nothing is added while the file is replaced.

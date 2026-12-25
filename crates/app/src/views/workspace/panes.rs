@@ -63,7 +63,6 @@ impl Workspace {
     /// `stands_out` marks the terminal that has the keyboard when there are two.
     fn terminal_card(&self, session: &Entity<Session>, stands_out: bool, cx: &mut Context<Self>) -> AnyElement {
         let notice = self.notice(session, cx);
-        let question = (self.session() == Some(session)).then(|| self.question(cx)).flatten();
         let terminal = session.read(cx).terminal.clone();
         let highlight = cx.theme().link;
         // The file panel shows them while it is open, but only for the terminal in front.
@@ -102,7 +101,6 @@ impl Workspace {
                 }
             })
             .when(stands_out, |card| card.border_color(cx.theme().foreground.opacity(0.3)))
-            .children(question)
             .children(notice)
             .child(div().flex_1().min_h_0().child(terminal))
             .children(transfers)

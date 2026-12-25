@@ -27,9 +27,10 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const LONGEST_LOG: u64 = 4 * 1024 * 1024;
 
 /// What an agent may do on a server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LentRights {
     /// Run commands that only read. Others are refused.
+    #[default]
     Look,
     /// The same, but the user is asked about the others.
     Ask,
@@ -44,6 +45,8 @@ struct LentServer {
     socket: PathBuf,
     /// For `ssh`, up to the address.
     arguments: Vec<String>,
+    /// Files from before version 0.9.2 don’t say it in this way.
+    #[serde(default)]
     rights: LentRights,
 }
 
@@ -75,8 +78,10 @@ pub enum LentEnd {
     Unknown,
     /// Not allowed, because it could change something.
     Refused,
-    /// The user said no, or didn’t answer while the agent waited.
+    /// The user said no.
     NotAllowed,
+    /// The user couldn’t be asked, or hasn’t answered while the agent waited.
+    Unanswered,
     /// The agent stopped waiting for it. Without a terminal, the server isn’t told, so it may go on there.
     Stopped,
     Exited {

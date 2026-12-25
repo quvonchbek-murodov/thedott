@@ -22,6 +22,7 @@ use thedott_core::models::{Bookmark, SshHost};
 use thedott_core::services::SshConnection;
 use thedott_core::services::command_history::is_private;
 
+use self::notice::ShownQuestion;
 use super::files_panel::FilesPanel;
 use super::sidebar;
 use crate::actions::*;
@@ -55,6 +56,7 @@ pub struct Workspace {
     files_panel: Entity<FilesPanel>,
     layout: Entity<ResizableState>,
     dialog: Option<AnyView>,
+    shown_question: Option<ShownQuestion>,
     /// The keyboard was in the file being edited when the dialog appeared. What is typed next must not run in a shell.
     returns_to_editor: bool,
     is_close_confirmed: bool,
@@ -127,6 +129,7 @@ impl Workspace {
             files_panel,
             layout: cx.new(Self::layout),
             dialog: None,
+            shown_question: None,
             returns_to_editor: false,
             is_close_confirmed: false,
             focus: cx.focus_handle(),
@@ -568,6 +571,7 @@ impl Render for Workspace {
         let settings = Settings::get(cx).clone();
         let title_bar = self.title_bar(&entity, window.viewport_size().width, cx);
         let center = self.center(&entity, cx);
+        let question = self.question(cx);
         let body = h_resizable("body")
             .with_state(&self.layout)
             .with_handle_appearance(ui::resize_line())
@@ -580,9 +584,16 @@ impl Render for Workspace {
                     .child(sidebar::render(self, cx)),
             )
             .child(
-                resizable_panel()
-                    .size_range(CENTER_MIN_WIDTH..Pixels::MAX)
-                    .child(div().size_full().pl_2().pr_1().child(center)),
+                resizable_panel().size_range(CENTER_MIN_WIDTH..Pixels::MAX).child(
+                    div()
+                        .size_full()
+                        .pl_2()
+                        .pr_1()
+                        .flex()
+                        .flex_col()
+                        .children(question)
+                        .child(div().flex_1().min_h_0().child(center)),
+                ),
             )
             .child(
                 resizable_panel()

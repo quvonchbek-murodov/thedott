@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use alacritty_terminal::Term;
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -29,6 +29,8 @@ pub struct CommandRecord {
     /// The server and folder it was run in.
     pub place: (String, String),
     pub started: Option<Instant>,
+    /// The same by the clock, which goes on while the Mac sleeps.
+    pub started_at: Option<SystemTime>,
     pub duration: Option<Duration>,
     pub exit_status: Option<i32>,
 }
@@ -40,6 +42,7 @@ pub struct FinishedCommand {
     pub is_exact: bool,
     /// The server and folder it was run in.
     pub place: (String, String),
+    pub started_at: Option<SystemTime>,
     pub duration: Duration,
     pub exit_status: Option<i32>,
 }
@@ -47,6 +50,17 @@ pub struct FinishedCommand {
 impl CommandRecord {
     pub fn is_running(&self) -> bool {
         self.started.is_some() && self.duration.is_none()
+    }
+
+    fn finished(&self) -> Option<FinishedCommand> {
+        Some(FinishedCommand {
+            command: self.command.clone()?,
+            is_exact: self.is_exact,
+            place: self.place.clone(),
+            started_at: self.started_at,
+            duration: self.duration?,
+            exit_status: self.exit_status,
+        })
     }
 }
 
@@ -75,14 +89,12 @@ impl TerminalView {
         self.emulator.as_ref()?.front_process()
     }
 
-    /// Ends the running command, for example because its connection was lost.
-    pub(super) fn end_command(&mut self) {
-        if let Some(mut last) = self.records.last_entry()
-            && last.get().is_running()
-        {
-            let last = last.get_mut();
-            last.duration = last.started.map(|started| started.elapsed());
-        }
+    /// Ends the running command, for example because its connection was lost, and returns it.
+    pub(super) fn end_command(&mut self) -> Option<FinishedCommand> {
+        let mut last = self.records.last_entry().filter(|last| last.get().is_running())?;
+        let last = last.get_mut();
+        last.duration = last.started.map(|started| started.elapsed());
+        last.finished()
     }
 
     /// Returns the command that the event ends.
@@ -97,14 +109,7 @@ impl TerminalView {
                     let last = last.get_mut();
                     last.duration = last.started.map(|started| started.elapsed());
                     last.exit_status = *exit_status;
-                    let (is_exact, place) = (last.is_exact, last.place.clone());
-                    finished = last.command.clone().zip(last.duration).map(|(command, duration)| FinishedCommand {
-                        command,
-                        is_exact,
-                        place,
-                        duration,
-                        exit_status: *exit_status,
-                    });
+                    finished = last.finished();
                 }
                 self.records.insert(prompt, CommandRecord::default());
                 // More prompts than lines are kept can't be on screen.
@@ -119,6 +124,7 @@ impl TerminalView {
                     record.is_exact = *is_exact;
                     record.place = self.place.clone();
                     record.started = Some(Instant::now());
+                    record.started_at = Some(SystemTime::now());
                 }
             }
             _ => {}

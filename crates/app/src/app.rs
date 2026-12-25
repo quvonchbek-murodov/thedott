@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -7,7 +7,8 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::services::code_changes;
-use thedott_core::services::lent_server::{self, QuestionEvent};
+use thedott_core::services::command_history::is_private;
+use thedott_core::services::lent_server::{self, Question, QuestionEvent};
 use thedott_core::services::program_keeper::{self, Keeper};
 use thedott_core::services::timeline;
 use url::Url;
@@ -107,6 +108,15 @@ fn open_folders(mut opened: UnboundedReceiver<String>, cx: &mut App) {
 
 /// Opens a terminal in the folder, in the window that was used last. Returns whether there was one.
 fn open_folder(path: &str, cx: &mut App) -> bool {
+    let Some((window, workspace)) = activate_front_window(cx) else { return false };
+    let shown = window.update(cx, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.open_folder(path.into(), window, cx)).is_ok()
+    });
+    shown.unwrap_or(false)
+}
+
+/// Brings the window to the front that was used last, or opens those from last time.
+fn activate_front_window(cx: &mut App) -> Option<OpenWindow> {
     if cx.windows().is_empty() {
         open_saved_windows(cx);
     }
@@ -114,18 +124,15 @@ fn open_folder(path: &str, cx: &mut App) -> bool {
     let front = cx.window_stack().unwrap_or_default();
     let open = cx.global::<Windows>().open.iter().filter(|(_, workspace)| workspace.is_upgradable());
     let place = |(window, _): &&OpenWindow| front.iter().position(|other| other == window);
-    let Some((window, workspace)) = open.min_by_key(|open| place(open).unwrap_or(usize::MAX)).cloned() else {
-        return false;
-    };
-    let shown = window.update(cx, |_, window, cx| {
-        window.activate_window();
-        workspace.update(cx, |workspace, cx| workspace.open_folder(path.into(), window, cx)).is_ok()
-    });
-    cx.activate(true);
-    shown.unwrap_or(false)
+    let open = open.min_by_key(|open| place(open).unwrap_or(usize::MAX)).cloned();
+    if let Some((window, _)) = &open {
+        // Fails only if the window has closed.
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+    }
+    open
 }
 
-/// Shows the app when the user presses the keys they chose for that, or hides it if it is in front already.
 fn follow_quit_requests(cx: &mut App) {
     let mut requests = quit_request::requests();
     cx.spawn(async move |cx| {
@@ -140,36 +147,51 @@ fn follow_quit_requests(cx: &mut App) {
     .detach();
 }
 
+/// Makes sure that the user can find a question.
+fn announce(question: &Question, cx: &mut App) {
+    if cx.windows().is_empty() {
+        // Nobody could answer otherwise.
+        open_saved_windows(cx);
+    }
+    if cx.active_window().is_some() || !Settings::get(cx).notifies {
+        return;
+    }
+    // Notifications stay on screen and may show while the Mac is locked.
+    let body = match is_private(&question.command) {
+        true => "The command seems to hold a password or key.".into(),
+        false => question.command.chars().take(200).collect::<String>(),
+    };
+    cx.show_system_notification(SystemNotification {
+        tag: question_tag(question.number).into(),
+        title: format!("An agent asks to run a command on {}", question.server).into(),
+        body: body.into(),
+        actions: Vec::new(),
+    });
+}
+
+fn question_tag(number: u64) -> String {
+    format!("question-{number}")
+}
+
 /// Collects what agents want to run on servers, for the windows to show.
 fn follow_questions(cx: &mut App) {
     let (sender, mut events) = unbounded();
-    let listening = lent_server::listen(move |event| {
+    lent_server::listen(move |event| {
         // Fails only while the app quits.
         let _ = sender.unbounded_send(event);
     });
-    if listening.is_err() {
-        // Agents are told that nobody can be asked.
-        return;
-    }
     let questions = cx.global::<Windows>().stores.questions.clone();
     cx.spawn(async move |cx| {
         while let Some(event) = events.next().await {
             cx.update(|cx| {
-                if let QuestionEvent::Asked(question) = &event
-                    && cx.active_window().is_none()
-                    && Settings::get(cx).notifies
-                {
-                    cx.show_system_notification(SystemNotification {
-                        tag: format!("question-{}", question.number).into(),
-                        title: format!("An agent asks to run a command on {}", question.server).into(),
-                        body: question.command.clone().into(),
-                        actions: Vec::new(),
-                    });
+                match &event {
+                    QuestionEvent::Asked(question) => announce(question, cx),
+                    QuestionEvent::Gone(number) => cx.dismiss_system_notification(&question_tag(*number)).detach(),
                 }
                 questions.update(cx, |questions, cx| {
                     match event {
-                        QuestionEvent::Asked(question) => questions.0.push((question, Instant::now())),
-                        QuestionEvent::Gone(number) => questions.0.retain(|(question, _)| question.number != number),
+                        QuestionEvent::Asked(question) => questions.0.push(question),
+                        QuestionEvent::Gone(number) => questions.0.retain(|question| question.number != number),
                     }
                     cx.notify();
                 });
@@ -179,6 +201,7 @@ fn follow_questions(cx: &mut App) {
     .detach();
 }
 
+/// Shows the app when the user presses the keys they chose for that, or hides it if it is in front already.
 fn follow_global_shortcut(cx: &mut App) {
     let mut presses = global_shortcut::presses();
     // Whoever chose the keys sees in the settings if they don’t work.
@@ -219,8 +242,12 @@ fn follow_global_shortcut(cx: &mut App) {
     .detach();
 }
 
-/// Shows the terminal that a notification is about.
+/// Shows the terminal that a notification is about. Questions are in every window.
 fn show_terminal(tag: SharedString, cx: &mut App) {
+    if tag.starts_with("question-") {
+        activate_front_window(cx);
+        return;
+    }
     for (window, workspace) in cx.global::<Windows>().open.clone() {
         // Fails only if the window has closed.
         let _ = window

@@ -1,6 +1,7 @@
 //! Lets the program that runs an agent’s command ask the user in the app, and waits for the answer. The question is over
 //! when either side closes the connection.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -25,6 +26,7 @@ const LONGEST_MESSAGE: u64 = 64 * 1024;
 const MOST_QUESTIONS: usize = 20;
 /// Until a program that has connected says what it wants.
 const PATIENCE: Duration = Duration::from_secs(5);
+const RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, Deserialize)]
 struct Message {
@@ -87,21 +89,24 @@ pub(super) fn ask(id: &str, command: &str) -> Answer {
     }
 }
 
-/// Passes on questions as long as this program runs. Another copy of the app that is open already keeps getting them.
-pub fn listen(on_event: impl Fn(QuestionEvent) + Send + Sync + 'static) -> io::Result<()> {
-    let socket = socket(app_paths::create_sockets()?);
-    if UnixStream::connect(&socket).is_ok() {
-        return Ok(());
-    }
-    match fs::remove_file(&socket) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let listener = UnixListener::bind(socket)?;
+/// Passes on questions as long as this program runs. While another copy of the app is open, that one gets them.
+pub fn listen(on_event: impl Fn(QuestionEvent) + Send + Sync + 'static) {
     let on_event = Arc::new(on_event);
     let open = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
-        for connection in listener.incoming().flatten() {
+        let listener = loop {
+            match bind() {
+                Ok(listener) => break listener,
+                // Until then, agents are told that nobody can be asked.
+                Err(_) => thread::sleep(RETRY),
+            }
+        };
+        for connection in listener.incoming() {
+            let Ok(connection) = connection else {
+                // There may be too many open files, which passes.
+                thread::sleep(RETRY);
+                continue;
+            };
             if open.load(Ordering::Relaxed) >= MOST_QUESTIONS {
                 continue;
             }
@@ -114,7 +119,17 @@ pub fn listen(on_event: impl Fn(QuestionEvent) + Send + Sync + 'static) -> io::R
             });
         }
     });
-    Ok(())
+}
+
+fn bind() -> io::Result<UnixListener> {
+    let socket = socket(app_paths::create_sockets()?);
+    if UnixStream::connect(&socket).is_ok() {
+        return Err(ErrorKind::AddrInUse.into());
+    }
+    match fs::remove_file(&socket) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => UnixListener::bind(socket),
+    }
 }
 
 fn follow(connection: UnixStream, on_event: &impl Fn(QuestionEvent)) -> io::Result<()> {
@@ -138,6 +153,9 @@ fn follow(connection: UnixStream, on_event: &impl Fn(QuestionEvent)) -> io::Resu
     Ok(())
 }
 
+/// Each support folder has its own, because the servers that were lent are kept there.
 fn socket(folder: PathBuf) -> PathBuf {
-    folder.join("questions")
+    let mut hasher = DefaultHasher::new();
+    app_paths::support().hash(&mut hasher);
+    folder.join(format!("ask-{:08x}", hasher.finish() as u32))
 }

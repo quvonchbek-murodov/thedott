@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::*;
 use thedott_core::models::file_item::join;
@@ -13,7 +13,7 @@ use super::kubernetes::protected_risk;
 use super::{Session, SessionEvent, SessionKind};
 use crate::prompt;
 use crate::settings::Settings;
-use crate::terminal::{TerminalView, TerminalViewEvent};
+use crate::terminal::{FinishedCommand, TerminalView, TerminalViewEvent};
 
 /// The shell reports its prompt just before it starts to read keys.
 const FIRST_KEY: Duration = Duration::from_millis(250);
@@ -36,19 +36,7 @@ impl Session {
                     self.stores.history.update(cx, |history, _| {
                         history.finish(&finished.command, &place, finished.exit_status);
                     });
-                    if Settings::get(cx).remembers_commands {
-                        let (place, directory) = finished.place.clone();
-                        let done = DoneCommand {
-                            command: finished.command.clone(),
-                            place,
-                            directory,
-                            started: lent_server::now().saturating_sub(finished.duration.as_secs()),
-                            seconds: finished.duration.as_secs(),
-                            exit_status: finished.exit_status,
-                        };
-                        // Like the history, this is worth no message if it fails.
-                        cx.background_executor().spawn(async { timeline::add(done) }).detach();
-                    }
+                    note_done(finished, false, cx);
                 }
                 self.look_again(window, cx);
                 self.refresh_review(cx);
@@ -76,8 +64,11 @@ impl Session {
             TerminalViewEvent::Notified(text) => self.program_notified(text.as_deref(), cx),
             TerminalViewEvent::Risky { command, risk } => self.confirm_risk(command.clone(), risk, window, cx),
             TerminalViewEvent::Exited { status, command } => {
+                if let Some(finished) = command {
+                    note_done(finished, *status != 0, cx);
+                }
                 // An agent on a server ends with the connection.
-                let command = command.as_deref().unwrap_or_default();
+                let command = command.as_ref().map(|finished| finished.command.as_str()).unwrap_or_default();
                 let agent = coding_agents::agent_in(command);
                 if agent.is_some() {
                     self.pause_queue();
@@ -331,4 +322,26 @@ fn normalize(path: &str) -> String {
         }
     }
     format!("/{}", parts.join("/"))
+}
+
+/// Adds a command to the timeline.
+pub(super) fn note_done(finished: &FinishedCommand, is_cut_off: bool, cx: &App) {
+    if !Settings::get(cx).remembers_commands || !finished.is_exact {
+        return;
+    }
+    let now = lent_server::now();
+    let started = finished.started_at.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok());
+    let started = started.map_or(now, |time| time.as_secs());
+    let (place, directory) = finished.place.clone();
+    let done = DoneCommand {
+        command: finished.command.clone(),
+        place,
+        directory,
+        started,
+        seconds: now.saturating_sub(started),
+        exit_status: finished.exit_status,
+        is_cut_off,
+    };
+    // Like the history, this is worth no message if it fails.
+    cx.background_executor().spawn(async { timeline::add(done) }).detach();
 }

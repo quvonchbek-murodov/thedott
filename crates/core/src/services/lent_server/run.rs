@@ -56,15 +56,16 @@ pub fn run(arguments: &[String]) -> i32 {
     }
     if server.rights == LentRights::Ask && !is_reader {
         if !asking::is_readable(&command) {
-            note(LentEnd::NotAllowed);
+            note(LentEnd::Unanswered);
             return refuse("Not run: the command is too long to ask the user about, or has invisible characters.");
         }
         // It stays like this if the agent stops waiting.
-        note(LentEnd::NotAllowed);
+        note(LentEnd::Unanswered);
         eprintln!("Waiting until the user allows this in thedott.dev…");
         match asking::ask(id, &command) {
             Answer::Yes => {}
             Answer::No => {
+                note(LentEnd::NotAllowed);
                 return refuse("Not run: the user didn’t allow it. Don’t try the same in another way, and ask them.");
             }
             Answer::Nobody => {

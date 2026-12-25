@@ -206,7 +206,8 @@ impl TerminalView {
         }
         let is_typing = !keystroke.modifiers.control && !keystroke.modifiers.platform;
         let held_text = keystroke.key_char.clone().filter(|_| event.is_held && is_typing);
-        if let Some(bytes) = keys::bytes(keystroke, mode) {
+        let types_letter = keys::types_letter(keystroke, cx.keyboard_layout().id());
+        if let Some(bytes) = keys::bytes(keystroke, mode).filter(|_| !types_letter) {
             if bytes == b"\r"
                 && let Some((command, risk)) = self.risky_line()
             {

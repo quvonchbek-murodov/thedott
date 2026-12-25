@@ -97,6 +97,21 @@ fn types_symbol(keystroke: &Keystroke) -> bool {
     })
 }
 
+/// The letters of a language that its keyboard only types with Option, each after its key. Without them, these languages
+/// can't be written. Every other key stays with the program, so Option-B still moves by a word.
+const OPTION_LETTERS: [(&str, &str); 3] =
+    [("PolishPro", "aąsśzżxźcćeęoólłnń"), ("Latvian", "aāsšgģzžcčeēuūiīlļkķnņ"), ("Estonian", "sšzž")];
+
+/// Whether Option is held to type a letter on this keyboard, such as `com.apple.keylayout.PolishPro`.
+pub fn types_letter(keystroke: &Keystroke, layout: &str) -> bool {
+    let modifiers = keystroke.modifiers;
+    let typed = keystroke.key_char.as_deref().filter(|_| modifiers.alt && !modifiers.control && !modifiers.platform);
+    let letters = OPTION_LETTERS.iter().find(|(name, _)| layout.strip_prefix("com.apple.keylayout.") == Some(*name));
+    typed.zip(letters).is_some_and(|(typed, (_, letters))| {
+        !typed.is_ascii() && letters.contains(&format!("{}{}", keystroke.key, typed.to_lowercase()))
+    })
+}
+
 /// The kitty keyboard protocol, for programs that ask for it. It tells apart keys that otherwise send the same, such as
 /// Return with and without Shift. `None` if the key is sent as usual.
 fn extended_bytes(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {

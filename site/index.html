@@ -113,6 +113,16 @@
 
 <section class="servers platform">
   <div class="words">
+    <h2>What broke, and since when?</h2>
+    <p>Any output reads like a log: with levels, times and the errors marked. Count what comes most, such as the pages that fail, and see at a glance when it began.</p>
+    <p>Then look at what changed on the server around that time: a restart, an update, a settings file, a login. Check whether an address answers from your Mac and from the server.</p>
+    <p>Afterwards, the timeline has everything that you and your agents ran, in order, for the report.</p>
+  </div>
+  <img src="images/logs.webp" width="2480" height="1520" loading="lazy" alt="The log of a web server in thedott.dev, with only its errors. They are counted by page, /api/orders first, and bars show that all of them came within a few minutes.">
+</section>
+
+<section class="servers platform">
+  <div class="words">
     <h2>Docker, without the detective work</h2>
     <p>See the containers of each project with their processor, memory and ports, on your Mac or on a server. The ones with a problem come first, with the reason: a failing health check, no memory left, or an image older than the one you just built.</p>
     <p>You also learn what nobody tells you: that Docker lets others past your firewall to the database, that a container won’t come back after a restart, and which images only fill the disk.</p>
@@ -149,12 +159,11 @@
   <ul>
     <li><b>Overview of a server.</b> Load, memory, disks, processes, open ports, containers, services, timers, cron jobs and how long certificates are still valid, with nothing installed on it. It also says what is easily missed, such as a waiting restart or a disk that turned read-only.</li>
     <li><b>Open a server’s port on your Mac.</b> One click in the overview, and the page opens in your browser.</li>
-    <li><b>Logs you can read.</b> Filter what a command prints, show only errors, group the ones that repeat, and be told when a word turns up.</li>
     <li><b>A second opinion.</b> Have another agent read the changes before you commit them.</li>
     <li><b>Marks on what slips through.</b> A skipped test, a new package, a port open to everyone, a CI script that strangers can abuse, or a variable that your .env lacks.</li>
     <li><b>Commands you can find again.</b> Search what you ran, on which host, and whether it failed.</li>
     <li><b>Marks for every command.</b> Jump from one to the next, and copy the last output with one key.</li>
-    <li><b>A real editor.</b> It shows your changes before you save, and asks if they break a JSON, TOML or YAML file. Type <code>thedott</code> and a file name to open a file from the prompt.</li>
+    <li><b>A real editor.</b> It shows your changes before you save, and asks if they break a JSON, TOML or YAML file. Open a file from the prompt with <code>thedott</code>, and let git and Claude Code open it for messages and long prompts.</li>
     <li><b>Your agent on your servers.</b> Let an agent on your Mac, such as Claude Code, work through a login that is already open, without giving it a key. What only reads runs at once, and you are asked about the rest.</li>
     <li><b>The same file on two computers.</b> Compare a configuration on your Mac with the one on a server, or between two servers.</li>
     <li><b>Whose port is that?</b> See which project holds a port on your Mac, and which dev servers still run although their terminal is long closed.</li>
@@ -162,7 +171,7 @@
     <li><b>How much is left of your plan.</b> See the limits of Codex and Claude Code and when they reset, before you start something big.</li>
     <li><b>What your agents used.</b> Tokens of Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code by project and model, for today, a week or a month.</li>
     <li><b>What your agents get.</b> See which instructions, skills, MCP servers and hooks each agent finds in a folder and what it may do without asking, and pass skills and servers on to another agent.</li>
-    <li><b>Finished copies, cleaned up.</b> See which worktrees are merged and which still hold work, and delete them safely.</li>
+    <li><b>Copies without surprises.</b> See which worktrees would conflict with each other before you merge, which are merged and which still hold work, and delete them safely.</li>
     <li><b>Commands with blanks.</b> Save a command or a message to an agent, and fill in the pod or the ticket when you use it.</li>
     <li><b>Project commands.</b> Run a script from package.json, a Makefile, a justfile, a Taskfile or a Compose service by typing its name.</li>
     <li><b>A notification when it matters.</b> When an agent needs you or a long command ends while you’re elsewhere.</li>

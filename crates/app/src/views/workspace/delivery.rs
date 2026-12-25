@@ -1,11 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::services::app_paths;
 
 use super::Workspace;
-use crate::actions::{ReviewPlan, ShowPipeline};
+use crate::actions::{ReviewPlan, ShowOpenRequests, ShowPipeline};
 use crate::prompt;
 use crate::views::pipeline_dialog::{PipelineDialog, PipelineDialogEvent};
 use crate::views::plan_dialog::{PlanDialog, PlanDialogEvent};
+use crate::views::request_search::{RequestSearch, RequestSearchEvent};
 
 /// What happens to the changes after they are made.
 impl Workspace {
@@ -30,6 +32,23 @@ impl Workspace {
         })
         .detach();
         self.show_dialog(dialog, cx);
+    }
+
+    /// Shows the user’s open pull requests in all repositories.
+    pub(super) fn show_open_requests(&mut self, _: &ShowOpenRequests, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<RequestSearch>(window, cx) {
+            return;
+        }
+        let search = cx.new(|cx| RequestSearch::new(window, cx));
+        cx.subscribe_in(&search, window, |this, _, event: &RequestSearchEvent, window, cx| {
+            this.dismiss(window, cx);
+            // The terminal in front may be on a server, but `gh` was asked on this Mac.
+            if let RequestSearchEvent::Propose(command) = event {
+                this.open_with_proposal(app_paths::home().to_string_lossy().into(), command.clone(), window, cx);
+            }
+        })
+        .detach();
+        self.show_dialog(search, cx);
     }
 
     /// Shows what a saved Terraform plan in the folder of the terminal in front would do.

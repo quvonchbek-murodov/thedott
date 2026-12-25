@@ -19,13 +19,14 @@ const MAX_CHECKS: usize = 300;
 const MAX_RERUNS: usize = 5;
 const LONGEST_COMMENT: usize = 8000;
 /// A question from this app can’t be answered, and hints about updates would be taken for errors.
-const QUIET: &str = "export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1; unset GH_DEBUG CLICOLOR_FORCE\n";
+pub(crate) const QUIET: &str =
+    "export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1; unset GH_DEBUG CLICOLOR_FORCE\n";
 
 const THREADS: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
      pullRequest(number: $number) { reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved isOutdated \
      path line originalLine comments(first: 20) { nodes { author { login } body } } } } } } }";
 
-static PULL_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static PULL_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^https://([\w.-]+)/([\w.-]+)/([\w.-]+)/pull/\d+$").expect("the built-in pattern is valid")
 });
 static RUN: LazyLock<Regex> = LazyLock::new(|| {

@@ -13,8 +13,8 @@ use thedott_core::services::timestamp;
 use super::Workspace;
 use crate::actions::{
     QueueMessage, ResumeSession, ReviewChanges, RunOnHosts, SearchCommands, SearchFiles, ShowAgentSetup, ShowCheck,
-    ShowCluster, ShowDocker, ShowPipeline, ShowSnippets, ShowUsage, ShowWorktrees, ToggleFiles, ToggleOverview,
-    ToggleSidebar,
+    ShowCluster, ShowDocker, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowUsage, ShowUsedSpace, ShowWorktrees,
+    ToggleFiles, ToggleOverview, ToggleSidebar,
 };
 use crate::session::Session;
 use crate::settings::Settings;
@@ -326,6 +326,7 @@ fn tools_button() -> impl IntoElement {
     icon_button("tools", IconName::LayoutGrid, "Tools").dropdown_menu(|menu, _, _| {
         menu.menu("Review changes", Box::new(ReviewChanges))
             .menu("Pull request and CI…", Box::new(ShowPipeline))
+            .menu("Your pull requests…", Box::new(ShowOpenRequests))
             .menu("Worktrees…", Box::new(ShowWorktrees))
             .separator()
             .menu("Resume session…", Box::new(ResumeSession))
@@ -333,6 +334,7 @@ fn tools_button() -> impl IntoElement {
             .menu("What agents get here…", Box::new(ShowAgentSetup))
             .separator()
             .menu("Overview", Box::new(ToggleOverview))
+            .menu("What takes up space…", Box::new(ShowUsedSpace))
             .menu("Docker", Box::new(ShowDocker))
             .menu("Cluster", Box::new(ShowCluster))
             .menu("Run on several hosts…", Box::new(RunOnHosts))

@@ -41,6 +41,7 @@ mod keep_awake;
 pub mod kubectl;
 pub mod log_lines;
 mod migration_hints;
+pub mod open_requests;
 pub mod overview;
 mod package_files;
 pub mod pipeline;

@@ -311,7 +311,13 @@ impl Workspace {
     }
 
     /// Opens a terminal in a folder on this Mac with a command at its prompt, for the user to check and run.
-    fn open_with_proposal(&mut self, path: String, command: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_with_proposal(
+        &mut self,
+        path: String,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let session = self.open_last(Bookmark { host: None, path }, None, window, cx);
         if shell_integration::reports_prompts() {
             return session.update(cx, |session, _| session.propose_at_start(command));

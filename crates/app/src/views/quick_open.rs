@@ -69,6 +69,7 @@ pub struct QuickOpen {
 fn other_words(name: &str) -> &'static str {
     match name {
         "Pull request and CI" => "pipeline checks github gitlab actions workflow merge request",
+        "Your pull requests" => "open prs github review requested merge checks failed list",
         "Review Terraform plan" => "tofu opentofu infrastructure apply",
         "Docker" => "podman containers images volumes compose",
         "Cluster" => "kubernetes kubectl pods k8s",
@@ -117,6 +118,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Review changes", Box::new(ReviewChanges)),
         ("Check after each turn", Box::new(ShowCheck)),
         ("Pull request and CI", Box::new(ShowPipeline)),
+        ("Your pull requests", Box::new(ShowOpenRequests)),
         ("Review Terraform plan", Box::new(ReviewPlan)),
         ("Send to agent", Box::new(SendToAgent)),
         ("Next messages for the agent", Box::new(QueueMessage)),

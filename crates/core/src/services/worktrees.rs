@@ -75,7 +75,46 @@ git worktree list --porcelain | sed -n '2,$s/^worktree //p' | head -n 100 | whil
 done
 "#;
 
+/// Tries out merges with the main folder and between the worktrees whose paths follow, with what isn’t committed yet but
+/// without new files. What it makes goes to a place of its own. Git before version 2.38 can’t do that.
+const COLLIDE: &str = r#"
+export GIT_OPTIONAL_LOCKS=0
+base=$(git rev-parse -q --verify 'HEAD^{commit}') || exit 0
+objects=$(cd -- "$(git rev-parse --git-common-dir)/objects" && pwd) || exit 1
+tried=$(mktemp -d "${TMPDIR:-/tmp}/thedott.XXXXXX") || exit 1
+trap 'rm -rf -- "$tried"' EXIT
+apart() { GIT_OBJECT_DIRECTORY=$tried GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects "$@"; }
+# Prints the commit, or one with the changes that aren’t committed.
+as_it_is() {
+  cp -- "$(git rev-parse --git-path index)" "$tried/index" 2>/dev/null &&
+    GIT_INDEX_FILE=$tried/index apart git add -u -- "$(git rev-parse --show-toplevel)" 2>/dev/null &&
+    all=$(GIT_INDEX_FILE=$tried/index apart git write-tree 2>/dev/null) &&
+    GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a \
+      apart git commit-tree "$all" -p HEAD -m a 2>/dev/null || git rev-parse -q --verify HEAD
+}
+collide() {
+  files=$(apart git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$1" "$2" 2>/dev/null)
+  [ $? = 1 ] || return
+  files=$(printf '%s\n' "$files" | sed 1d | sort -u)
+  printf '%s\0%s\0%s\0%s\0' "$3" "$4" "$(printf '%s\n' "$files" | grep -c .)" "$(printf '%s\n' "$files" | head -n 20)"
+}
+number=0
+for path do
+  number=$((number + 1))
+  commit=$(cd -- "$path" 2>/dev/null && as_it_is) || continue
+  collide "$base" "$commit" $number 0
+  while read -r other before; do
+    collide "$other" "$commit" $number $before
+  done < "$tried/before"
+  echo "$commit $number" >> "$tried/before"
+done 2>/dev/null
+exit 0
+"#;
+/// Each of them is compared with all others.
+const MAX_COMPARED: usize = 12;
+
 /// The worktrees of a repository besides its main folder.
+#[derive(Clone)]
 pub struct Overview {
     pub main: String,
     /// What is checked out in the main folder, if it is a branch.
@@ -85,6 +124,7 @@ pub struct Overview {
     pub total: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct KeptWorktree {
     pub path: String,
     pub branch: Option<String>,
@@ -183,6 +223,41 @@ pub fn overview(connection: Option<&SshConnection>, directory: &str) -> Result<O
     worktrees.sort_by_key(|worktree| std::cmp::Reverse(worktree.used));
     let total = Some(total).filter(|total| *total > worktrees.len());
     Ok(Overview { main, branch, worktrees, total })
+}
+
+/// A merge that would leave conflicts to solve by hand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Collision {
+    /// The path of the worktree.
+    pub path: String,
+    /// The path of the other one, or `None` for what is committed in the main folder.
+    pub with: Option<String>,
+    /// The files, or the first of them if there are many.
+    pub files: Vec<String>,
+    pub count: usize,
+}
+
+/// Which worktrees can’t be merged into the main folder without conflicts, or not one after the other. Each pair is
+/// there once.
+pub fn collisions(connection: Option<&SshConnection>, overview: &Overview) -> Result<Vec<Collision>, FileError> {
+    let has_something =
+        |worktree: &&KeptWorktree| matches!(worktree.state, WorktreeState::Changed | WorktreeState::Ahead(_));
+    let paths: Vec<_> = overview.worktrees.iter().filter(has_something).map(|worktree| &worktree.path).collect();
+    let paths = &paths[..paths.len().min(MAX_COMPARED)];
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values = paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(" ");
+    let output =
+        String::from_utf8_lossy(&run(connection, &overview.main, &format!("set -- {values}\n{COLLIDE}"))?).into_owned();
+    let path = |number: &str| Some(paths.get(number.parse::<usize>().ok()?.checked_sub(1)?)?.to_string());
+    let parts: Vec<_> = output.split_terminator('\0').collect();
+    let collisions = parts.as_chunks::<4>().0.iter().filter_map(|parts| {
+        let files: Vec<_> = parts[3].lines().map(String::from).collect();
+        let count = parts[2].trim().parse().ok()?;
+        Some(Collision { path: path(parts[0])?, with: path(parts[1]), files, count })
+    });
+    Ok(collisions.collect())
 }
 
 /// The same folders without links in their paths, as git names them. One that can’t be read stays as it is.

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -9,7 +10,7 @@ use thedott_core::models::HostColor;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::SshConnection;
 use thedott_core::services::plain_text::without_disguises;
-use thedott_core::services::worktrees::{self, KeptWorktree, Overview, WorktreeState};
+use thedott_core::services::worktrees::{self, Collision, KeptWorktree, Overview, WorktreeState};
 
 use crate::actions::NewAgentTask;
 use crate::{theme, ui};
@@ -31,6 +32,8 @@ pub struct WorktreesDialog {
     directory: String,
     /// Missing while they are looked for.
     found: Option<Result<Overview, String>>,
+    /// Missing while merges are tried out.
+    collisions: Option<Vec<Collision>>,
     focus: FocusHandle,
     looking: Task<()>,
 }
@@ -46,7 +49,7 @@ impl WorktreesDialog {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut this = Self { connection, directory, found: None, focus, looking: Task::ready(()) };
+        let mut this = Self { connection, directory, found: None, collisions: None, focus, looking: Task::ready(()) };
         this.look(cx);
         this
     }
@@ -58,13 +61,24 @@ impl WorktreesDialog {
             self.directory.clone_from(&overview.main);
         }
         let (connection, directory) = (self.connection.clone(), self.directory.clone());
-        let looking =
-            cx.background_executor().spawn(async move { worktrees::overview(connection.as_deref(), &directory) });
+        let origin = connection.clone();
+        let looking = cx.background_executor().spawn(async move { worktrees::overview(origin.as_deref(), &directory) });
         self.looking = cx.spawn(async move |this, cx| {
             let found = looking.await.map_err(|error| error.to_string());
+            let overview = found.as_ref().ok().cloned();
             // Fails only if the dialog has closed.
             let _ = this.update(cx, |this, cx| {
                 this.found = Some(found);
+                this.collisions = None;
+                cx.notify();
+            });
+            let Some(overview) = overview else { return };
+            let trying = cx
+                .background_executor()
+                .spawn(async move { worktrees::collisions(connection.as_deref(), &overview).unwrap_or_default() });
+            let collisions = trying.await;
+            let _ = this.update(cx, |this, cx| {
+                this.collisions = Some(collisions);
                 cx.notify();
             });
         });
@@ -101,10 +115,9 @@ impl WorktreesDialog {
             None => without_disguises(file_name(&worktree.path)),
         };
         let button = |id: &'static str, label: &'static str| Button::new((id, index)).xsmall().label(label);
+        let collisions = self.collisions(overview, worktree, cx);
         let (opened, deleted) = (worktree.path.clone(), worktree.path.clone());
-        div()
-            .px_2()
-            .py_1p5()
+        let row = div()
             .flex()
             .items_center()
             .gap_3()
@@ -133,7 +146,33 @@ impl WorktreesDialog {
                         cx.listener(move |_, _, _, cx| cx.emit(WorktreesDialogEvent::Delete(deleted.clone()))),
                     ),
                 )
-            })
+            });
+        div().px_2().py_1p5().flex().flex_col().gap_0p5().child(row).children(collisions)
+    }
+
+    /// Tells what would stand in the way of merging this worktree.
+    fn collisions(&self, overview: &Overview, worktree: &KeptWorktree, cx: &App) -> Vec<impl IntoElement + use<>> {
+        let orange = theme::host_color(HostColor::Orange, cx);
+        let name = |path: &String| {
+            let other = overview.worktrees.iter().find(|other| other.path == *path);
+            without_disguises(other.and_then(|other| other.branch.as_deref()).unwrap_or(file_name(path)))
+        };
+        let main = overview.branch.as_deref().map_or("the main folder".into(), without_disguises);
+        let found = self.collisions.iter().flatten().enumerate().filter_map(|(index, collision)| {
+            let other = match &collision.with {
+                None if collision.path == worktree.path => main.clone(),
+                Some(with) if collision.path == worktree.path => name(with),
+                Some(with) if *with == worktree.path => name(&collision.path),
+                _ => return None,
+            };
+            let files = without_disguises(&collision.files.join("\n"));
+            let first = collision.files.first().map_or("", |file| file_name(file));
+            let more = if collision.count > 1 { format!(" and {} more", collision.count - 1) } else { String::new() };
+            let text = format!("Conflicts with {other} in {}{more}", without_disguises(first));
+            let line = ui::small(cx).truncate().text_color(orange).child(text);
+            Some(line.id(("collision", index)).tooltip(move |window, cx| Tooltip::new(files.clone()).build(window, cx)))
+        });
+        found.collect()
     }
 }
 
@@ -182,8 +221,9 @@ impl Render for WorktreesDialog {
                 total.map(|(shown, total)| ui::small(cx).child(format!("{shown} of {total} worktrees are shown."))),
             )
             .child(ui::small(cx).child(
-                "A branch counts as merged if merging it would change nothing, so squashed commits count too. Deleting \
-                 a worktree leaves its branch.",
+                "A branch counts as merged if merging it would change nothing, so squashed commits count too. For \
+                 conflicts, merges are only tried out, also with changes that aren’t committed. Deleting a worktree \
+                 leaves its branch.",
             ));
         ui::dialog(px(680.0), content, cx)
     }

@@ -5,7 +5,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::vte::ansi::CursorShape;
+use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
@@ -418,7 +418,7 @@ fn draw(
         drawing.cursor.push(fill(area, palette.background));
         drawing.cursor_lines.push((cursor_origin, line));
     } else if is_visible {
-        let color = palette.foreground;
+        let color = palette.at(NamedColor::Cursor as usize, content.colors);
         match content.cursor.shape {
             CursorShape::Hidden => {}
             CursorShape::Block if is_focused => {

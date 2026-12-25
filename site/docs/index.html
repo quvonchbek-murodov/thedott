@@ -331,6 +331,16 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <section id="new">
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.9.1</h3>
+<ul><li>“Only look” lets an agent on your Mac read on a server without changing anything, and a list shows what agents ran there.</li>
+<li>If a login fails, you see why, with what helps.</li>
+<li>Pictures show in the terminal.</li>
+<li><kbd>⇧⌘J</kbd> picks paths, commits and names from the screen with the keyboard.</li>
+<li>Mark files as read while you review changes, and later see only what is new.</li>
+<li>See what takes up space on your Mac or a server, and what can be built again.</li>
+<li>Your open pull requests in all repositories, certificates that end soon in the cluster, and agents that were left behind have their own lists.</li>
+<li>You are told about passwords and keys that agents keep in their settings.</li>
+<li>Vim, Neovim and others can ask what the terminal can do, and the cursor blinks if they want it to.</li></ul>
 <h3>0.9.0</h3>
 <ul><li><b>Important:</b> commits from the changes panel no longer leave the repository broken when you leave out some of the changed files. If you committed like this with an earlier version, run <code>git fsck</code> there. If it reports a missing tree and the files are still in the folder, <code>git add -A &amp;&amp; git write-tree</code> can usually bring it back.</li>
 <li>You can quit the app while agents, commands and connections go on, and find everything as you left it. The Dock asks too, instead of ending them.</li>

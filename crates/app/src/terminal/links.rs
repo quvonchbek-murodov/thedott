@@ -26,14 +26,11 @@ pub fn at(term: &Term<Listener>, point: Point) -> Option<Link> {
     let grid = term.grid();
     if let Some(link) = grid[point].hyperlink()
         && !is_prompt_link(link.uri())
+        // Only addresses that open in a browser or mail app: the output may come from an untrusted server. Of others, such
+        // as those of files, what is shown counts, like without a link.
+        && SCHEMES.iter().any(|scheme| link.uri().starts_with(scheme))
     {
-        // Only addresses that open in a browser or mail app: the output may come from an untrusted server.
-        let uri = link.uri().to_string();
-        return SCHEMES.iter().any(|scheme| uri.starts_with(scheme)).then_some(Link {
-            target: Target::Url(uri),
-            start: point,
-            end: point,
-        });
+        return Some(Link { target: Target::Url(link.uri().to_string()), start: point, end: point });
     }
 
     let mut text = Vec::new();

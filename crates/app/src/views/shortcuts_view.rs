@@ -38,6 +38,7 @@ fn commands() -> Vec<Shortcut> {
         ("Next command", Box::new(NextCommand)),
         ("Latest output", Box::new(GoToLatestOutput)),
         ("Copy last output", Box::new(CopyLastOutput)),
+        ("Pick from the screen", Box::new(PickFromScreen)),
         ("Filter output", Box::new(FilterOutput)),
         ("Clear", Box::new(ClearTerminal)),
     ]

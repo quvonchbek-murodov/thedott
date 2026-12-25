@@ -76,6 +76,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Bookmark This Folder", ToggleBookmark),
             MenuItem::separator(),
             MenuItem::action("Copy Last Output", CopyLastOutput),
+            MenuItem::action("Pick from the Screen", PickFromScreen),
             MenuItem::action("Copy Last Answer", CopyLastAnswer),
             MenuItem::action("Filter Output", FilterOutput),
             MenuItem::action("Copy Commands as Runbook", CopyRunbook),

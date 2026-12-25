@@ -61,6 +61,7 @@ actions!(
         NextCommand,
         GoToLatestOutput,
         CopyLastOutput,
+        PickFromScreen,
         CopyLastAnswer,
         FilterOutput,
         ClearTerminal, //
@@ -119,6 +120,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-down", NextCommand, Some("Terminal")),
         KeyBinding::new("cmd-down", GoToLatestOutput, Some("Terminal")),
         KeyBinding::new("cmd-shift-c", CopyLastOutput, None),
+        KeyBinding::new("cmd-shift-j", PickFromScreen, None),
         KeyBinding::new("cmd-alt-c", CopyLastAnswer, None),
         KeyBinding::new("cmd-alt-f", FilterOutput, None),
         KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")),

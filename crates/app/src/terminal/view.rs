@@ -3,6 +3,7 @@ mod find;
 mod input;
 pub mod keeping;
 mod mouse;
+mod picking;
 mod suggestion;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ use thedott_core::services::shell_events::ShellEvent;
 use thedott_core::services::{CommandHistory, ProgramState, ProgramStatus, ProgramStatuses, coding_agents};
 
 pub use commands::{CommandRecord, FinishedCommand};
+use picking::Picking;
 
 use super::element::{Frame, TerminalElement};
 use super::emulator::{Emulator, EmulatorEvent, Process};
@@ -84,6 +86,7 @@ pub struct TerminalView {
     reported_cell: Option<GridPoint>,
     scroll_remainder: Pixels,
     find_bar: Option<Entity<FindBar>>,
+    picking: Option<Picking>,
     history: Entity<CommandHistory>,
     statuses: ProgramStatuses,
     resume_reports: ResumeReports,
@@ -153,6 +156,7 @@ impl TerminalView {
             reported_cell: None,
             scroll_remainder: px(0.0),
             find_bar: None,
+            picking: None,
             history,
             statuses: ProgramStatuses::default(),
             resume_reports: ResumeReports::default(),
@@ -206,6 +210,7 @@ impl TerminalView {
             EmulatorEvent::Wakeup => {
                 emulator.acknowledge_wakeup();
                 self.awaits_echo = false;
+                self.update_picks();
                 cx.notify();
             }
             EmulatorEvent::Status(report) => self.update_statuses(|statuses| statuses.apply(report), cx),
@@ -332,6 +337,7 @@ impl Render for TerminalView {
             .child(TerminalElement::new(cx.entity()))
             .children(self.block_actions(cx))
             .children(self.latest_button(cx))
+            .children(self.pick_labels(cx))
             .children(self.find_bar.clone())
     }
 }

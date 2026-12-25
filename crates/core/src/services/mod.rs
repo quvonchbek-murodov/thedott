@@ -62,6 +62,7 @@ pub mod risky_commands;
 pub mod rollouts;
 pub mod runbook;
 pub mod saved_plan;
+pub mod screen_picks;
 mod script;
 pub mod secrets;
 pub mod server_checks;

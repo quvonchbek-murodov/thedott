@@ -186,6 +186,9 @@ impl TerminalView {
         if !self.focus.is_focused(window) {
             return;
         }
+        if self.pick_with(&event.keystroke, cx) {
+            return cx.stop_propagation();
+        }
         let Some(emulator) = &self.emulator else { return };
         let keystroke = &event.keystroke;
         let mode = *emulator.term.lock().mode();

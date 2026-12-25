@@ -691,6 +691,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoToLatestOutput, _, cx| {
                 this.with_terminal(cx, |terminal, cx| terminal.scroll_to_latest(cx));
             }))
+            .on_action(cx.listener(|this, _: &PickFromScreen, window, cx| {
+                this.with_terminal(cx, |terminal, cx| terminal.start_picking(window, cx));
+            }))
             .on_action(cx.listener(|this, _: &ClearTerminal, _, cx| {
                 this.with_terminal(cx, |terminal, cx| terminal.clear(cx));
             }))

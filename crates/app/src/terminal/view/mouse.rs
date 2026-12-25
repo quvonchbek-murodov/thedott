@@ -53,6 +53,7 @@ impl TerminalView {
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.stop_picking(cx);
         let Some(frame) = &self.frame else { return };
         if let Some((_, prompt)) = frame.header.filter(|(area, _)| area.contains(&event.position)) {
             return self.scroll_to_prompt(prompt, cx);
@@ -185,6 +186,7 @@ impl TerminalView {
             }
         } else {
             emulator.term.lock().scroll_display(Scroll::Delta(lines));
+            self.update_picks();
             cx.notify();
         }
     }

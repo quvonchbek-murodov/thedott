@@ -7,14 +7,18 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::services::code_changes;
+use thedott_core::services::program_keeper::{self, Keeper};
 use url::Url;
 
 use crate::actions::*;
 use crate::saved_state::{self, SavedWindow};
+use crate::session::Session;
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::views::{Workspace, palette};
-use crate::{actions, global_shortcut, menus, prompt, terminal, theme};
+use crate::{actions, global_shortcut, menus, prompt, quit_request, terminal, theme};
+
+type OpenWindow = (AnyWindowHandle, WeakEntity<Workspace>);
 
 /// How long the app may take to come to the front.
 const UNTIL_SHOWN: Duration = Duration::from_millis(400);
@@ -22,7 +26,7 @@ const UNTIL_SHOWN: Duration = Duration::from_millis(400);
 /// Every open window, and what they share.
 struct Windows {
     stores: Stores,
-    open: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
+    open: Vec<OpenWindow>,
     /// What was last written for the next launch.
     saved: Vec<SavedWindow>,
     /// Counts what was to be written.
@@ -63,6 +67,7 @@ pub fn run() {
         remove_old_copies(cx);
         open_folders(opened, cx);
         follow_global_shortcut(cx);
+        follow_quit_requests(cx);
         cx.on_system_notification_response(|response, cx| show_terminal(response.tag, cx));
         cx.activate(true);
     });
@@ -105,8 +110,7 @@ fn open_folder(path: &str, cx: &mut App) -> bool {
     // From front to back. It is empty if all are minimized.
     let front = cx.window_stack().unwrap_or_default();
     let open = cx.global::<Windows>().open.iter().filter(|(_, workspace)| workspace.is_upgradable());
-    let place =
-        |(window, _): &&(AnyWindowHandle, WeakEntity<Workspace>)| front.iter().position(|other| other == window);
+    let place = |(window, _): &&OpenWindow| front.iter().position(|other| other == window);
     let Some((window, workspace)) = open.min_by_key(|open| place(open).unwrap_or(usize::MAX)).cloned() else {
         return false;
     };
@@ -119,6 +123,20 @@ fn open_folder(path: &str, cx: &mut App) -> bool {
 }
 
 /// Shows the app when the user presses the keys they chose for that, or hides it if it is in front already.
+fn follow_quit_requests(cx: &mut App) {
+    let mut requests = quit_request::requests();
+    cx.spawn(async move |cx| {
+        while requests.next().await.is_some() {
+            cx.update(|cx| {
+                // There may be a question, and another app is in front.
+                cx.activate(true);
+                quit(cx);
+            });
+        }
+    })
+    .detach();
+}
+
 fn follow_global_shortcut(cx: &mut App) {
     let mut presses = global_shortcut::presses();
     // Whoever chose the keys sees in the settings if they don’t work.
@@ -178,8 +196,10 @@ fn keep_saved(cx: &mut App) {
             // Writing waits for the disk, which would make typing stutter.
             let changed = cx.update(|cx| {
                 let windows = open_windows(cx);
-                // Closing the last window doesn't forget it, so quitting afterwards still brings it back.
-                let is_changed = !windows.is_empty() && windows != cx.global::<Windows>().saved;
+                let state = cx.global::<Windows>();
+                // Closing the last window doesn't forget it, so quitting afterwards still brings it back. Once the app
+                // quits, only what `quit` has written says where programs go on.
+                let is_changed = !windows.is_empty() && !state.is_quitting && windows != state.saved;
                 is_changed.then(|| (windows, next_save(cx)))
             });
             if let Some((windows, number)) = changed {
@@ -220,8 +240,12 @@ fn remove_old_copies(cx: &mut App) {
             // Launching comes first. The app may also have quit while files were still being put back.
             let waiting = cx.background_executor().timer(Duration::from_secs(60));
             async move {
+                // Not those that keep the programs of this launch, which can quit before the time is up.
+                let keepers = program_keeper::keepers();
                 waiting.await;
                 code_changes::remove_old_copies(false);
+                // Programs that no window has asked for could never be seen again.
+                keepers.into_iter().for_each(Keeper::end);
             }
         })
         .detach();
@@ -292,15 +316,76 @@ fn open_window(saved: Option<SavedWindow>, cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
+/// Asks whether the programs in the terminals should go on without the app. `None` if the user cancelled.
+async fn asks_to_keep(windows: &[OpenWindow], cx: &mut AsyncApp) -> Option<bool> {
+    let programs: Vec<String> = cx.update(|cx| {
+        let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
+        let sessions = workspaces.flat_map(|workspace| workspace.read(cx).sessions().to_vec());
+        sessions.filter_map(|session| Some(session.read(cx).running_program(cx)?.chars().take(60).collect())).collect()
+    });
+    let (question, stop) = match &programs[..] {
+        [] => return Some(false),
+        [program] => (format!("Keep “{program}” running?"), "Stop it"),
+        _ => (format!("Keep {} programs running?", programs.len()), "Stop them"),
+    };
+    let detail = "Your terminals go on without the app and are there again the next time you open thedott.dev. Logging \
+                  out or restarting your Mac stops them.";
+    let answers = [PromptButton::ok("Keep running"), PromptButton::cancel("Cancel"), PromptButton::new(stop)];
+    let front = cx.update(|cx| cx.active_window()).or(windows.first().map(|(window, _)| *window))?;
+    let answer = front.update(cx, |_, window, cx| {
+        window.activate_window();
+        window.prompt(PromptLevel::Info, &question, Some(detail), &answers, cx)
+    });
+    match answer.ok()?.await {
+        Ok(0) => Some(true),
+        Ok(2) => Some(false),
+        _ => None,
+    }
+}
+
+/// Lets the programs in the terminals go on, and writes down where.
+fn keep_programs(keeper: &Keeper, open: &mut [(Vec<Entity<Session>>, SavedWindow)], cx: &mut App) {
+    for (session, saved) in open.iter_mut().flat_map(|(sessions, saved)| sessions.iter().zip(&mut saved.terminals)) {
+        let Some((terminal, state)) = session.update(cx, |session, cx| session.hand_over(cx)) else { continue };
+        // If this fails, the program ends, and the next launch offers to continue it as after a crash.
+        saved.kept = keeper.keep(&terminal, &state).ok();
+    }
+}
+
+/// Waits until terminals from last time have their programs back, which takes a moment after the launch. A program that
+/// is on its way would end with the app.
+async fn wait_for_programs(windows: &[OpenWindow], cx: &mut AsyncApp) {
+    for _ in 0..100 {
+        let is_waiting = cx.update(|cx| {
+            let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
+            let mut sessions = workspaces.flat_map(|workspace| workspace.read(cx).sessions().to_vec());
+            sessions.any(|session| session.read(cx).kept_program().is_some())
+        });
+        if !is_waiting {
+            return;
+        }
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+    }
+}
+
 fn quit(cx: &mut App) {
     let windows = cx.global::<Windows>().open.clone();
-    // Answering the questions below closes files.
-    let open = open_windows(cx);
     cx.spawn(async move |cx| {
-        for (window, workspace) in windows {
+        wait_for_programs(&windows, cx).await;
+        let Some(keeps_programs) = asks_to_keep(&windows, cx).await else { return };
+        // Answering the questions below closes files.
+        let mut open: Vec<_> = cx.update(|cx| {
+            let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
+            let open = workspaces.map(|workspace| {
+                let workspace = workspace.read(cx);
+                (workspace.sessions().to_vec(), workspace.saved(cx))
+            });
+            open.filter(|(sessions, _)| !sessions.is_empty()).collect()
+        });
+        for (window, workspace) in &windows {
             // A window that has closed has nothing to confirm.
             let confirming = window.update(cx, |_, window, cx| {
-                workspace.update(cx, |workspace, cx| workspace.confirm_close(window, cx)).ok()
+                workspace.update(cx, |workspace, cx| workspace.confirm_close(false, window, cx)).ok()
             });
             if let Ok(Some(confirming)) = confirming
                 && !confirming.await
@@ -308,9 +393,23 @@ fn quit(cx: &mut App) {
                 return;
             }
         }
+        if keeps_programs {
+            match cx.background_executor().spawn(async { Keeper::start() }).await {
+                Ok(keeper) => cx.update(|cx| keep_programs(&keeper, &mut open, cx)),
+                Err(error) => {
+                    let Some((window, _)) = windows.first() else { return };
+                    // Fails only if the window has closed.
+                    let _ = window.update(cx, |_, window, cx| {
+                        prompt::show_error("The programs can’t go on without the app", &error.to_string(), window, cx);
+                    });
+                    return;
+                }
+            }
+        }
         cx.update(|cx| {
-            save_windows(open, cx);
+            save_windows(open.into_iter().map(|(_, saved)| saved).collect(), cx);
             cx.global_mut::<Windows>().is_quitting = true;
+            quit_request::allow();
             cx.quit();
         });
     })

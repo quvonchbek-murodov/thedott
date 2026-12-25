@@ -4,6 +4,7 @@ mod global_shortcut;
 mod login_item;
 mod menus;
 mod prompt;
+mod quit_request;
 mod saved_state;
 mod session;
 mod settings;
@@ -13,14 +14,16 @@ mod theme;
 mod ui;
 mod views;
 
-use thedott_core::services::host_follow;
+use thedott_core::services::{host_follow, program_keeper};
 
 fn main() {
     let arguments: Vec<_> = std::env::args_os().skip(1).map(|it| it.to_string_lossy().into_owned()).collect();
-    if let Some((first, rest)) = arguments.split_first()
-        && first == host_follow::ARGUMENT
-    {
-        std::process::exit(host_follow::run(rest));
+    if let Some((first, rest)) = arguments.split_first() {
+        match first.as_str() {
+            host_follow::ARGUMENT => std::process::exit(host_follow::run(rest)),
+            program_keeper::ARGUMENT => std::process::exit(program_keeper::run(rest)),
+            _ => {}
+        }
     }
     app::run();
 }

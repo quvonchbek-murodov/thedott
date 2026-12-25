@@ -134,7 +134,11 @@ impl Workspace {
                 for terminal in saved.terminals {
                     let stores = this.stores.clone();
                     let session = cx.new(|cx| Session::restore(terminal, stores, window, cx));
-                    this.add(session, this.sessions.len(), window, cx);
+                    this.add(session.clone(), this.sessions.len(), window, cx);
+                    // It is running already, and the sidebar should show how it is doing.
+                    if session.read(cx).kept_program().is_some() {
+                        session.update(cx, |session, cx| session.start(window, cx));
+                    }
                 }
                 for [left, right] in saved.pairs {
                     if let (Some(left), Some(right)) = (this.sessions.get(left), this.sessions.get(right))
@@ -169,6 +173,10 @@ impl Workspace {
 
     pub fn session(&self) -> Option<&Entity<Session>> {
         self.sessions.get(self.active)
+    }
+
+    pub fn sessions(&self) -> &[Entity<Session>] {
+        &self.sessions
     }
 
     // Terminals
@@ -392,7 +400,7 @@ impl Workspace {
         if let Some(index) = self.sessions.iter().position(|open| *open == session) {
             self.show(index, window, cx);
         }
-        let confirming = session.update(cx, |session, cx| session.confirm_close(window, cx));
+        let confirming = session.update(cx, |session, cx| session.confirm_close(true, window, cx));
         cx.spawn_in(window, async move |this, cx| {
             if confirming.await {
                 // Fails only if the window has closed.
@@ -423,19 +431,26 @@ impl Workspace {
         if was_active { self.show(self.active, window, cx) } else { self.bring_forward(self.active, window, cx) }
     }
 
-    /// Asks about every terminal with unsaved files or a running command. Resolves to false if the user cancelled.
-    pub fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+    /// Asks about every terminal with unsaved files or a running command, as `Session::confirm_close` does. Resolves to
+    /// false if the user cancelled.
+    pub fn confirm_close(
+        &mut self,
+        asks_about_commands: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         let sessions = self.sessions.clone();
         cx.spawn_in(window, async move |this, cx| {
             for session in sessions {
                 let confirming = this.update_in(cx, |this, window, cx| {
-                    if !session.read(cx).needs_confirmation(cx) {
+                    let state = session.read(cx);
+                    if !(asks_about_commands && state.needs_confirmation(cx) || state.has_unfinished_files(cx)) {
                         return None;
                     }
                     window.activate_window();
                     let index = this.sessions.iter().position(|open| *open == session)?;
                     this.show(index, window, cx);
-                    Some(session.update(cx, |session, cx| session.confirm_close(window, cx)))
+                    Some(session.update(cx, |session, cx| session.confirm_close(asks_about_commands, window, cx)))
                 });
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
@@ -455,7 +470,7 @@ impl Workspace {
         if self.is_close_confirmed || !self.sessions.iter().any(|session| session.read(cx).needs_confirmation(cx)) {
             return true;
         }
-        let confirming = self.confirm_close(window, cx);
+        let confirming = self.confirm_close(true, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if confirming.await {
                 // Fails only if the window has closed.

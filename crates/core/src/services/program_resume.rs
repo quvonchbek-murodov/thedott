@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::services::plain_text::without_disguises;
@@ -29,7 +30,7 @@ unsafe extern "C" {
 }
 
 /// How a program says it can be brought back after a restart.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeCommand {
     pub process: i32,
     pub arguments: Vec<String>,
@@ -60,7 +61,7 @@ impl ResumeCommand {
 
 /// What the programs in one terminal report with OSC 7577, the Program Resume Protocol:
 /// <https://www.superlogical.com/rex/docs/build/program-resume>. The last report counts.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ResumeReports {
     /// Without one, nothing is believed.
     token: Option<String>,

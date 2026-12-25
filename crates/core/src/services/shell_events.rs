@@ -93,6 +93,11 @@ pub struct ShellScanner {
 }
 
 impl ShellScanner {
+    /// The start of what may be a report, which is not in the output yet.
+    pub fn held(&self) -> &[u8] {
+        &self.held
+    }
+
     pub fn scan(&mut self, bytes: &[u8]) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut output = Vec::with_capacity(bytes.len());

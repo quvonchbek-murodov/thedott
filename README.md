@@ -14,6 +14,7 @@ they changed, and keeps your servers and their files in the same window.
 - Give each task its own Git worktree, so that several agents can work on one project.
 - Run a check such as `make test` whenever an agent has changed something.
 - Search and resume past conversations, and read a recap of what happened while you were away.
+- Quit or update the app while agents and connections go on, and find everything as you left it.
 
 **Servers**
 

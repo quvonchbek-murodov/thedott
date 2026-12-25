@@ -17,6 +17,7 @@ gpui-kit = { version = "1", features = [
     "tree-sitter-yaml",
 ] }
 libc = "0.2"
+objc2 = "0.6"
 objc2-service-management = "0.3"
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }

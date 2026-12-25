@@ -6739,6 +6739,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "libc",
+ "objc2 0.6.5",
  "objc2-service-management",
  "portable-pty",
  "serde",

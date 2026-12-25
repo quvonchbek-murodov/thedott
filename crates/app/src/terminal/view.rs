@@ -1,6 +1,7 @@
 mod commands;
 mod find;
 mod input;
+pub mod keeping;
 mod mouse;
 mod suggestion;
 
@@ -10,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use alacritty_terminal::index::Point as GridPoint;
 use futures::StreamExt;
-use futures::channel::mpsc::unbounded;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::base::input::{Copy, Paste, Search, SelectAll};
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
@@ -171,7 +172,7 @@ impl TerminalView {
 
     /// Runs a program below what is on screen already.
     pub fn start(&mut self, process: Process, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let (sender, mut events) = unbounded();
+        let (sender, events) = unbounded();
         let last_prompt = self.records.keys().next_back().copied().unwrap_or(0);
         let scrollback = Settings::get(cx).scrollback;
         self.resume_reports = ResumeReports::new(process.environment.get(TOKEN_VARIABLE).cloned());
@@ -179,6 +180,11 @@ impl TerminalView {
         self.emulator = Some(Emulator::start(process, self.emulator.take(), last_prompt, scrollback, palette, sender)?);
         self.hovered_link = None;
         self.awaits_command = false;
+        self.follow(events, cx);
+        Ok(())
+    }
+
+    fn follow(&mut self, mut events: UnboundedReceiver<EmulatorEvent>, cx: &mut Context<Self>) {
         self._reader = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |this, cx| this.handle(event, cx)).is_err() {
@@ -187,7 +193,6 @@ impl TerminalView {
             }
         }));
         cx.notify();
-        Ok(())
     }
 
     pub fn stop(&mut self) {

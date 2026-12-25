@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::{PortForward, SshHost};
@@ -20,6 +22,14 @@ pub struct SshConnection {
     socket: PathBuf,
     /// Opened after the login, in addition to those of the host.
     added_forwards: Mutex<Vec<PortForward>>,
+}
+
+/// Finds a login again that went on while the app was closed.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct KeptLogin {
+    pub host: SshHost,
+    socket_name: String,
+    added_forwards: Vec<PortForward>,
 }
 
 impl SshConnection {
@@ -46,6 +56,27 @@ impl SshConnection {
     pub fn typed(host: SshHost, socket_name: &str) -> Option<Self> {
         let is_valid = !socket_name.is_empty() && socket_name.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-');
         (is_valid && host.problem().is_none()).then(|| Self::on_socket(host, app_paths::sockets().join(socket_name)))
+    }
+
+    /// What finds this login again. It must not be closed then.
+    pub fn keep(&self) -> Option<KeptLogin> {
+        let socket_name = self.socket.file_name()?.to_str()?.to_string();
+        let added_forwards = self.added_forwards.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        Some(KeptLogin { host: self.host.clone(), socket_name, added_forwards })
+    }
+
+    /// The same login for every terminal that used it, because the last of them closes it.
+    pub fn resume(login: KeptLogin) -> Arc<Self> {
+        static RESUMED: LazyLock<Mutex<HashMap<String, Weak<SshConnection>>>> = LazyLock::new(Mutex::default);
+        let mut resumed = RESUMED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(connection) = resumed.get(&login.socket_name).and_then(Weak::upgrade) {
+            return connection;
+        }
+        let mut connection = Self::on_socket(login.host, app_paths::sockets().join(&login.socket_name));
+        connection.added_forwards = Mutex::new(login.added_forwards);
+        let connection = Arc::new(connection);
+        resumed.insert(login.socket_name, Arc::downgrade(&connection));
+        connection
     }
 
     fn on_socket(host: SshHost, socket: PathBuf) -> Self {

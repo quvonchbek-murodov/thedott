@@ -1,11 +1,12 @@
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, PipeWriter, Write};
+use std::os::fd::OwnedFd;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
-use std::time::Instant;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -17,11 +18,15 @@ use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{Handler, Hyperlink, Processor, Rgb, StdSyncHandler};
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use serde::{Deserialize, Serialize};
 use thedott_core::services::program_status::{SUPPORT_REPLY, StatusReport};
 use thedott_core::services::shell_events::{AppearanceRequest, Piece, ShellEvent, ShellScanner};
 
+use super::drawing;
 use super::palette::{Palette, rgb_of};
+use super::pty::{Next, Pty};
+use super::unfinished::unfinished;
 
 /// Ends what a program may have left on when it crashed or its connection broke: the second screen, reports of the mouse,
 /// of keys and of the focus, which the shell would take for typing, a hidden cursor, long lines that are cut off, scrolling
@@ -45,6 +50,10 @@ const INPUT_SUFFIX: &str = ":input";
 const LEAVE_PROGRAM: &[u8] =
     b"\x1b[?1049l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b[?25h\
       \x1b7\x1b[r\x1b[?6l\x1b8\x1b[?6l\x0f\x1b(B\x1b[0m\x1b]8;;\x07\r\n";
+
+/// Nobody tells how a program ended that isn’t a child of the app. For `ssh`, this makes the app look whether the
+/// connection is still there.
+const UNKNOWN_STATUS: u32 = 255;
 
 pub enum EmulatorEvent {
     /// What the program calls its window.
@@ -76,7 +85,7 @@ pub struct Process {
     pub directory: std::path::PathBuf,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridSize {
     pub columns: usize,
     pub rows: usize,
@@ -127,12 +136,21 @@ struct Outlets {
     palette: Palette,
     /// Whether the program wants to know when the app turns dark or light.
     follows_appearance: bool,
+    /// Whether this was printed while the app was closed. Whoever asked something then doesn’t expect the answer any
+    /// more and would take it for typing.
+    is_past: bool,
 }
 
 impl Outlets {
+    fn answer(&self, bytes: impl Into<Vec<u8>>) {
+        if !self.is_past {
+            // Fails only after the program has ended.
+            drop(self.input.send(bytes.into()));
+        }
+    }
+
     fn report_appearance(&self) {
-        // Fails only after the program has ended.
-        drop(self.input.send(format!("\x1b[?997;{}n", if self.palette.is_dark() { 1 } else { 2 }).into_bytes()));
+        self.answer(format!("\x1b[?997;{}n", if self.palette.is_dark() { 1 } else { 2 }));
     }
 }
 
@@ -161,6 +179,7 @@ impl EventListener for Listener {
             Event::Title(title) => drop(outlets.events.unbounded_send(EmulatorEvent::Title(title))),
             Event::ResetTitle => drop(outlets.events.unbounded_send(EmulatorEvent::Title(String::new()))),
             // Reading the clipboard is not answered: a server must not see what was copied elsewhere.
+            Event::ClipboardStore(..) if outlets.is_past => {}
             Event::ClipboardStore(_, text) => drop(outlets.events.unbounded_send(EmulatorEvent::Copy(text))),
             Event::Bell => drop(outlets.events.unbounded_send(EmulatorEvent::Notification(None))),
             Event::ColorRequest(index, format) => outlets.replies.push(Reply::Color(index, format)),
@@ -177,9 +196,33 @@ pub struct Emulator {
     outlets: Arc<Mutex<Outlets>>,
     input: Sender<Vec<u8>>,
     size: Arc<Mutex<GridSize>>,
-    master: Box<dyn MasterPty + Send>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    pty: Arc<Pty>,
+    /// Ends when the program does, or earlier when something is written to the pipe.
+    reading: Option<(JoinHandle<Stopped>, PipeWriter)>,
+    /// Whether the system may have given the number of the program to another one.
+    has_exited: Arc<AtomicBool>,
     wakeup_sent: Arc<AtomicBool>,
+}
+
+/// What a terminal needs to go on after the app was closed.
+#[derive(Serialize, Deserialize)]
+pub struct KeptEmulator {
+    /// What was on and above the screen, as output that draws it again.
+    drawing: String,
+    size: GridSize,
+    prompt: u64,
+    follows_appearance: bool,
+    /// See `Stopped`.
+    #[serde(default)]
+    unfinished: Vec<u8>,
+}
+
+/// Where the reader was when it stopped.
+struct Stopped {
+    /// The number of the last prompt.
+    prompt: u64,
+    /// The start of a character or a sequence whose end hasn’t been read. Without it, the end would show as text.
+    unfinished: Vec<u8>,
 }
 
 impl Emulator {
@@ -205,27 +248,16 @@ impl Emulator {
         }
         let mut child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
-        let killer = child.clone_killer();
-        let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
-        let descriptor = pair.master.as_raw_fd();
-
-        // Writing can block while a program is busy, so it has a thread of its own.
-        let (input, pending) = channel::<Vec<u8>>();
-        thread::Builder::new().name("terminal-input".into()).spawn(move || {
-            for bytes in pending {
-                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
-                    break;
-                }
-            }
-        })?;
-
+        let descriptor = pair.master.as_raw_fd().ok_or_else(|| io::Error::other("The terminal has no file."))?;
+        let pty = Arc::new(Pty::copy(descriptor, child.process_id())?);
+        let (input, pending) = channel();
         let current = Outlets {
             events: events.clone(),
             input: input.clone(),
             replies: Vec::new(),
             palette,
             follows_appearance: false,
+            is_past: false,
         };
         let (term, outlets, size) = match &previous {
             Some(previous) => {
@@ -233,12 +265,7 @@ impl Emulator {
                 Processor::<StdSyncHandler>::new().advance(&mut *previous.term.lock(), LEAVE_PROGRAM);
                 (previous.term.clone(), previous.outlets.clone(), previous.size.clone())
             }
-            None => {
-                let (outlets, shared_size) = (Arc::new(Mutex::new(current)), Arc::new(Mutex::new(size)));
-                let listener = Listener { outlets: outlets.clone(), size: shared_size.clone() };
-                let config = Config { scrolling_history: scrollback, kitty_keyboard: true, ..Config::default() };
-                (Arc::new(FairMutex::new(Term::new(config, &size, listener))), outlets, shared_size)
-            }
+            None => Self::screen(current, size, scrollback),
         };
 
         let wakeup_sent = Arc::new(AtomicBool::new(false));
@@ -246,18 +273,93 @@ impl Emulator {
             term: term.clone(),
             outlets: outlets.clone(),
             events: events.clone(),
-            input: input.clone(),
             wakeup_sent: wakeup_sent.clone(),
             processor: Processor::new(),
             scanner: ShellScanner::default(),
             prompt,
         };
-        thread::Builder::new().name("terminal-output".into()).spawn(move || output.run(&mut *reader, descriptor))?;
+        let reading = Some(output.start(pty.clone(), false)?);
+        let has_exited = Arc::new(AtomicBool::new(false));
+        let exited = has_exited.clone();
         thread::Builder::new().name("terminal-exit".into()).spawn(move || {
             let status = child.wait().map_or(1, |status| status.exit_code());
+            exited.store(true, Ordering::Release);
             drop(events.unbounded_send(EmulatorEvent::Exited(status)));
         })?;
-        Ok(Self { term, outlets, input, size, master: pair.master, killer, wakeup_sent })
+        write_in_background(pty.clone(), pending)?;
+        Ok(Self { term, outlets, input, size, pty, reading, has_exited, wakeup_sent })
+    }
+
+    /// Goes on with a program that was kept running while the app was closed. `output` is what it has printed since.
+    /// Takes a moment if that is much.
+    pub fn resume(
+        terminal: OwnedFd,
+        kept: KeptEmulator,
+        output: &[u8],
+        is_cut: bool,
+        scrollback: usize,
+        palette: Palette,
+        events: UnboundedSender<EmulatorEvent>,
+    ) -> Result<Self> {
+        let pty = Arc::new(Pty::new(terminal));
+        let (input, pending) = channel();
+        let current = Outlets {
+            events: events.clone(),
+            input: input.clone(),
+            replies: Vec::new(),
+            palette,
+            follows_appearance: kept.follows_appearance,
+            is_past: true,
+        };
+        let (term, outlets, size) = Self::screen(current, kept.size, scrollback);
+        Processor::<StdSyncHandler>::new().advance(&mut *term.lock(), kept.drawing.as_bytes());
+        let wakeup_sent = Arc::new(AtomicBool::new(false));
+        let mut reader = OutputReader {
+            term: term.clone(),
+            outlets: outlets.clone(),
+            events,
+            wakeup_sent: wakeup_sent.clone(),
+            processor: Processor::new(),
+            scanner: ShellScanner::default(),
+            prompt: kept.prompt,
+        };
+        if !is_cut {
+            reader.process(&kept.unfinished);
+        }
+        reader.process(output);
+        outlets.lock().unwrap_or_else(PoisonError::into_inner).is_past = false;
+        let is_full_screen = term.lock().mode().contains(TermMode::ALT_SCREEN);
+        let reading = Some(reader.start(pty.clone(), true)?);
+        write_in_background(pty.clone(), pending)?;
+        if is_cut || is_full_screen {
+            redraw(pty.clone(), size.clone())?;
+        }
+        Ok(Self { term, outlets, input, size, pty, reading, has_exited: Arc::default(), wakeup_sent })
+    }
+
+    /// Stops reading from the program without ending it, so that it can be kept. `None` if it has ended.
+    pub fn hand_over(mut self) -> Option<(OwnedFd, KeptEmulator)> {
+        let (reading, stop) = self.reading.take()?;
+        if reading.is_finished() {
+            return None;
+        }
+        stop_reading(&stop);
+        let Stopped { prompt, unfinished } = reading.join().ok()?;
+        let terminal = self.pty.keep().ok()?;
+        let follows_appearance = self.outlets.lock().unwrap_or_else(PoisonError::into_inner).follows_appearance;
+        let drawing = drawing::draw(&mut self.term.lock());
+        Some((terminal, KeptEmulator { drawing, size: self.size(), prompt, follows_appearance, unfinished }))
+    }
+
+    fn screen(
+        outlets: Outlets,
+        size: GridSize,
+        scrollback: usize,
+    ) -> (SharedTerm, Arc<Mutex<Outlets>>, Arc<Mutex<GridSize>>) {
+        let (outlets, shared_size) = (Arc::new(Mutex::new(outlets)), Arc::new(Mutex::new(size)));
+        let listener = Listener { outlets: outlets.clone(), size: shared_size.clone() };
+        let config = Config { scrolling_history: scrollback, kitty_keyboard: true, ..Config::default() };
+        (Arc::new(FairMutex::new(Term::new(config, &size, listener))), outlets, shared_size)
     }
 
     /// Call when a wakeup arrives, so that later output sends another.
@@ -284,7 +386,7 @@ impl Emulator {
 
     /// The number of the process in front, which is the shell while it waits.
     pub fn front_process(&self) -> Option<i32> {
-        self.master.process_group_leader()
+        self.pty.front_process()
     }
 
     pub fn resize(&self, size: GridSize) {
@@ -294,22 +396,59 @@ impl Emulator {
         *self.size.lock().unwrap_or_else(PoisonError::into_inner) = size;
         self.term.lock().resize(size);
         // Fails only after the program has ended.
-        let _ = self.master.resize(size.pty_size());
+        let _ = self.pty.resize(size.pty_size());
     }
 }
 
 impl Drop for Emulator {
     fn drop(&mut self) {
-        // Fails only if the program has already ended.
-        let _ = self.killer.kill();
+        // Without this, the program was handed over and goes on.
+        if let Some((_, stop)) = &self.reading {
+            stop_reading(stop);
+            if !self.has_exited.load(Ordering::Acquire) {
+                self.pty.end();
+            }
+        }
     }
+}
+
+/// Closing the pipe isn’t enough: a program that is started at the moment when the pipe is made gets a hold of it too.
+fn stop_reading(mut stop: &PipeWriter) {
+    // Fails only if the reader has ended.
+    let _ = stop.write(b"\n");
+}
+
+/// Writing can block while a program is busy, so it has a thread of its own.
+fn write_in_background(pty: Arc<Pty>, pending: Receiver<Vec<u8>>) -> io::Result<()> {
+    let write = move || {
+        for bytes in pending {
+            if (&*pty).write_all(&bytes).is_err() {
+                break;
+            }
+        }
+    };
+    thread::Builder::new().name("terminal-input".into()).spawn(write).map(drop)
+}
+
+/// Lets a program draw everything again, which it does when the size changes.
+fn redraw(pty: Arc<Pty>, size: Arc<Mutex<GridSize>>) -> io::Result<()> {
+    let change = move || {
+        // The window may still be finding its size, and programs miss two changes that come at once.
+        for shrink in [1, 0] {
+            thread::sleep(Duration::from_millis(200));
+            let size = size.lock().unwrap_or_else(PoisonError::into_inner);
+            let rows = size.rows.saturating_sub(shrink).max(1);
+            // Fails only after the program has ended.
+            let _ = pty.resize(GridSize { rows, ..*size }.pty_size());
+        }
+    };
+    thread::Builder::new().name("terminal-redraw".into()).spawn(change).map(drop)
 }
 
 struct OutputReader {
     term: SharedTerm,
     outlets: Arc<Mutex<Outlets>>,
     events: UnboundedSender<EmulatorEvent>,
-    input: Sender<Vec<u8>>,
     wakeup_sent: Arc<AtomicBool>,
     processor: Processor,
     scanner: ShellScanner,
@@ -317,39 +456,48 @@ struct OutputReader {
 }
 
 impl OutputReader {
-    fn run(mut self, reader: &mut dyn Read, descriptor: Option<i32>) {
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            if self.finish_late_update(descriptor) {
-                continue;
+    /// Reads until the program ends or something is written to the pipe that this returns. The app is the parent of most
+    /// programs and is told how they end. For others, `tells_end` makes this tell that they have.
+    fn start(mut self, pty: Arc<Pty>, tells_end: bool) -> io::Result<(JoinHandle<Stopped>, PipeWriter)> {
+        let (stopped, stop) = io::pipe()?;
+        let run = move || {
+            let mut buffer = vec![0; 64 * 1024];
+            let mut last = 0;
+            loop {
+                match pty.next(&stopped, self.processor.sync_timeout().sync_timeout(), &mut buffer) {
+                    Next::Output(count) => {
+                        self.process(&buffer[..count]);
+                        last = count;
+                    }
+                    Next::Late => self.finish_late_update(),
+                    Next::Stopped => {
+                        self.finish_late_update();
+                        break;
+                    }
+                    Next::Ended => {
+                        if tells_end {
+                            self.send(EmulatorEvent::Exited(UNKNOWN_STATUS));
+                        }
+                        break;
+                    }
+                }
             }
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => self.process(&buffer[..count]),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
+            // Both reach to the end of the output, so the longer one includes the other.
+            let (held, unfinished) = (self.scanner.held(), unfinished(&buffer[..last]));
+            let unfinished = if held.len() > unfinished.len() { held } else { unfinished };
+            Stopped { prompt: self.prompt, unfinished: unfinished.to_vec() }
+        };
+        Ok((thread::Builder::new().name("terminal-output".into()).spawn(run)?, stop))
     }
 
-    /// Programs can ask to have several changes shown at once. If the end of such an update doesn't come in time,
-    /// shows what has arrived and returns true.
-    fn finish_late_update(&mut self, descriptor: Option<i32>) -> bool {
-        let (Some(deadline), Some(fd)) = (self.processor.sync_timeout().sync_timeout(), descriptor) else {
-            return false;
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        // SAFETY: `poll` is one valid entry for the length of the call.
-        if unsafe { libc::poll(&mut poll, 1, remaining.as_millis() as i32 + 1) } != 0 {
-            return false;
-        }
+    /// Programs can ask to have several changes shown at once. If the end of such an update doesn't come in time, this
+    /// shows what has arrived.
+    fn finish_late_update(&mut self) {
         let mut term = self.term.lock();
         self.processor.stop_sync(&mut *term);
         self.reply(&term);
         drop(term);
         self.wake();
-        true
     }
 
     fn process(&mut self, bytes: &[u8]) {
@@ -371,7 +519,9 @@ impl OutputReader {
                 Piece::InputStart => term.set_hyperlink(Some(self.prompt_link(INPUT_SUFFIX))),
                 Piece::OutputStart => term.set_hyperlink(None),
                 // Answered here, so that the answer comes before those to later questions.
-                Piece::Status(StatusReport::Query) => drop(self.input.send(SUPPORT_REPLY.into())),
+                Piece::Status(StatusReport::Query) => {
+                    self.outlets.lock().unwrap_or_else(PoisonError::into_inner).answer(SUPPORT_REPLY);
+                }
                 Piece::Status(report) => self.send(EmulatorEvent::Status(report)),
                 Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
                 Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
@@ -402,8 +552,7 @@ impl OutputReader {
                 Reply::Text(text) => text,
                 Reply::Color(index, format) => format(rgb_of(outlets.palette.at(index, term.colors()))),
             };
-            // Fails only after the program has ended.
-            drop(outlets.input.send(text.into_bytes()));
+            outlets.answer(text);
         }
     }
 
@@ -413,7 +562,7 @@ impl OutputReader {
             AppearanceRequest::Current => outlets.report_appearance(),
             AppearanceRequest::Support => {
                 let state = if outlets.follows_appearance { 1 } else { 2 };
-                drop(outlets.input.send(format!("\x1b[?2031;{state}$y").into_bytes()));
+                outlets.answer(format!("\x1b[?2031;{state}$y"));
             }
             AppearanceRequest::Follow(follows) => outlets.follows_appearance = follows,
         }

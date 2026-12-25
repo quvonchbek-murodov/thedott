@@ -382,8 +382,14 @@ impl Session {
         cx.notify();
     }
 
-    /// Asks about unsaved files and a running command. Resolves to false if the user cancelled.
-    pub fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+    /// Asks about unsaved files and, unless the user has said already what becomes of it, a running command. Resolves to
+    /// false if the user cancelled.
+    pub fn confirm_close(
+        &mut self,
+        asks_about_command: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 let closing = this.update_in(cx, |this, window, cx| {
@@ -413,8 +419,8 @@ impl Session {
                 }
             }
             let running = this.update(cx, |this, cx| {
-                let command = this.terminal.read(cx).running_command()?;
-                (this.status != SessionStatus::Ended).then(|| command.chars().take(60).collect::<String>())
+                let command = this.running_program(cx).filter(|_| asks_about_command)?;
+                Some(command.chars().take(60).collect::<String>())
             });
             let Ok(Some(command)) = running else { return true };
             let answer = cx.prompt(

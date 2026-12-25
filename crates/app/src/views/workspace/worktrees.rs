@@ -134,7 +134,8 @@ impl Workspace {
                 // Files that are open here may be from other folders, and something may be running.
                 let confirming = cx.update(|window, cx| {
                     let needs_confirmation = session.read(cx).needs_confirmation(cx);
-                    needs_confirmation.then(|| session.update(cx, |session, cx| session.confirm_close(window, cx)))
+                    needs_confirmation
+                        .then(|| session.update(cx, |session, cx| session.confirm_close(true, window, cx)))
                 });
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await

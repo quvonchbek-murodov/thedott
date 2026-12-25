@@ -10,6 +10,7 @@ mod docker;
 mod document;
 mod documents;
 mod file_tree;
+mod keeping;
 mod kubernetes;
 mod language;
 mod log;
@@ -354,6 +355,7 @@ impl Session {
             queue: self.queue_to_save(),
             documents: documents.collect(),
             active_document: active.unwrap_or(0),
+            kept: None,
         }
     }
 
@@ -533,13 +535,25 @@ impl Session {
     }
 
     pub fn needs_confirmation(&self, cx: &App) -> bool {
-        self.has_unsaved_changes(cx) || self.is_transferring() || self.terminal.read(cx).running_command().is_some()
+        self.has_unfinished_files(cx) || self.running_program(cx).is_some()
+    }
+
+    pub fn has_unfinished_files(&self, cx: &App) -> bool {
+        self.has_unsaved_changes(cx) || self.is_transferring()
+    }
+
+    /// The command that would end with this terminal.
+    pub fn running_program<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.terminal.read(cx).running_command().filter(|_| self.status != SessionStatus::Ended)
     }
 
     // Lifecycle
 
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.disconnect(cx);
+        if let Some(place) = self.kept_program().cloned() {
+            return self.resume(place, window, cx);
+        }
         self.retrying = None;
         self.status = SessionStatus::Connecting;
         self.files_error = None;

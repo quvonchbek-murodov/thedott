@@ -1,11 +1,12 @@
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD_NO_PAD;
+use serde::{Deserialize, Serialize};
 
 use crate::services::plain_text::without_disguises;
 
 /// What programs such as coding agents report about themselves with OSC 7501, the Program Status Protocol:
 /// <https://www.superlogical.com/rex/docs/build/program-status>
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramState {
     /// At rest, waiting for the user to begin something.
     Idle,
@@ -18,14 +19,14 @@ pub enum ProgramState {
 }
 
 /// What a blocked program needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Need {
     Permission,
     Answer,
     Login,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramStatus {
     pub state: ProgramState,
     pub need: Option<Need>,
@@ -190,7 +191,7 @@ fn decode(value: &str, limit: usize) -> Option<Option<String>> {
 }
 
 /// The records of the programs in one terminal.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ProgramStatuses {
     /// The one that changed last comes last.
     records: Vec<(String, ProgramStatus)>,

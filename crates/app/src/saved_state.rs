@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use thedott_core::models::SshHost;
 use thedott_core::services::app_paths;
+use thedott_core::services::program_keeper::Place;
 
 use crate::session::Attempt;
 
@@ -34,6 +35,8 @@ pub struct SavedTerminal {
     pub queue: Vec<String>,
     pub documents: Vec<SavedDocument>,
     pub active_document: usize,
+    /// Where its program was kept running.
+    pub kept: Option<Place>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

@@ -21,7 +21,7 @@ use crate::ui::icon_button;
 const TRANSCRIPT_LINES: usize = 200;
 
 /// A command the shell ran, or is running, from one prompt.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CommandRecord {
     pub command: Option<String>,
     /// Whether the shell told the command itself, and not just the last one in its history.

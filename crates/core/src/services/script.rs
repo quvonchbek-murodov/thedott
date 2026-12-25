@@ -11,7 +11,7 @@ use base64::prelude::BASE64_STANDARD;
 
 use crate::services::{FileError, SshConnection};
 
-/// Reads a script and runs it if all of it has arrived. As an argument it could be too long for Linux and for a shared login.
+/// Reads a script and runs it if all of it has arrived. As an argument it could be too long, also for a shared login.
 const RECEIVE: &str = "exec sh -c 'S=$(cat); case $S in *\"#received\") eval \"$S\";; *) exit 2;; esac'";
 const END: &str = "\n#received";
 const ERRORS_LIMIT: usize = 16 * 1024;
@@ -22,12 +22,15 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 /// Runs a shell script on this Mac, or on the server of the connection, and returns what it prints. Blocks until done.
 /// A script that fails is an error with the last thing it said.
 pub(crate) fn run(connection: Option<&SshConnection>, script: &str, limit: usize) -> Result<Vec<u8>, FileError> {
-    let Some(connection) = connection else {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", script]);
-        return output(command, "", limit);
+    let command = match connection {
+        Some(connection) => connection.command(RECEIVE),
+        None => {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", RECEIVE]);
+            command
+        }
     };
-    output(connection.command(RECEIVE), &format!("{script}{END}"), limit)
+    output(command, &format!("{script}{END}"), limit)
 }
 
 fn output(mut command: Command, input: &str, limit: usize) -> Result<Vec<u8>, FileError> {

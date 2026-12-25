@@ -481,15 +481,26 @@ impl Session {
     }
 }
 
-/// Commits what is shown, after a question if that would put a password or key into the repository.
+/// Commits what is shown, after a question if that would put a password or key into the repository, or if that can’t be
+/// told.
 pub fn confirm_commit(review: Entity<Review>, window: &mut Window, cx: &mut App) {
-    let Some((path, place)) = review.read(cx).exposed_secret() else {
+    let shown = review.read(cx);
+    let (question, detail) = if let Some((path, place)) = shown.exposed_secret() {
+        ("This seems to hold a password or key", format!("{path}: {place}"))
+    } else if let Some(file) = shown.unsearched().next() {
+        let more = match shown.unsearched().count() - 1 {
+            0 => String::new(),
+            1 => " and 1 more file".into(),
+            count => format!(" and {count} more files"),
+        };
+        let detail = format!("Too much has changed in {}{more} to search all of it.", file.path);
+        ("This wasn’t fully checked for passwords and keys", detail)
+    } else {
         return review.update(cx, |review, cx| review.commit(window, cx));
     };
     let asked = review.read(cx).changes().map(|changes| changes.state.clone());
-    let detail = format!("{path}: {place}\n\nWhat is committed stays in the history, also after you delete it.");
+    let detail = format!("{detail}\n\nWhat is committed stays in the history, also after you delete it.");
     let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Commit anyway")];
-    let question = "This seems to hold a password or key";
     let answer = window.prompt(PromptLevel::Warning, question, Some(&detail), &answers, cx);
     window
         .spawn(cx, async move |cx| {

@@ -6,8 +6,10 @@ use crate::services::commit_history::{self, Commit};
 use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, env_files, review_hints, script, secrets};
 
-/// More than this can’t be reviewed by hand, and would take long to load from a server.
-const LIMIT: usize = 8 * 1024 * 1024;
+/// The lines of changes are limited where they are read, and these are far less with the names of all files.
+const LIMIT: usize = 32 * 1024 * 1024;
+/// More files than this are only counted.
+const MOST_FILES: usize = 20_000;
 /// Longer lines are cut, since they are rarely written by hand.
 const LINE_LIMIT: usize = 2000;
 
@@ -53,16 +55,31 @@ use_own_path() {
 g() { PATH="$own" "$git" -c core.fsmonitor=false -c core.quotePath=false -c advice.addEmbeddedRepo=false -c core.safecrlf=false "$@"; }
 # A list of paths with one on each line.
 names() { tr '\n\0' '\001\n' | LC_ALL=C sort -u; }
+# Git makes a file for each one it copies, which takes long for thousands. Where it can, it puts those into one file, as it
+# does with large ones. Older versions would make one of these for each.
+choose_threshold() {
+  threshold=
+  count=$(tr -cd '\0' < "$STORE/$1" | wc -c)
+  before=$(cat "$STORE/$1-count" 2>/dev/null) || before=0
+  printf '%s\n' "$((count))" > "$STORE/$1-count"
+  # Most of them were there last time, and are copied already.
+  [ "$count" -gt $((before + 500)) ] || return 0
+  version=$("$git" version); version=${version#git version }; major=${version%%.*} minor=${version#*.}; minor=${minor%%.*}
+  if [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 40 ]; }; then threshold='-c core.bigFileThreshold=1'; fi
+}
 add_all() {
   rm -f "$STORE/index.lock"
+  g diff-files -z --name-only --ignore-submodules=all > "$STORE/changed"
+  choose_threshold changed
   # Files that can’t be read are left out, but if git gives up, others would be missing too.
-  g add -u --ignore-errors .
+  g $threshold add -u --ignore-errors .
   [ $? -lt 128 ] || return 1
+  g ls-files -o --exclude-standard -z > "$STORE/found"
+  choose_threshold found
   # Very large new files are most likely not code, and copying them would take long.
-  g ls-files -o --exclude-standard -z | xargs -0 sh -c '
-    for f do shift; [ -r "$f" ] || [ -L "$f" ] || continue; set -- "$@" "./$f"; done
-    [ $# -eq 0 ] || find "$@" -prune \( -type l -o -type f -size -16384 \) -print0' sh \
-    | g update-index --add --remove -z --stdin
+  xargs -0 sh -c 'for f do { [ -r "$f" ] || [ -L "$f" ]; } && printf "./%s\0" "$f"; done; :' sh < "$STORE/found" |
+    xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune \( -type l -o -type f -size -16384 \) -print0' sh |
+    g $threshold update-index --add --remove -z --stdin
 }
 said=$(add_all 2>&1) || { use_own_path; said=$(add_all 2>&1); } || { printf '%s\n' "$said" >&2; exit 1; }
 NEW=$(g write-tree) || exit 1
@@ -148,17 +165,22 @@ take() {
 
 unset GIT_OBJECT_DIRECTORY GIT_OPTIONAL_LOCKS
 export GIT_INDEX_FILE="$STORE/next" GIT_ALTERNATE_OBJECT_DIRECTORIES="$STORE/objects" GIT_TERMINAL_PROMPT=0
-rm -f "$STORE/next" "$STORE/next.lock"
+rm -f "$STORE/next" "$STORE/next.lock" "$STORE/aged.lock"
 "$git" read-tree "${HEAD_NOW:---empty}" && take "$STATE" && next=$("$git" write-tree) || exit 1
 cat "$STORE/gone" "$STORE/kept" | names > "$STORE/asked"
 "$git" diff-tree -r -z --no-renames --name-only "${HEAD_NOW:-$EMPTY}" "$next" | names | cmp -s - "$STORE/asked" ||
   { echo 'A file and a folder with the same name have to be committed together.' >&2; exit 1; }
+# This index doesn’t know the age of any file, so git would read all of them for the commit. The one of the snapshot does.
+cp -p "$STORE/index" "$STORE/aged" && GIT_INDEX_FILE="$STORE/aged" "$git" read-tree --reset -i "$next" 2>/dev/null &&
+  mv -f "$STORE/aged" "$STORE/next"
 # Folders too, because git doesn’t write those that it finds in the store, and the repository would be broken without them.
 { printf '%s\n' "$next" && "$git" diff-tree -r -t --no-renames "${HEAD_NOW:-$EMPTY}" "$next"; } |
   awk 'NR == 1 { print; next } $2 != "000000" && $2 != "160000" { print $4 }' | sort -u > "$STORE/copied"
 "$git" pack-objects -q --stdout < "$STORE/copied" > "$STORE/pack" || exit 1
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS
-"$git" unpack-objects -q < "$STORE/pack" || exit 1
+# Like `git fetch`, this keeps many together instead of making a file for each.
+if [ "$(wc -l < "$STORE/copied")" -gt 100 ]; then "$git" index-pack --stdin < "$STORE/pack" > /dev/null
+else "$git" unpack-objects -q < "$STORE/pack"; fi || exit 1
 [ "$("$git" rev-parse -q --verify 'HEAD^{commit}')" = "$HEAD_NOW" ] ||
   { echo 'Something else was committed in the meantime. Look at the changes again.' >&2; exit 1; }
 # Into a file, because a program that a hook leaves running would keep the output open.
@@ -176,6 +198,26 @@ until take HEAD 2>/dev/null; do
 done
 "$git" update-index -q --refresh > /dev/null 2>&1
 "$git" rev-parse --short HEAD
+"#;
+
+/// Defines how to list the files that differ between two states, and then their changed lines, with a command for git. More
+/// than 1 MB of a file, or 6 MB of all, can’t be reviewed by hand and would take long to load from a server. The rest is only
+/// counted, in a line that begins with `!`, as no other can. What comes before the first section of a file isn’t needed.
+pub(super) const SHOW_CHANGES: &str = r#"
+show_changes() {
+  from=$1 to=$2; shift 2
+  "$@" diff-tree -r -z -M --name-status "$from" "$to" || return 1
+  printf '\0'
+  "$@" -c core.bigFileThreshold=16m diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color "$from" "$to" | LC_ALL=C awk '
+    function finish() { if (is_cut) print "!" added " " removed }
+    /^diff --git / { finish(); size = added = removed = is_cut = is_inside = 0; print "diff --git "; next }
+    /^@@ / { is_inside = 1 }
+    !is_inside { next }
+    !is_cut { size += length($0) + 1; is_cut = size > 1000000 || total + length($0) + 1 > 6000000 }
+    is_cut { added += /^\+/; removed += /^-/; next }
+    { total += length($0) + 1; print }
+    END { finish() }'
+}
 "#;
 
 /// Lists what the other worktrees of the repository have changed, without writing anything. For each: its name, the files
@@ -260,6 +302,8 @@ pub struct ChangedFile {
     pub hints: Vec<String>,
     /// Empty for a file that isn’t text.
     pub lines: Vec<ChangedLine>,
+    /// There are more lines than these. They are only counted.
+    pub is_cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +314,8 @@ pub struct Changes {
     /// The last commit at that time, or nothing if there was none.
     pub head: String,
     pub files: Vec<ChangedFile>,
+    /// How many files have changed besides these.
+    pub more: usize,
 }
 
 impl Changes {
@@ -368,13 +414,11 @@ impl Repository {
             if !is_name(name) {
                 return Err(FileError::Malformed);
             }
-            return parse(&self.read(&format!("COMMIT={name}\n{}", commit_history::SHOW))?);
+            return parse(&self.read(&format!("{SHOW_CHANGES}COMMIT={name}\n{}", commit_history::SHOW))?);
         }
         let body = format!(
-            "{}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
-             g diff-tree -r -z -M --raw \"$BASE\" \"$NEW\" || exit 1\nprintf '\\0'\n\
-             g diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
-             \"$BASE\" \"$NEW\"",
+            "{SHOW_CHANGES}{}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
+             show_changes \"$BASE\" \"$NEW\" g",
             set_base(base)?
         );
         let mut changes = parse(&self.run(&body)?)?;
@@ -449,8 +493,12 @@ impl Repository {
             return Err(FileError::Message("A file name can’t be read here. Commit it in the terminal.".into()));
         }
         let list = |name: &str, paths: &[&str]| {
-            let paths: String = paths.iter().map(|path| format!("{} ", quoted(path))).collect();
-            format!("for f in {paths}; do printf '%s\\0' \"$f\"; done > \"$STORE/{name}\" || exit 1\n")
+            // The shell of this Mac takes very long for thousands of words in one command.
+            let commands = paths.chunks(100).map(|paths| {
+                let paths: String = paths.iter().map(|path| format!(" {}", quoted(path))).collect();
+                format!("printf '%s\\0'{paths} >> \"$STORE/{name}\" || exit 1\n")
+            });
+            format!(": > \"$STORE/{name}\" || exit 1\n{}", commands.collect::<String>())
         };
         let body = format!(
             "[ \"$HEAD_NOW\" = '{head}' ] || {{ echo 'The last commit is another one now. Look at the changes again.' >&2; exit 1; }}\n\
@@ -553,7 +601,7 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
         if entry.is_empty() {
             break;
         }
-        let status = entry.rsplit(' ').next().and_then(|status| status.chars().next());
+        let status = entry.chars().next();
         let kind = match status {
             Some('A') => ChangeKind::Added,
             Some('D') => ChangeKind::Deleted,
@@ -576,8 +624,11 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
             cut_secret: None,
             hints: Vec::new(),
             lines: Vec::new(),
+            is_cut: false,
         });
     }
+    let more = files.len().saturating_sub(MOST_FILES);
+    files.truncate(MOST_FILES);
     let patch = String::from_utf8_lossy(rest);
     let (mut parts, mut index) = (parts.into_iter(), None);
     let (mut old_left, mut new_left) = (0, 0);
@@ -589,6 +640,14 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
             continue;
         }
         let Some(file) = index.and_then(|index: usize| files.get_mut(index)) else { continue };
+        if let Some(counts) = line.strip_prefix('!') {
+            let (added, removed) = counts.split_once(' ').ok_or_else(malformed)?;
+            file.added += added.parse::<usize>().unwrap_or_default();
+            file.removed += removed.parse::<usize>().unwrap_or_default();
+            file.is_cut = true;
+            (old_left, new_left) = (0, 0);
+            continue;
+        }
         if old_left == 0 && new_left == 0 {
             if let Some((old, new, place)) = section(line) {
                 (old_number, old_left) = old;
@@ -626,7 +685,7 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
     for file in &mut files {
         file.hints = review_hints::hints(file);
     }
-    Ok(Changes { root, state, head, files })
+    Ok(Changes { root, state, head, files, more })
 }
 
 /// Reads for each worktree its name, the paths from its commits, an empty entry, what `git status` says, and an empty entry.

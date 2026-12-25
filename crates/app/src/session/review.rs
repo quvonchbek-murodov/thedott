@@ -68,11 +68,13 @@ impl Comment {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     File(usize),
-    /// Says why there are no lines.
+    /// Says why there are no lines, or no more.
     NoLines(usize),
     Line(usize, usize),
     Comment(usize),
     Draft,
+    /// Says how many files aren’t in the list.
+    MoreFiles(usize),
 }
 
 /// What must not be lost when the changes are closed: remarks that haven’t been sent, and what can be brought back.
@@ -141,6 +143,7 @@ pub struct Review {
     changing: Option<Task<()>>,
     rows: Vec<Row>,
     pub list: ListState,
+    pub file_scroll: UniformListScrollHandle,
     folded: HashSet<String>,
     /// Files that were in the list before, so that opening a folded one lasts.
     known: HashSet<String>,
@@ -208,6 +211,7 @@ impl Review {
             changing: None,
             rows: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            file_scroll: UniformListScrollHandle::new(),
             folded: HashSet::new(),
             known: HashSet::new(),
             comments: Vec::new(),
@@ -290,6 +294,11 @@ impl Review {
 
     pub fn files(&self) -> &[ChangedFile] {
         self.changes.as_ref().map_or(&[], |changes| &changes.files)
+    }
+
+    /// How many files have changed besides those in the list.
+    pub fn more_files(&self) -> usize {
+        self.changes.as_ref().map_or(0, |changes| changes.more)
     }
 
     pub fn problem(&self) -> Option<&String> {
@@ -440,7 +449,10 @@ impl Review {
                     Ok(changes) => {
                         this.problem = None;
                         this.leave_out_new(&changes);
-                        let is_same = this.changes.as_ref().is_some_and(|current| current.files == changes.files);
+                        let is_same = this
+                            .changes
+                            .as_ref()
+                            .is_some_and(|current| current.more == changes.more && current.files == changes.files);
                         this.changes = Some(changes);
                         if !is_same {
                             this.fold_long_files();
@@ -526,9 +538,6 @@ impl Review {
             if self.folded.contains(&file.path) {
                 continue;
             }
-            if file.lines.is_empty() {
-                rows.push(Row::NoLines(file_index));
-            }
             let has_remarks = self.comments.iter().any(|comment| comment.place.path == file.path)
                 || self.draft.as_ref().is_some_and(|(place, _)| place.path == file.path);
             for (line_index, line) in file.lines.iter().enumerate() {
@@ -553,6 +562,12 @@ impl Review {
                     rows.push(Row::Draft);
                 }
             }
+            if file.lines.is_empty() || file.is_cut {
+                rows.push(Row::NoLines(file_index));
+            }
+        }
+        if self.more_files() > 0 {
+            rows.push(Row::MoreFiles(self.more_files()));
         }
         // The lines of these are gone or folded, but the comments may still matter.
         let lost = (0..self.comments.len()).filter(|index| !is_placed[*index]).map(Row::Comment);
@@ -671,7 +686,8 @@ impl Review {
     /// A file that comes up while the user describes the commit may go unnoticed.
     fn leave_out_new(&mut self, changes: &Changes) {
         let Some(shown) = self.changes.as_ref().filter(|_| self.is_describing) else { return };
-        let is_shown = |path: &String| shown.files.iter().any(|file| file.path == *path);
+        let paths: HashSet<_> = shown.files.iter().map(|file| &file.path).collect();
+        let is_shown = |path: &String| paths.contains(path);
         let new =
             changes.files.iter().filter(|file| !is_shown(&file.path) && !file.old_path.as_ref().is_some_and(is_shown));
         self.left_out.extend(new.map(|file| file.path.clone()));
@@ -705,6 +721,11 @@ impl Review {
             let place = secrets::first_place(&added.collect::<Vec<_>>().join("\n")).or(file.cut_secret.clone())?;
             Some((file.path.clone(), place))
         })
+    }
+
+    /// The chosen files with added lines that aren’t here, and so can’t be searched for passwords.
+    pub fn unsearched(&self) -> impl Iterator<Item = &ChangedFile> {
+        self.chosen().filter(|file| file.is_cut && file.kind != ChangeKind::Deleted)
     }
 
     /// Commits the chosen files as they are shown.

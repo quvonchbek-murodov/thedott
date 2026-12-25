@@ -16,9 +16,7 @@ pub(super) const SHOW: &str = r#"
 root=$(git rev-parse --show-toplevel) || exit 1
 before=$(git rev-parse -q --verify "$COMMIT^1^{commit}") || before=$(git hash-object -t tree /dev/null) || exit 1
 printf '%s\0%s\0%s\0' "$root" "$COMMIT" "$COMMIT"
-git diff-tree -r -z -M --raw "$before" "$COMMIT" || exit 1
-printf '\0'
-git diff-tree -r -z -M -p --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$before" "$COMMIT"
+show_changes "$before" "$COMMIT" git
 "#;
 
 /// How many entries of the output belong to a commit.

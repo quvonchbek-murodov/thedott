@@ -83,7 +83,7 @@ impl ReviewPane {
 
     fn header(&self, cx: &App) -> impl IntoElement + use<> {
         let review = self.review.read(cx);
-        let count = review.files().len();
+        let (count, more) = (review.files().len(), review.more_files());
         // Commits are only looked at here.
         let (is_in_history, lists_commits) =
             (review.history().is_some(), review.history().is_some_and(|history| history.open.is_none()));
@@ -180,7 +180,11 @@ impl ReviewPane {
                     .text_size(theme::SMALL_TEXT)
                     .text_color(cx.theme().muted_foreground)
                     .when(count > 0, |summary| {
-                        summary.child(if count == 1 { "1 file".into() } else { format!("{count} files") })
+                        summary.child(match count {
+                            1 => "1 file".into(),
+                            _ if more > 0 => format!("{count} of {} files", count + more),
+                            _ => format!("{count} files"),
+                        })
                     })
                     .child(counts(added, removed, cx)),
             )
@@ -257,50 +261,23 @@ impl ReviewPane {
     }
 
     fn file_list(&self, cx: &App) -> impl IntoElement + use<> {
-        let review = self.review.read(cx);
-        let (hover, is_describing) = (cx.theme().list_hover, review.is_describing());
-        let files = review.files().iter().enumerate().map(|(index, file)| {
-            let (review, chosen_review) = (self.review.clone(), self.review.clone());
-            let path = file.path.clone();
-            let notice = self.review.read(cx).notice(file);
-            let checkbox = is_describing.then(|| {
-                Checkbox::new(("commit-file", index)).checked(self.review.read(cx).is_chosen(file)).on_click(
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        chosen_review.update(cx, |review, cx| review.toggle_chosen(index, cx));
-                    },
-                )
-            });
-            div()
-                .id(("changed-file", index))
-                .flex_none()
-                .h_7()
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(theme::CONTROL_RADIUS)
-                .hover(move |style| style.bg(hover))
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(window, cx))
-                .children(checkbox)
-                .child(kind_letter(file.kind, cx))
-                .child(div().flex_1().min_w_0().truncate().child(file_name(&file.path).to_string()))
-                .children(notice.map(|notice| notice_mark(("file-list-notice", index), notice, cx)))
-                .child(counts(file.added, file.removed, cx))
-                .on_click(move |_, _, cx| review.update(cx, |review, cx| review.scroll_to_file(index, cx)))
-        });
+        let review = self.review.clone();
+        let count = review.read(cx).files().len();
+        let scroll = review.read(cx).file_scroll.clone();
+        // Thousands of files would make every frame slow, so only those in sight are drawn.
+        let rows = move |range: std::ops::Range<usize>, _: &mut Window, cx: &mut App| {
+            let files = review.read(cx).files();
+            range
+                .filter_map(|index| Some(listed_file(index, files.get(index)?, &review, cx).into_any_element()))
+                .collect::<Vec<_>>()
+        };
         div()
-            .id("changed-files")
             .w(px(220.0))
             .flex_none()
             .h_full()
-            .p_1p5()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
             .border_r_1()
             .border_color(cx.theme().border)
-            .children(files)
+            .child(uniform_list("changed-files", count, rows).track_scroll(&scroll).size_full().p_1p5())
     }
 
     /// The message of a commit, the comments that wait to be sent, or what was committed or discarded.
@@ -417,6 +394,35 @@ impl ReviewPane {
     }
 }
 
+fn listed_file(index: usize, file: &ChangedFile, review: &Entity<Review>, cx: &App) -> impl IntoElement + use<> {
+    let hover = cx.theme().list_hover;
+    let (shown, chosen_review, path) = (review.clone(), review.clone(), file.path.clone());
+    let review = review.read(cx);
+    let checkbox = review.is_describing().then(|| {
+        Checkbox::new(("commit-file", index)).checked(review.is_chosen(file)).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            chosen_review.update(cx, |review, cx| review.toggle_chosen(index, cx));
+        })
+    });
+    div()
+        .id(("changed-file", index))
+        .w_full()
+        .h_7()
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(theme::CONTROL_RADIUS)
+        .hover(move |style| style.bg(hover))
+        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(window, cx))
+        .children(checkbox)
+        .child(kind_letter(file.kind, cx))
+        .child(div().flex_1().min_w_0().truncate().child(file_name(&file.path).to_string()))
+        .children(review.notice(file).map(|notice| notice_mark(("file-list-notice", index), notice, cx)))
+        .child(counts(file.added, file.removed, cx))
+        .on_click(move |_, _, cx| shown.update(cx, |review, cx| review.scroll_to_file(index, cx)))
+}
+
 fn confirm_clear(count: usize, review: Entity<Review>, window: &mut Window, cx: &mut App) {
     let question = if count == 1 { "Delete the comment?".into() } else { format!("Delete {count} comments?") };
     let answers = [PromptButton::new("Delete"), PromptButton::cancel("Cancel")];
@@ -487,7 +493,7 @@ fn more_commits(review: &Entity<Review>, cx: &App) -> impl IntoElement + use<> {
 }
 
 fn confirm_discard(review: Entity<Review>, window: &mut Window, cx: &mut App) {
-    let count = review.read(cx).files().len();
+    let count = review.read(cx).files().len() + review.read(cx).more_files();
     let question = if count == 1 {
         "Discard the changes in 1 file?".into()
     } else {
@@ -532,6 +538,10 @@ fn notice_mark(id: (&'static str, usize), notice: String, cx: &App) -> impl Into
         .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(notice.clone()).build(window, cx))
 }
 
+fn remark_row(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    div().px_4().py_2().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
+}
+
 fn spaced(remark: Div) -> AnyElement {
     div().w_full().flex().px_3().py_1p5().child(remark).into_any_element()
 }
@@ -555,13 +565,17 @@ impl Rows {
                 None => div().into_any_element(),
             },
             Some(ReviewRow::NoLines(file)) => {
-                let kind = review.files().get(file).map(|file| file.kind);
-                let text = match kind {
+                let file = review.files().get(file);
+                let text = match file.map(|file| file.kind) {
+                    _ if file.is_some_and(|file| file.is_cut && !file.lines.is_empty()) => {
+                        "More has changed in this file than can be shown here"
+                    }
+                    _ if file.is_some_and(|file| file.is_cut) => "Too much has changed to show the lines of this file",
                     Some(ChangeKind::Renamed) => "Renamed without changes",
-                    Some(ChangeKind::Added) => "Empty, or not a text file",
-                    _ => "Not a text file, or only its permissions changed",
+                    Some(ChangeKind::Added) => "Empty, very large, or not a text file",
+                    _ => "Not a text file, very large, or only its permissions changed",
                 };
-                div().px_4().py_2().text_color(cx.theme().muted_foreground).child(text).into_any_element()
+                remark_row(text, cx)
             }
             Some(ReviewRow::Line(file, line)) => {
                 match review.files().get(file).and_then(|changed| changed.lines.get(line)) {
@@ -571,6 +585,10 @@ impl Rows {
             }
             Some(ReviewRow::Comment(comment)) => spaced(self.comment(comment, cx)),
             Some(ReviewRow::Draft) => spaced(self.draft(cx)),
+            Some(ReviewRow::MoreFiles(count)) => {
+                let files = if count == 1 { "1 more file has".into() } else { format!("{count} more files have") };
+                remark_row(format!("{files} changed. That is too much to list here."), cx)
+            }
             None => div().into_any_element(),
         }
     }

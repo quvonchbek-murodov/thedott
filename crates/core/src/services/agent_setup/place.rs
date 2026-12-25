@@ -21,8 +21,8 @@ pub struct Place<'a> {
     /// The folders of Claude Code and Codex for all projects.
     pub claude: String,
     pub codex: String,
-    /// Whether the usual one of Claude Code isn’t used.
-    has_other_claude: bool,
+    /// Whether the user chose the one of Claude Code, which can also be the usual one.
+    has_chosen_claude: bool,
     /// From the top down to the folder itself, without the root.
     pub folders: Vec<String>,
     /// The first of `folders` that is in the project, which begins where git does.
@@ -43,11 +43,11 @@ impl<'a> Place<'a> {
         let chosen = |folder: &Option<String>| {
             folder.as_deref().filter(|folder| folder.starts_with('/')).map(|folder| folder.trim_end_matches('/').into())
         };
-        let (claude, usual) = (chosen(&environment.claude_folder), join(&home, ".claude"));
+        let claude = chosen(&environment.claude_folder);
         Self {
             files,
-            has_other_claude: claude.as_ref().is_some_and(|folder| *folder != usual),
-            claude: claude.unwrap_or(usual),
+            has_chosen_claude: claude.is_some(),
+            claude: claude.unwrap_or_else(|| join(&home, ".claude")),
             codex: chosen(&environment.codex_folder).unwrap_or_else(|| join(&home, ".codex")),
             home,
             folders,
@@ -130,7 +130,7 @@ impl<'a> Place<'a> {
 
     /// The file in which Claude Code itself keeps what the user has set up.
     pub fn claude_state(&self) -> String {
-        if self.has_other_claude { join(&self.claude, ".claude.json") } else { self.in_home(".claude.json") }
+        if self.has_chosen_claude { join(&self.claude, ".claude.json") } else { self.in_home(".claude.json") }
     }
 
     /// Whether this is the folder of Claude Code for all projects, or was it before the user chose another one. Both look

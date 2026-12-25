@@ -116,8 +116,11 @@ impl Source {
         let risk = (decision == Decision::Allowed && text == "*").then_some("This is everything.");
         // Otherwise the end of `Bash(mysql -p:*)` looks like a password.
         let inside = text.split_once('(').map_or(text, |(_, inside)| inside.trim_end().trim_end_matches(')'));
-        let has_secret = secrets::is_in_command(opened(inside).0);
-        let shown = one_line(&secrets::hide_in_command(text), LONGEST_RULE);
+        let command = opened(inside).0;
+        let has_secret = secrets::is_in_command(command);
+        // Some can only be told in the command alone, as in `Bash(http -a name:password …)`.
+        let hidden = text.replacen(command, &secrets::hide_in_command(command), 1);
+        let shown = one_line(&secrets::hide_in_command(&hidden), LONGEST_RULE);
         Rule {
             decision,
             risk,

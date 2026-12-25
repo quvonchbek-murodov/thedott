@@ -26,10 +26,16 @@ printf '\001%s\n' "$denied"
 /// The system would ask the user whether this app may see the data of others.
 const SKIP_OTHER_APPS: &str = "set -- -I Containers -I 'Group Containers' -I '*.photoslibrary'\n";
 
-/// Finds folders that a tool makes again when it is used next. That is only sure if git leaves the folder out and the
-/// file that the tool reads is beside it. Extensions of editors, for example, have such folders too, but need them.
+/// Finds folders that a tool makes again when it is used next. That is only sure if git leaves the folder out but not the
+/// file beside it that the tool reads. Extensions of editors, for example, have such folders too, but need them, also if
+/// the home folder is a repository that ignores all it isn’t told about. A repository in such a folder is the user’s own.
 const FIND_REBUILDABLE: &str = r#"
 gently="nice -n 19"; ! command -v ionice >/dev/null 2>&1 || gently="$gently ionice -c 3"
+is_ignored() { git -c core.fsmonitor=false -C "$parent" check-ignore -q -- "$1" 2>/dev/null </dev/null; }
+has_repository() {
+  # Swift itself keeps the packages it has loaded as repositories.
+  [ "${path##*/}" != .build ] && find "$path" -xdev -maxdepth 3 -name .git 2>/dev/null </dev/null | grep -q .
+}
 $gently find . -xdev -maxdepth 7 \( -path ./Library -o -name .git -o -name .Trash \) -prune -o -type d \( \
   -name node_modules -o -name .next -o -name .nuxt -o -name .svelte-kit -o -name .angular -o -name .turbo -o \
   -name .parcel-cache -o -name target -o -name .venv -o -name venv -o -name .gradle -o -name build -o -name .build \
@@ -46,7 +52,7 @@ $gently find . -xdev -maxdepth 7 \( -path ./Library -o -name .git -o -name .Tras
   esac
   for file; do
     [ -f "$parent/$file" ] || continue
-    ! git -c core.fsmonitor=false -C "$parent" check-ignore -q -- "${path##*/}" 2>/dev/null </dev/null ||
+    is_ignored "${path##*/}" && ! is_ignored "$file" && ! has_repository &&
       $gently du -xsk "$path" 2>/dev/null </dev/null
     break
   done

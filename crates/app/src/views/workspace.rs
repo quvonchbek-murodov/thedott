@@ -627,6 +627,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::show_pipeline))
             .on_action(cx.listener(Self::show_open_requests))
             .on_action(cx.listener(Self::show_lent_log))
+            .on_action(cx.listener(Self::show_timeline))
             .on_action(cx.listener(Self::show_plan))
             .on_action(cx.listener(Self::show_usage))
             .on_action(cx.listener(Self::show_agent_setup))

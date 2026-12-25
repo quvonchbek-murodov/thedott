@@ -7,14 +7,14 @@ use thedott_core::services::lent_server::{self, LentRights};
 use thedott_core::services::secrets;
 
 use super::{Workspace, tag};
-use crate::actions::{NewAgentTask, QueueMessage, SendToAgent, ShowAgentSetup, ShowLentLog};
+use crate::actions::{NewAgentTask, QueueMessage, SendToAgent, ShowAgentSetup, ShowLentLog, ShowTimeline};
 use crate::prompt;
 use crate::session::{Review, Session};
 use crate::settings::Settings;
 use crate::views::agent_dialog::{AgentDialog, AgentDialogEvent, Place, Purpose};
 use crate::views::agent_setup_dialog::{AgentSetupDialog, AgentSetupDialogEvent};
-use crate::views::lent_log::{DismissLentLog, LentLog};
 use crate::views::queue_dialog::{QueueDialog, QueueDialogEvent};
+use crate::views::timeline::{DismissTimeline, Timeline, Who};
 
 /// What has to do with coding agents in the terminals.
 impl Workspace {
@@ -210,12 +210,21 @@ impl Workspace {
 
     /// Lists what agents ran on the servers they were allowed to use.
     pub(super) fn show_lent_log(&mut self, _: &ShowLentLog, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.may_open::<LentLog>(window, cx) {
+        self.open_timeline(Who::Agents, window, cx);
+    }
+
+    pub(super) fn show_timeline(&mut self, _: &ShowTimeline, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_timeline(Who::Everybody, window, cx);
+    }
+
+    fn open_timeline(&mut self, who: Who, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open::<Timeline>(window, cx) {
             return;
         }
-        let log = cx.new(|cx| LentLog::new(window, cx));
-        cx.subscribe_in(&log, window, |this, _, _: &DismissLentLog, window, cx| this.dismiss(window, cx)).detach();
-        self.show_dialog(log, cx);
+        let timeline = cx.new(|cx| Timeline::new(who, &self.stores.hosts, window, cx));
+        cx.subscribe_in(&timeline, window, |this, _, _: &DismissTimeline, window, cx| this.dismiss(window, cx))
+            .detach();
+        self.show_dialog(timeline, cx);
     }
 
     pub(super) fn send_comments(&mut self, from: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {

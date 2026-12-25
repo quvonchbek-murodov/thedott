@@ -6,7 +6,8 @@ use thedott_core::models::file_item::join;
 use thedott_core::services::cluster_commands;
 use thedott_core::services::risky_commands::Target;
 use thedott_core::services::shell_events::ShellEvent;
-use thedott_core::services::{SshConnection, coding_agents, ssh_command_parser};
+use thedott_core::services::timeline::{self, DoneCommand};
+use thedott_core::services::{SshConnection, coding_agents, lent_server, ssh_command_parser};
 
 use super::kubernetes::protected_risk;
 use super::{Session, SessionEvent, SessionKind};
@@ -35,6 +36,19 @@ impl Session {
                     self.stores.history.update(cx, |history, _| {
                         history.finish(&finished.command, &place, finished.exit_status);
                     });
+                    if Settings::get(cx).remembers_commands {
+                        let (place, directory) = finished.place.clone();
+                        let done = DoneCommand {
+                            command: finished.command.clone(),
+                            place,
+                            directory,
+                            started: lent_server::now().saturating_sub(finished.duration.as_secs()),
+                            seconds: finished.duration.as_secs(),
+                            exit_status: finished.exit_status,
+                        };
+                        // Like the history, this is worth no message if it fails.
+                        cx.background_executor().spawn(async { timeline::add(done) }).detach();
+                    }
                 }
                 self.look_again(window, cx);
                 self.refresh_review(cx);

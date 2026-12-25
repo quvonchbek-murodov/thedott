@@ -5,7 +5,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use thedott_core::services::CommandHistory;
+use thedott_core::services::{CommandHistory, timeline};
 
 use crate::actions::{BiggerText, SmallerText};
 use crate::global_shortcut::GlobalShortcut;
@@ -46,13 +46,16 @@ impl SettingsView {
 
     fn clear_history(window: &mut Window, cx: &mut Context<Self>) {
         let answers = [PromptButton::ok("Clear"), PromptButton::cancel("Cancel")];
-        let detail = "This also removes pinned commands. It can’t be undone.";
+        let detail = "This also removes pinned commands and your part of the timeline. It can’t be undone.";
         let answer = window.prompt(PromptLevel::Critical, "Clear all remembered commands?", Some(detail), &answers, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 // Fails only if the settings have been closed.
-                let _ = this.update(cx, |this, cx| {
+                let _ = this.update_in(cx, |this, window, cx| {
                     this.history.update(cx, |history, _| history.clear());
+                    if let Err(error) = timeline::clear() {
+                        prompt::show_error("The timeline couldn’t be cleared", &error.to_string(), window, cx);
+                    }
                     cx.notify();
                 });
             }

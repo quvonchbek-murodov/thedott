@@ -145,6 +145,7 @@ fn forget_old() {
     }
 }
 
-fn now() -> u64 {
+/// In seconds since 1970.
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

@@ -9,6 +9,7 @@ use gpui_kit::*;
 use thedott_core::services::code_changes;
 use thedott_core::services::lent_server::{self, QuestionEvent};
 use thedott_core::services::program_keeper::{self, Keeper};
+use thedott_core::services::timeline;
 use url::Url;
 
 use crate::actions::*;
@@ -285,6 +286,8 @@ fn remove_old_copies(cx: &mut App) {
                 let keepers = program_keeper::keepers();
                 waiting.await;
                 code_changes::remove_old_copies(false);
+                // Tried again at the next launch if it fails.
+                let _ = timeline::forget_old();
                 // Programs that no window has asked for could never be seen again.
                 keepers.into_iter().for_each(Keeper::end);
             }

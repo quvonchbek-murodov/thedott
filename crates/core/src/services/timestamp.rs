@@ -31,15 +31,26 @@ pub(crate) fn exact_clock(time: SystemTime) -> Option<String> {
 
 /// The time of the day here, after the day unless that is today, such as `on Mon 28 Dec at 14:32`.
 pub fn day_and_clock(time: SystemTime) -> Option<String> {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (day, today, clock) = (local(time)?, local(SystemTime::now())?, clock(time)?);
     if (day.tm_year, day.tm_yday) == (today.tm_year, today.tm_yday) {
         return Some(format!("at {clock}"));
     }
+    Some(format!("on {} at {clock}", day_name(&day)?))
+}
+
+/// The day here with its year, such as `Mon 28 Dec 2026`.
+pub(crate) fn full_day(time: SystemTime) -> Option<String> {
+    let day = local(time)?;
+    Some(format!("{} {}", day_name(&day)?, day.tm_year + 1900))
+}
+
+/// Such as `Mon 28 Dec`.
+fn day_name(day: &libc::tm) -> Option<String> {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let name = DAYS.get(usize::try_from(day.tm_wday).ok()?)?;
     let month = MONTHS.get(usize::try_from(day.tm_mon).ok()?)?;
-    Some(format!("on {name} {} {month} at {clock}", day.tm_mday))
+    Some(format!("{name} {} {month}", day.tm_mday))
 }
 
 fn local(time: SystemTime) -> Option<libc::tm> {

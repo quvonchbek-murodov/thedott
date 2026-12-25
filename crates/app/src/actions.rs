@@ -45,6 +45,7 @@ actions!(
         ShowCheck,
         ShowPipeline,
         ShowLentLog,
+        ShowTimeline,
         ShowOpenRequests,
         ReviewPlan,
         CopyRunbook,

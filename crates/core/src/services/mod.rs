@@ -83,6 +83,7 @@ pub mod terminal_pictures;
 pub mod terraform_plan;
 mod terraform_values;
 pub mod text_search;
+pub mod timeline;
 pub mod timestamp;
 pub mod tmux;
 pub mod unsaved_changes;

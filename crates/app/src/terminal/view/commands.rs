@@ -38,6 +38,8 @@ pub struct CommandRecord {
 pub struct FinishedCommand {
     pub command: String,
     pub is_exact: bool,
+    /// The server and folder it was run in.
+    pub place: (String, String),
     pub duration: Duration,
     pub exit_status: Option<i32>,
 }
@@ -95,10 +97,11 @@ impl TerminalView {
                     let last = last.get_mut();
                     last.duration = last.started.map(|started| started.elapsed());
                     last.exit_status = *exit_status;
-                    let is_exact = last.is_exact;
+                    let (is_exact, place) = (last.is_exact, last.place.clone());
                     finished = last.command.clone().zip(last.duration).map(|(command, duration)| FinishedCommand {
                         command,
                         is_exact,
+                        place,
                         duration,
                         exit_status: *exit_status,
                     });

@@ -72,6 +72,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Latest Output", GoToLatestOutput),
             MenuItem::separator(),
             MenuItem::action("Search Commands…", SearchCommands),
+            MenuItem::action("Timeline…", ShowTimeline),
             MenuItem::action("Saved Commands and Messages…", ShowSnippets),
             MenuItem::action("Bookmark This Folder", ToggleBookmark),
             MenuItem::separator(),

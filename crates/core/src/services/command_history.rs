@@ -190,7 +190,7 @@ impl UnsavedCommands {
 
 /// Whether a command seems to hold a password or key. As in most shells, a leading space also marks it.
 pub fn is_private(command: &str) -> bool {
-    const WORDS: [&str; 14] = [
+    const WORDS: [&str; 20] = [
         "password",
         "passwd=",
         "passphrase",
@@ -205,6 +205,12 @@ pub fn is_private(command: &str) -> bool {
         "bearer ",
         "sshpass",
         "credential",
+        "chpasswd",
+        "identified by",
+        "vault kv put",
+        "vault kv patch",
+        "vault write",
+        "rabbitmqctl add_user",
     ];
     const KEYS: [&str; 7] = ["AKIA", "ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "sk-"];
     let lowercase = command.to_lowercase();
@@ -221,7 +227,15 @@ pub fn is_private(command: &str) -> bool {
     };
     let is_login = (lowercase.contains("curl ") && (has_flag('u') || lowercase.contains(" --user")))
         || (lowercase.contains(" login") && has_flag('p'))
-        || (lowercase.contains("redis-cli ") && has_flag('a'));
+        || (lowercase.contains("redis-cli ") && has_flag('a'))
+        || (lowercase.contains("htpasswd ") && has_flag('b'))
+        || (["mongosh ", "mongodump ", "mongorestore "].iter().any(|name| lowercase.contains(name)) && has_flag('p'))
+        || (lowercase.contains("ldap") && has_flag('w'))
+        || (lowercase.contains("smbclient ") && command.contains('%'))
+        || (lowercase.contains("openssl ") && (lowercase.contains("pass:") || lowercase.contains(" -k ")))
+        || (command.contains("zip ") && command.split_whitespace().any(|word| word.starts_with("-P")))
+        || (lowercase.contains("7z")
+            && command.split_whitespace().any(|word| word.len() > 2 && word.starts_with("-p")));
     command.starts_with(char::is_whitespace)
         || secrets::hide_in_command(command) != command
         || WORDS.iter().any(|word| lowercase.contains(word))

@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashSet};
 use serde::Deserialize;
 
 use crate::services::cluster::{clean, now, place, read};
-use crate::services::cluster_commands::Place;
+use crate::services::cluster_commands::{Place, show_login};
 use crate::services::cluster_objects::{Condition, List, Metadata, Selector};
 use crate::services::kubectl::Parts;
+use crate::services::overview::FEW_DAYS;
 use crate::services::timestamp::seconds;
 
 const DAY: i64 = 24 * 60 * 60;
@@ -24,25 +25,38 @@ pub struct Finding {
     pub is_failing: bool,
     pub namespace: String,
     pub name: String,
-    /// As `kubectl` takes it, such as `service/web`.
-    pub object: String,
+    /// As `kubectl` takes it, such as `service/web`. `None` if it is about the user’s own login.
+    pub object: Option<String>,
     pub text: String,
 }
 
 impl Finding {
-    pub fn place(&self, context: &str) -> Place {
+    fn place(&self, context: &str) -> Place {
         Place { context: context.into(), namespace: self.namespace.clone() }
+    }
+
+    /// What shows more about it, and what to call that.
+    pub fn show_command(&self, context: &str) -> (&'static str, String) {
+        match &self.object {
+            Some(object) => ("Describe", self.place(context).describe(object)),
+            None => ("Show login", show_login(context)),
+        }
     }
 
     /// The command that runs it once, if it is a cron job.
     pub fn run_command(&self, context: &str) -> Option<String> {
-        self.object.starts_with("cronjob/").then(|| self.place(context).run_now(&self.name, now()))
+        self.object.as_ref()?.starts_with("cronjob/").then(|| self.place(context).run_now(&self.name, now()))
     }
 
     /// What an agent has to know to look into it.
     pub fn message(&self, context: &str) -> String {
         let Self { object, namespace, text, .. } = self;
-        format!("About {object} in the namespace {namespace} of the cluster {context}: {text}\n")
+        match object {
+            Some(object) => format!("About {object} in the namespace {namespace} of the cluster {context}: {text}\n"),
+            None => format!(
+                "About my client certificate in the kubeconfig for the cluster {context}: {text} Find out how I get a new one, without reading or showing private keys.\n"
+            ),
+        }
     }
 }
 
@@ -199,7 +213,7 @@ fn list<T: for<'de> Deserialize<'de>>(
 
 fn finding(kind: &str, metadata: &Metadata, is_failing: bool, text: String) -> Option<Finding> {
     let (namespace, name) = place(metadata)?;
-    Some(Finding { is_failing, namespace, object: format!("{kind}/{name}"), name, text })
+    Some(Finding { is_failing, namespace, object: Some(format!("{kind}/{name}")), name, text })
 }
 
 /// Services that lead nowhere. If their pods only aren’t ready, these have a problem of their own.
@@ -316,19 +330,28 @@ fn budget(budget: &DisruptionBudget) -> Option<Finding> {
 fn certificate(certificate: &Certificate, now: i64) -> Option<Finding> {
     let CertificateStatus { conditions, not_after, renewal_time } = &certificate.status;
     let time = |time: &Option<String>| time.as_deref().and_then(seconds);
-    let end = time(not_after);
-    let is_late = time(renewal_time).is_some_and(|time| time.saturating_add(RENEWAL) < now);
-    let refused =
-        conditions.iter().flatten().find(|condition| condition.name == "Ready" && condition.status == "False");
+    let (end, renewal) = (time(not_after), time(renewal_time));
+    let is_late = renewal.is_some_and(|time| time.saturating_add(RENEWAL) < now);
+    let ready = conditions.iter().flatten().find(|condition| condition.name == "Ready");
+    // It says nothing at all if cert-manager doesn’t run.
+    let is_ready = ready.is_some_and(|condition| condition.status == "True");
     let ends = match end {
-        Some(end) if end <= now => "It has expired.".into(),
-        Some(end) if is_late => format!("It wasn’t renewed in time and ends in {}.", span(end - now)),
-        _ if refused.is_some() && !is_new(&certificate.metadata, now) => "It isn’t ready.".to_string(),
+        Some(end) if end <= now => format!("{}.", expiry(end, now)),
+        Some(end) if is_late => format!("{}, because it wasn’t renewed in time.", expiry(end, now)),
+        Some(end) if end - now < FEW_DAYS * DAY && renewal.is_none_or(|time| time >= end) => {
+            format!("{}, and no renewal is planned before.", expiry(end, now))
+        }
+        _ if !is_ready && !is_new(&certificate.metadata, now) => "It isn’t ready.".into(),
         _ => return None,
     };
-    let message = refused.and_then(|condition| condition.message.as_deref()).unwrap_or_default();
+    let message = ready.filter(|_| !is_ready).and_then(|condition| condition.message.as_deref()).unwrap_or_default();
     // Other systems have certificates too.
     finding("certificates.cert-manager.io", &certificate.metadata, true, clean(format!("{ends} {message}").trim_end()))
+}
+
+/// Such as `Expires in 5 days` or `Expired 2 days ago`.
+pub(super) fn expiry(end: i64, now: i64) -> String {
+    if end > now { format!("Expires in {}", span(end - now)) } else { format!("Expired {} ago", span(now - end)) }
 }
 
 fn span(seconds: i64) -> String {

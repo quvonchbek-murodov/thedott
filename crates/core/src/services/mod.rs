@@ -8,6 +8,7 @@ pub mod aws_sign_in;
 pub mod bookmark_store;
 pub mod broken_programs;
 pub mod ci_log;
+mod client_certificate;
 pub mod cloud_commands;
 pub mod cluster;
 pub mod cluster_checks;

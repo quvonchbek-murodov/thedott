@@ -268,27 +268,30 @@ impl ClusterPane {
                 true => theme::host_color(HostColor::Orange, cx),
                 false => cx.theme().muted_foreground,
             };
-            let kind = finding.object.split(['/', '.']).next().unwrap_or_default().trim_end_matches('s').to_string();
+            let kind = finding.object.as_ref().and_then(|object| object.split(['/', '.']).next());
+            let kind = kind.map(|kind| small(kind.trim_end_matches('s').to_string(), cx));
+            let namespace = finding.object.as_ref().and_then(|_| self.namespace(&finding.namespace, cx));
             let (session, message) = (self.session.clone(), finding.message(context));
             let send = action("Send to agent", ("finding-send", index)).on_click(move |_, _, cx| {
                 session.update(cx, |session, cx| session.send_problem(message.clone(), cx));
             });
-            let describe = finding.place(context).describe(&finding.object);
-            let describe = self.command_button("Describe", ("finding-describe", index), describe);
+            let (label, command) = finding.show_command(context);
+            let show = self.command_button(label, ("finding-show", index), command);
             let run = finding.run_command(context);
             let run = run.map(|command| self.command_button("Run now", ("finding-run", index), command));
-            let buttons = [Some(describe), run, Some(send)].into_iter().flatten();
+            let buttons = [Some(show), run, Some(send)].into_iter().flatten();
+            let tooltip = format!("{}\n{}", finding.object.as_ref().unwrap_or(&finding.name), finding.text);
             let text = small(finding.text.clone(), cx).max_w_full().whitespace_normal().line_clamp(2).text_ellipsis();
             div()
                 .flex()
                 .flex_col()
                 .pb_1p5()
                 .child(
-                    row(("finding", index), format!("{}\n{}", finding.object, finding.text), cx)
+                    row(("finding", index), tooltip, cx)
                         .child(div().size_1p5().flex_none().rounded_full().bg(color))
                         .child(div().min_w_0().truncate().child(finding.name.clone()))
-                        .child(small(kind, cx))
-                        .children(self.namespace(&finding.namespace, cx)),
+                        .children(kind)
+                        .children(namespace),
                 )
                 .child(div().pl_3p5().min_w_0().child(text))
                 .child(div().pl_1p5().flex().flex_wrap().children(buttons))

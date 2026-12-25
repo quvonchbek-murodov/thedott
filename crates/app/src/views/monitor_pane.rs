@@ -33,8 +33,6 @@ const MAX_TIMERS: usize = 40;
 const MAX_CRON_JOBS: usize = 40;
 const MAX_CERTIFICATES: usize = 10;
 const MAX_TMUX_SESSIONS: usize = 40;
-/// Certificates are usually renewed well before this many days are left.
-const FEW_DAYS: i64 = 14;
 /// A shell that waits takes up less.
 const LITTLE_MEMORY: u64 = 20 * 1024 * 1024;
 const GRAPH_HEIGHT: f32 = 22.0;
@@ -384,7 +382,9 @@ impl MonitorPane {
                 ..0 => ("Expired".into(), cx.theme().danger),
                 0 => ("Less than a day left".into(), theme::host_color(HostColor::Orange, cx)),
                 1 => ("1 day left".into(), theme::host_color(HostColor::Orange, cx)),
-                days if days < FEW_DAYS => (format!("{days} days left"), theme::host_color(HostColor::Orange, cx)),
+                days if days < overview::FEW_DAYS => {
+                    (format!("{days} days left"), theme::host_color(HostColor::Orange, cx))
+                }
                 days => (format!("{days} days left"), cx.theme().muted_foreground),
             };
             row(("certificate", index), certificate.path.clone(), cx)

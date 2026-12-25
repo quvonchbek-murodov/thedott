@@ -288,6 +288,12 @@ impl Cluster {
         }
     }
 
+    /// Adds what is wrong with the user’s own login, which matters more than any single thing in the cluster.
+    pub(super) fn add_login(&mut self, finding: Finding) {
+        let place = if finding.is_failing { 0 } else { self.findings.partition_point(|other| other.is_failing) };
+        self.findings.insert(place, finding);
+    }
+
     /// Adds what was changed lately, also to the problems that may come from it.
     pub(super) fn add_rollouts(&mut self, versions: Versions) {
         if versions.next.is_some() {

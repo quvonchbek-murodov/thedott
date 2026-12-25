@@ -260,3 +260,8 @@ impl Place {
 pub fn describe_node(context: &str, node: &str) -> String {
     format!("kubectl describe {} --context={}", quoted(&format!("node/{node}")), quoted(context))
 }
+
+/// Shows with what the user logs in. `kubectl` leaves out what is secret.
+pub(super) fn show_login(context: &str) -> String {
+    format!("kubectl config view --minify --context={}", quoted(context))
+}

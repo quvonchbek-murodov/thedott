@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::services::client_certificate::{self, ClientCertificate};
 use crate::services::cluster::{Cluster, PodPage, namespaces};
 use crate::services::cluster_checks;
 use crate::services::gitops::{self, Extensions};
@@ -220,6 +221,21 @@ impl Kubectl {
 
     /// Looks at one namespace or all of them. Blocks until done.
     pub fn look(&self, context: &str, namespace: Option<&str>) -> Result<Cluster, FileError> {
+        self.look_within(context, namespace).map_err(|error| {
+            // This may be why, and the cluster doesn’t tell.
+            let expired = self.client_certificate(context).and_then(|certificate| certificate.expired());
+            let Some(expired) = expired else { return error };
+            let error = error.to_string();
+            FileError::Message(match error == REFUSED {
+                true => format!(
+                    "The cluster doesn’t accept the login. Your client certificate {expired}. Get a new one, then try again."
+                ),
+                false => format!("Your client certificate for this cluster {expired}. {error}"),
+            })
+        })
+    }
+
+    fn look_within(&self, context: &str, namespace: Option<&str>) -> Result<Cluster, FileError> {
         let started = Instant::now();
         let within = match namespace {
             // It becomes a part of an address.
@@ -279,14 +295,19 @@ impl Kubectl {
         let asked: Vec<_> = deliveries.iter().flatten().map(|(name, _)| *name).collect();
         let ask_for = |requests: Option<Vec<_>>, patience| self.ask(context, &requests?, patience).ok();
         let ask = |requests| ask_for(requests, EXTRAS_PATIENCE);
-        let (usage, versions, checks, deliveries) = thread::scope(|scope| {
+        let (usage, versions, checks, deliveries, certificate) = thread::scope(|scope| {
             let usage = scope.spawn(|| ask(usage));
             let versions = scope.spawn(|| self.versions(context, &within));
             let checks = scope.spawn(|| ask_for(Some(checks), CHECKS_PATIENCE));
             let deliveries = ask(deliveries);
-            (usage.join().ok().flatten(), versions.join().ok(), checks.join().ok().flatten(), deliveries)
+            // Not at the same time as all others, because servers limit how much a login does at once.
+            let certificate = self.client_certificate(context);
+            (usage.join().ok().flatten(), versions.join().ok(), checks.join().ok().flatten(), deliveries, certificate)
         });
         cluster.add_findings(&Parts::of(&checks.unwrap_or_default()));
+        if let Some(finding) = certificate.and_then(|certificate| certificate.finding()) {
+            cluster.add_login(finding);
+        }
         match versions {
             Some(Ok(versions)) => cluster.add_rollouts(versions),
             _ => cluster.notes.push("What was changed lately couldn’t be read.".into()),
@@ -318,6 +339,14 @@ impl Kubectl {
         Ok(versions)
     }
 
+    /// `None` if the user logs in with something else, or it can’t be read.
+    fn client_certificate(&self, context: &str) -> Option<ClientCertificate> {
+        let script = format!("{}CONTEXT={}\n{}", self.environment.script(), quoted(context), client_certificate::LOOK);
+        let output =
+            script::run_within(self.connection.as_deref(), &script, ERROR_LENGTH, CONFIG_PATIENCE, &self.is_cancelled);
+        ClientCertificate::read(&String::from_utf8_lossy(&output.ok()??))
+    }
+
     /// The names of all namespaces, as far as there aren’t too many. Not everybody may see them.
     pub fn namespaces(&self, context: &str) -> Result<Vec<String>, FileError> {
         let output = self.ask(context, &[("namespaces", format!("/api/v1/namespaces?limit={PAGE}"))], PATIENCE)?;
@@ -337,6 +366,7 @@ impl Kubectl {
     }
 }
 
+const REFUSED: &str = "The cluster doesn’t accept the login. Log in from the terminal, then try again.";
 const TOO_LONG: &str = "The cluster or the login to it took too long. Try a kubectl command in the terminal.";
 
 /// What the script has printed for each request.
@@ -399,7 +429,7 @@ fn reason(status: &str, said: &str) -> String {
         return format!("The login failed. Log in from the terminal, then try again. {}", shortened(detail));
     }
     if has("Unauthorized") || has("must be logged in") || has("provide credentials") {
-        return "The cluster doesn’t accept the login. Log in from the terminal, then try again.".into();
+        return REFUSED.into();
     }
     if said.contains("unknown flag") {
         return "This kubectl is too old for an overview. Install a newer one.".into();

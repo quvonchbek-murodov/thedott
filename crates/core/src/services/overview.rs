@@ -15,6 +15,8 @@ const LIMIT: usize = 8 * 1024 * 1024;
 const PART: char = '\u{1}';
 /// Certificates last for weeks, and the jobs of cron hardly change, so there is no need to read them each time.
 const RARE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Certificates are usually renewed well before this many days are left.
+pub const FEW_DAYS: i64 = 14;
 /// Stands for a file if a certificate is shown there.
 const PORT_443: &str = "port 443";
 
@@ -732,7 +734,7 @@ fn certificates(text: &str) -> Vec<Certificate> {
 }
 
 /// Reads `Jan  5 09:30:00 2027 GMT`.
-fn seconds_since_1970(text: &str) -> Option<i64> {
+pub(super) fn seconds_since_1970(text: &str) -> Option<i64> {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mut words = text.split_whitespace();
     let month = words.next()?;

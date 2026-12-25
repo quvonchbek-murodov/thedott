@@ -98,6 +98,8 @@
 <tr><td>Search past conversations</td><td>Yes</td><td>Yes, unless compressed</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Recap, context size and usage</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, unless its window title is off or the same as another one’s</td></tr></table>
 <p>Codex only tells about a question while you look at another terminal or app. Until you do, it shows as working. After a turn in its plan mode, it always counts as waiting for you.</p>
+<p>Codex shares one background process between all terminals. The commands it runs get the variables of the terminal that started that process, such as <code>AWS_PROFILE</code> or <code>KUBECONFIG</code>. If the process is older than your terminal, a notice says so. <b>Start without it</b> puts a command at the prompt that starts Codex on its own.</p>
+<p>Agents are also recognized when you start them with <code>npx</code>, <code>bunx</code>, Node.js, a full path or from Nix.</p>
 <ul><li><kbd>⇧⌘A</kbd> goes to the next terminal that waits for you.</li>
 <li><kbd>⌥⌘R</kbd> lists your latest 200 conversations on this Mac with Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code and OpenCode. Search their titles, folders and what was said. Choosing one resumes it in a new terminal in its folder.</li>
 <li><kbd>⇧⌘E</kbd> shows a recap of the session in this terminal: your requests, the last answer to each, the questions you answered, and the files that changed. Commands that could have broken something, such as <code>rm -r</code> or <code>kubectl delete</code>, are listed with a mark, and <b>Show all</b> lists the rest. It works for Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code on this Mac.</li>

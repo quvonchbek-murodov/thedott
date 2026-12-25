@@ -146,7 +146,6 @@ take() {
     [ ! -s "$STORE/kept" ] || xargs -0 "$git" ls-tree -z "$1" -- < "$STORE/kept"; } | "$git" update-index -z --index-info
 }
 
-g diff-tree -r --no-renames "${HEAD_NOW:-$EMPTY}" "$STATE" | awk '$2 != "000000" && $2 != "160000" { print $4 }' | sort -u > "$STORE/copied"
 unset GIT_OBJECT_DIRECTORY GIT_OPTIONAL_LOCKS
 export GIT_INDEX_FILE="$STORE/next" GIT_ALTERNATE_OBJECT_DIRECTORIES="$STORE/objects" GIT_TERMINAL_PROMPT=0
 rm -f "$STORE/next" "$STORE/next.lock"
@@ -154,6 +153,9 @@ rm -f "$STORE/next" "$STORE/next.lock"
 cat "$STORE/gone" "$STORE/kept" | names > "$STORE/asked"
 "$git" diff-tree -r -z --no-renames --name-only "${HEAD_NOW:-$EMPTY}" "$next" | names | cmp -s - "$STORE/asked" ||
   { echo 'A file and a folder with the same name have to be committed together.' >&2; exit 1; }
+# Folders too, because git doesn’t write those that it finds in the store, and the repository would be broken without them.
+{ printf '%s\n' "$next" && "$git" diff-tree -r -t --no-renames "${HEAD_NOW:-$EMPTY}" "$next"; } |
+  awk 'NR == 1 { print; next } $2 != "000000" && $2 != "160000" { print $4 }' | sort -u > "$STORE/copied"
 "$git" pack-objects -q --stdout < "$STORE/copied" > "$STORE/pack" || exit 1
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS
 "$git" unpack-objects -q < "$STORE/pack" || exit 1

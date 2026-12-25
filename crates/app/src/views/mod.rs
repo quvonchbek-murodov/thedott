@@ -24,6 +24,7 @@ mod problem_notice;
 mod queue_dialog;
 mod quick_open;
 mod recap_dialog;
+mod recent_changes;
 mod request_search;
 mod review_pane;
 mod runbook;

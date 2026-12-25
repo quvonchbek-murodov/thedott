@@ -47,6 +47,7 @@ actions!(
         ShowLentLog,
         ShowTimeline,
         CheckAddress,
+        ShowRecentChanges,
         ShowOpenRequests,
         ReviewPlan,
         CopyRunbook,

@@ -59,6 +59,7 @@ pub mod project_check;
 pub mod project_commands;
 pub mod quick_match;
 pub mod read_marks;
+pub mod recent_changes;
 mod review_hints;
 pub mod risky_commands;
 pub mod rollouts;

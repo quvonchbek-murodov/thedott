@@ -92,6 +92,9 @@ fn other_words(name: &str) -> &'static str {
         "Review changes" => "diff git",
         "Mark file as read" => "review changes viewed next",
         "Search commands" => "history",
+        "What has changed here" => {
+            "recent changes server incident updates packages upgraded logins config restarted drift"
+        }
         "Check an address" => "curl http url dns tls ssl certificate latency ping website down reachable redirect",
         "Timeline" => "incident report postmortem log when commands ran history audit",
         "Pick from the screen" => "copy hint select keyboard url path hash quick",
@@ -134,6 +137,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Cluster", Box::new(ShowCluster)),
         ("Run on several hosts", Box::new(RunOnHosts)),
         ("Check an address", Box::new(CheckAddress)),
+        ("What has changed here", Box::new(ShowRecentChanges)),
         ("Search commands", Box::new(SearchCommands)),
         ("Timeline", Box::new(ShowTimeline)),
         ("Saved commands and messages", Box::new(ShowSnippets)),

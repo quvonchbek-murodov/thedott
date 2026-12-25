@@ -62,6 +62,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Overview", ToggleOverview),
             MenuItem::action("What Takes Up Space…", ShowUsedSpace),
+            MenuItem::action("What Has Changed Here…", ShowRecentChanges),
             MenuItem::action("Docker", ShowDocker),
             MenuItem::action("Cluster", ShowCluster),
             MenuItem::action("Run on Several Hosts…", RunOnHosts),

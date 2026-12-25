@@ -13,8 +13,8 @@ use thedott_core::services::timestamp;
 use super::Workspace;
 use crate::actions::{
     CheckAddress, QueueMessage, ResumeSession, ReviewChanges, RunOnHosts, SearchCommands, SearchFiles, ShowAgentSetup,
-    ShowCheck, ShowCluster, ShowDocker, ShowOpenRequests, ShowPipeline, ShowSnippets, ShowTimeline, ShowUsage,
-    ShowUsedSpace, ShowWorktrees, ToggleFiles, ToggleOverview, ToggleSidebar,
+    ShowCheck, ShowCluster, ShowDocker, ShowOpenRequests, ShowPipeline, ShowRecentChanges, ShowSnippets, ShowTimeline,
+    ShowUsage, ShowUsedSpace, ShowWorktrees, ToggleFiles, ToggleOverview, ToggleSidebar,
 };
 use crate::session::Session;
 use crate::settings::Settings;
@@ -323,8 +323,10 @@ impl Workspace {
 
 /// The way to everything that has no place of its own in the window.
 fn tools_button() -> impl IntoElement {
-    icon_button("tools", IconName::LayoutGrid, "Tools").dropdown_menu(|menu, _, _| {
-        menu.menu("Review changes", Box::new(ReviewChanges))
+    icon_button("tools", IconName::LayoutGrid, "Tools").dropdown_menu(|menu, window, _| {
+        // It would use half of the window at most.
+        menu.max_h(window.viewport_size().height - px(80.0))
+            .menu("Review changes", Box::new(ReviewChanges))
             .menu("Pull request and CI…", Box::new(ShowPipeline))
             .menu("Your pull requests…", Box::new(ShowOpenRequests))
             .menu("Worktrees…", Box::new(ShowWorktrees))
@@ -335,6 +337,7 @@ fn tools_button() -> impl IntoElement {
             .separator()
             .menu("Overview", Box::new(ToggleOverview))
             .menu("What takes up space…", Box::new(ShowUsedSpace))
+            .menu("What has changed here…", Box::new(ShowRecentChanges))
             .menu("Docker", Box::new(ShowDocker))
             .menu("Cluster", Box::new(ShowCluster))
             .menu("Run on several hosts…", Box::new(RunOnHosts))

@@ -171,23 +171,6 @@ impl Timeline {
         })
     }
 
-    fn period_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (this, current) = (cx.entity(), self.hours);
-        let label = PERIODS.iter().find(|(_, hours)| *hours == current).map_or("", |(label, _)| label);
-        action(label, "timeline-period").dropdown_caret(true).dropdown_menu(move |menu, _, _| {
-            PERIODS.into_iter().fold(menu, |menu, (label, hours)| {
-                let this = this.clone();
-                menu.item(PopupMenuItem::new(label).checked(hours == current).on_click(move |_, _, cx| {
-                    this.update(cx, |this, cx| {
-                        this.hours = hours;
-                        this.update_matches(cx);
-                        this.select(0, cx);
-                    });
-                }))
-            })
-        })
-    }
-
     fn row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let run = self.run(index)?;
         let command = without_disguises(&run.command);
@@ -257,7 +240,11 @@ impl Render for Timeline {
             .flex()
             .items_center()
             .gap_2()
-            .child(self.period_menu(cx))
+            .child(period_menu(self.hours, cx, |this, hours, cx| {
+                this.hours = hours;
+                this.update_matches(cx);
+                this.select(0, cx);
+            }))
             .child(self.who_menu(cx))
             .child(div().flex_1())
             .child(copy);
@@ -270,4 +257,24 @@ impl Render for Timeline {
             }))
             .child(palette::panel(&self.input, &self.scroll, rows, "↩ Copy the command", cx).child(footer))
     }
+}
+
+/// Chooses how many hours are listed.
+pub(super) fn period_menu<T: 'static>(
+    current: u64,
+    cx: &mut Context<T>,
+    choose: fn(&mut T, u64, &mut Context<T>),
+) -> impl IntoElement + use<T> {
+    let this = cx.entity();
+    let label = PERIODS.iter().find(|(_, hours)| *hours == current).map_or("", |(label, _)| label);
+    action(label, "period").dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+        PERIODS.into_iter().fold(menu, |menu, (label, hours)| {
+            let this = this.clone();
+            menu.item(
+                PopupMenuItem::new(label)
+                    .checked(hours == current)
+                    .on_click(move |_, _, cx| this.update(cx, |this, cx| choose(this, hours, cx))),
+            )
+        })
+    })
 }

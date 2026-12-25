@@ -89,8 +89,9 @@ impl Session {
         self.measure_context(cx);
         self.count_time(state, cx);
         match (previous, state) {
-            // Going on after a question is still the same turn.
-            (Some(ProgramState::Blocked), Some(ProgramState::Working)) => {}
+            // Going on after a question is still the same turn, unless work in the background asked it before the agent
+            // got to a new message.
+            (Some(ProgramState::Blocked), Some(ProgramState::Working)) if !self.awaits_start() => {}
             (_, Some(ProgramState::Working)) => {
                 self.turn_started();
                 self.begin_turn(cx);

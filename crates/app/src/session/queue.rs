@@ -96,6 +96,11 @@ impl Session {
         }
     }
 
+    /// Whether a message was sent that the agent hasn’t started on.
+    pub(super) fn awaits_start(&self) -> bool {
+        self.queue.awaits_start
+    }
+
     /// The agent has started on something.
     pub(super) fn turn_started(&mut self) {
         self.queue.awaits_start = false;

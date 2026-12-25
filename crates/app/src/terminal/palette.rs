@@ -42,6 +42,10 @@ impl Palette {
         }
     }
 
+    pub fn is_dark(&self) -> bool {
+        self.background.l < 0.5
+    }
+
     pub fn resolve(&self, color: Color, overrides: &Colors) -> Hsla {
         match color {
             Color::Spec(color) => hsla_of(color),

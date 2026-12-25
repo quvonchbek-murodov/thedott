@@ -52,8 +52,22 @@ pub enum Piece {
     Resume(String),
     /// A program wants the user to read this.
     Notification(String),
+    /// A program asks about the dark and the light look.
+    Appearance(AppearanceRequest),
     /// A program has put the terminal back to how it started. The output before this holds the request.
     Reset,
+}
+
+/// What programs ask about the dark and the light look, which the terminal library doesn’t know:
+/// <https://contour-terminal.org/vt-extensions/color-palette-update-notifications/>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppearanceRequest {
+    /// Which look the app has.
+    Current,
+    /// Whether changes can be followed.
+    Support,
+    /// Tell the program about each change, or no longer.
+    Follow(bool),
 }
 
 const START: &[u8] = b"\x1b]";
@@ -62,6 +76,12 @@ const LIMIT: usize = 64 * 1024;
 
 /// How the reports begin that are taken out of the output.
 const REPORTS: [&str; 6] = ["\x1b]133;", "\x1b]7717;", "\x1b]7501;", "\x1b]7577;", "\x1b]9;", "\x1b]777;"];
+const APPEARANCE_REQUESTS: [(&[u8], AppearanceRequest); 4] = [
+    (b"\x1b[?996n", AppearanceRequest::Current),
+    (b"\x1b[?2031$p", AppearanceRequest::Support),
+    (b"\x1b[?2031h", AppearanceRequest::Follow(true)),
+    (b"\x1b[?2031l", AppearanceRequest::Follow(false)),
+];
 const RESET: &[u8] = b"\x1bc";
 /// Notifications show a line or two.
 const NOTIFICATION_LIMIT: usize = 300;
@@ -84,6 +104,13 @@ impl ShellScanner {
             self.held.push(byte);
             match self.state() {
                 State::Partial => {}
+                State::Appearance(request) => {
+                    self.held.clear();
+                    if !output.is_empty() {
+                        pieces.push(Piece::Output(std::mem::take(&mut output)));
+                    }
+                    pieces.push(Piece::Appearance(request));
+                }
                 State::Other => {
                     // An escape may directly follow one that turned out not to be ours.
                     let restarts = self.held.len() > 1 && byte == START[0];
@@ -118,6 +145,9 @@ impl ShellScanner {
 
     fn state(&self) -> State {
         let held = &self.held;
+        if let Some((sequence, request)) = APPEARANCE_REQUESTS.iter().find(|(sequence, _)| sequence.starts_with(held)) {
+            return if held.len() == sequence.len() { State::Appearance(*request) } else { State::Partial };
+        }
         let is_ours = REPORTS.iter().any(|prefix| {
             let shared = held.len().min(prefix.len());
             held[..shared] == prefix.as_bytes()[..shared]
@@ -138,6 +168,7 @@ impl ShellScanner {
 enum State {
     Partial,
     Other,
+    Appearance(AppearanceRequest),
     /// The report ends before this index.
     Complete(usize),
 }

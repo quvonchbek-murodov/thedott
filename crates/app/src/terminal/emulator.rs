@@ -19,7 +19,7 @@ use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use thedott_core::services::program_status::{SUPPORT_REPLY, StatusReport};
-use thedott_core::services::shell_events::{Piece, ShellEvent, ShellScanner};
+use thedott_core::services::shell_events::{AppearanceRequest, Piece, ShellEvent, ShellScanner};
 
 use super::palette::{Palette, rgb_of};
 
@@ -125,6 +125,15 @@ struct Outlets {
     replies: Vec<Reply>,
     /// What programs are told about the colors.
     palette: Palette,
+    /// Whether the program wants to know when the app turns dark or light.
+    follows_appearance: bool,
+}
+
+impl Outlets {
+    fn report_appearance(&self) {
+        // Fails only after the program has ended.
+        drop(self.input.send(format!("\x1b[?997;{}n", if self.palette.is_dark() { 1 } else { 2 }).into_bytes()));
+    }
 }
 
 /// An answer that waits until the output before it has been handled. Programs often ask for a color and then something
@@ -211,7 +220,13 @@ impl Emulator {
             }
         })?;
 
-        let current = Outlets { events: events.clone(), input: input.clone(), replies: Vec::new(), palette };
+        let current = Outlets {
+            events: events.clone(),
+            input: input.clone(),
+            replies: Vec::new(),
+            palette,
+            follows_appearance: false,
+        };
         let (term, outlets, size) = match &previous {
             Some(previous) => {
                 *previous.outlets.lock().unwrap_or_else(PoisonError::into_inner) = current;
@@ -260,7 +275,11 @@ impl Emulator {
     }
 
     pub fn set_palette(&self, palette: Palette) {
-        self.outlets.lock().unwrap_or_else(PoisonError::into_inner).palette = palette;
+        let mut outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
+        let was_dark = std::mem::replace(&mut outlets.palette, palette).is_dark();
+        if outlets.follows_appearance && outlets.palette.is_dark() != was_dark {
+            outlets.report_appearance();
+        }
     }
 
     /// The number of the process in front, which is the shell while it waits.
@@ -356,11 +375,16 @@ impl OutputReader {
                 Piece::Status(report) => self.send(EmulatorEvent::Status(report)),
                 Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
                 Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
-                Piece::Reset => self.send(EmulatorEvent::Reset),
+                Piece::Appearance(request) => self.answer_appearance(request),
+                Piece::Reset => {
+                    self.answer_appearance(AppearanceRequest::Follow(false));
+                    self.send(EmulatorEvent::Reset);
+                }
                 Piece::Event { event, is_server } => {
                     if matches!(event, ShellEvent::Prompt { .. }) {
                         self.prompt += 1;
                         self.processor.advance(&mut *term, AFTER_PROGRAM);
+                        self.answer_appearance(AppearanceRequest::Follow(false));
                     }
                     self.send(EmulatorEvent::Shell { event, is_server, prompt: self.prompt });
                 }
@@ -380,6 +404,18 @@ impl OutputReader {
             };
             // Fails only after the program has ended.
             drop(outlets.input.send(text.into_bytes()));
+        }
+    }
+
+    fn answer_appearance(&self, request: AppearanceRequest) {
+        let mut outlets = self.outlets.lock().unwrap_or_else(PoisonError::into_inner);
+        match request {
+            AppearanceRequest::Current => outlets.report_appearance(),
+            AppearanceRequest::Support => {
+                let state = if outlets.follows_appearance { 1 } else { 2 };
+                drop(outlets.input.send(format!("\x1b[?2031;{state}$y").into_bytes()));
+            }
+            AppearanceRequest::Follow(follows) => outlets.follows_appearance = follows,
         }
     }
 

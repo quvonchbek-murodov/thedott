@@ -19,8 +19,6 @@ use crate::session::{ClusterMonitor, GlanceState, Scope, Session};
 use crate::theme;
 use crate::ui::{self, icon_button};
 
-/// Each of them is asked, so this is also for those.
-const MAX_CLUSTERS: usize = 30;
 const MAX_PROBLEMS: usize = 40;
 const MAX_NODES: usize = 20;
 const MAX_FINDINGS: usize = 30;
@@ -88,7 +86,7 @@ impl ClusterPane {
     /// The other clusters of the kubeconfig, and whether something is broken there.
     fn others(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let monitor = self.monitor.read(cx);
-        let rows = monitor.others()?.take(MAX_CLUSTERS).enumerate().map(|(index, (context, glance))| {
+        let rows = monitor.others()?.enumerate().map(|(index, (context, glance))| {
             let is_protected = self.session.read(cx).is_context_protected(&context.name, cx);
             let (color, text) = match glance {
                 None => (cx.theme().muted_foreground, String::new()),
@@ -129,7 +127,13 @@ impl ClusterPane {
             .disabled(monitor.is_looking_at_others())
             .tooltip("Asks each of these clusters once, with your login")
             .on_click(move |_, _, cx| looked.update(cx, |monitor, cx| monitor.look_at_others(cx)));
-        Some(section("Other clusters", Some(look.into_any_element()), cx).flex_none().children(rows))
+        let time = monitor.last_look_at_others().map(|time| small(format!("Looked {}", ui::clock(time)), cx));
+        let control = div().flex().items_center().gap_2().children(time).child(look).into_any_element();
+        let left_out = match monitor.others_left_out() {
+            0 => None,
+            count => Some(small(format!("{count} more aren’t shown."), cx)),
+        };
+        Some(section("Other clusters", Some(control), cx).flex_none().children(rows).children(left_out))
     }
 
     /// The namespace to look at, and whether to ask before risky commands.

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -19,6 +19,8 @@ const REST: u32 = 5;
 
 /// How many other clusters are looked at together.
 const AT_ONCE: usize = 4;
+/// More of them would only be asked for nothing.
+const MAX_OTHERS: usize = 30;
 
 /// What is looked at. It is only for this view and doesn’t change the kubeconfig.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +65,9 @@ pub enum GlanceState {
 #[derive(Default)]
 struct Others {
     contexts: Vec<ClusterContext>,
+    /// How many there are beyond those.
+    left_out: usize,
+    last_look: Option<SystemTime>,
     is_shown: bool,
     /// By the names of the contexts.
     glances: HashMap<String, GlanceState>,
@@ -178,6 +183,8 @@ impl ClusterMonitor {
         }
         self.context = found.context;
         self.others.contexts = found.others;
+        self.others.left_out = self.others.contexts.len().saturating_sub(MAX_OTHERS);
+        self.others.contexts.truncate(MAX_OTHERS);
         // After an error, what was there before is still worth something.
         if found.cluster.is_some() {
             self.cluster = found.cluster;
@@ -200,6 +207,16 @@ impl ClusterMonitor {
     /// Looks again, also after an error.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.is_looking {
+            self.look_now(cx);
+        }
+    }
+
+    /// Looks as soon as possible, because something has just been changed.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.is_looking {
+            // Fails only while it is closed.
+            let _ = self.wake.unbounded_send(());
+        } else {
             self.look_now(cx);
         }
     }
@@ -229,6 +246,7 @@ impl ClusterMonitor {
     /// Looks once for what is broken in the other clusters. That may log in to each of them.
     pub fn look_at_others(&mut self, cx: &mut Context<Self>) {
         let contexts = self.others.contexts.clone();
+        self.others.last_look = Some(SystemTime::now());
         self.others.glances = contexts.iter().map(|context| (context.name.clone(), GlanceState::Looking)).collect();
         let kubectl = Kubectl { is_cancelled: self.others.is_cancelled.clone(), ..self.kubectl.clone() };
         self.others.looking = Some(cx.spawn(async move |this, cx| {
@@ -262,6 +280,14 @@ impl ClusterMonitor {
         let glances = &self.others.glances;
         let others = self.others.contexts.iter().map(|context| (context, glances.get(&context.name)));
         self.others.is_shown.then_some(others)
+    }
+
+    pub fn others_left_out(&self) -> usize {
+        self.others.left_out
+    }
+
+    pub fn last_look_at_others(&self) -> Option<SystemTime> {
+        self.others.last_look
     }
 
     pub fn is_looking_at_others(&self) -> bool {

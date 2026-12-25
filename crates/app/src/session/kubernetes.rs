@@ -115,7 +115,7 @@ impl Session {
             self.shell_mut().uses_cluster = true;
             self.read_context(cx);
             if let Some(cluster) = &self.cluster {
-                cluster.update(cx, |cluster, cx| cluster.refresh(cx));
+                cluster.update(cx, |cluster, cx| cluster.look_again(cx));
             }
         } else if self.connection.is_some() && is_old {
             self.read_context(cx);

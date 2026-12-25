@@ -11,7 +11,7 @@ use gpui_kit::*;
 use thedott_core::models::file_item::{file_name, join, parent};
 use thedott_core::models::{Bookmark, FileItem, SshHost};
 use thedott_core::services::file_comparison::Computer;
-use thedott_core::services::{FileError, FileService, app_paths};
+use thedott_core::services::{FileError, FileService, app_paths, shell_integration};
 
 use super::name_dialog::NameQuestion;
 use super::sidebar::dragged_row;
@@ -368,7 +368,9 @@ impl FilesPanel {
         } else {
             let (path, followed) = (item.path.clone(), item.path.clone());
             let is_at_prompt = this.session.as_ref().is_some_and(|session| session.read(cx).is_at_prompt(cx));
-            let follow = Self::item("Follow in terminal", panel, move |this, window, cx| {
+            let is_compressed = shell_integration::decompressor(&item.path).is_some();
+            let label = if is_compressed { "Show end in terminal" } else { "Follow in terminal" };
+            let follow = Self::item(label, panel, move |this, window, cx| {
                 if let Some(session) = this.session.clone() {
                     session.update(cx, |session, cx| session.follow(&followed, window, cx));
                 }

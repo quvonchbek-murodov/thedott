@@ -10,7 +10,7 @@ use thedott_core::models::file_item::file_name;
 use thedott_core::services::config_syntax::{self, SyntaxProblem};
 use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::service_settings::{self, NextStep};
-use thedott_core::services::{FileError, FileService, runbook, unsaved_changes};
+use thedott_core::services::{FileError, FileService, runbook, shell_integration, unsaved_changes};
 
 use super::language;
 use crate::{prompt, ui};
@@ -88,7 +88,11 @@ impl Document {
             None => (contents, None),
         };
         if contents[..contents.len().min(8192)].contains(&0) {
-            return Err(FileError::Message("This isn’t a text file, so it can’t be opened in the editor.".into()));
+            let mut message = String::from("This isn’t a text file, so it can’t be opened in the editor.");
+            if shell_integration::decompressor(&path).is_some() {
+                message += " To read the end of a compressed log, right-click it and choose “Show end in terminal”.";
+            }
+            return Err(FileError::Message(message));
         }
         let (text, is_latin1) = decoded(contents);
         let text = SharedString::from(text);

@@ -110,9 +110,28 @@ pub fn go_to(directory: &str) -> String {
     if directory.starts_with('/') { format!("cd {directory}") } else { format!("cd -- {directory}") }
 }
 
-/// The command that shows the end of a file and then what is added to it, also after a log has been rotated.
+/// The command that shows the end of a file and then what is added to it, also after a log has been rotated. Nothing is
+/// added to compressed files, so of those it shows only the end.
 pub fn follow(path: &str) -> String {
-    format!("tail -n 1000 -F -- {}", quoted(path))
+    let file = quoted(path);
+    match decompressor(path) {
+        Some(program) => format!("{program} -dc -- {file} | tail -n 1000"),
+        None => format!("tail -n 1000 -F -- {file}"),
+    }
+}
+
+/// The program that reads a file like the older ones of a log, which are often compressed.
+pub fn decompressor(path: &str) -> Option<&'static str> {
+    let (name, extension) = path.rsplit_once('.')?;
+    let program = match extension {
+        "gz" => "gzip",
+        "bz2" => "bzip2",
+        "xz" => "xz",
+        "zst" => "zstd",
+        _ => return None,
+    };
+    // An archive isn’t text.
+    (!name.ends_with(".tar")).then_some(program)
 }
 
 /// Text as one word for a shell, in quotes if it needs them.

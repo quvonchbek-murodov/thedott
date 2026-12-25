@@ -147,6 +147,8 @@ fn follow_quit_requests(cx: &mut App) {
     .detach();
 }
 
+const LONGEST_NOTICE: usize = 200;
+
 /// Makes sure that the user can find a question.
 fn announce(question: &Question, cx: &mut App) {
     if cx.windows().is_empty() {
@@ -159,7 +161,10 @@ fn announce(question: &Question, cx: &mut App) {
     // Notifications stay on screen and may show while the Mac is locked.
     let body = match is_private(&question.command) {
         true => "The command seems to hold a password or key.".into(),
-        false => question.command.chars().take(200).collect::<String>(),
+        false if question.command.chars().count() > LONGEST_NOTICE => {
+            question.command.chars().take(LONGEST_NOTICE).chain("… There is more of it.".chars()).collect()
+        }
+        false => question.command.clone(),
     };
     cx.show_system_notification(SystemNotification {
         tag: question_tag(question.number).into(),
@@ -481,10 +486,23 @@ fn quit(cx: &mut App) {
             save_windows(open.into_iter().map(|(_, saved)| saved).collect(), cx);
             cx.global_mut::<Windows>().is_quitting = true;
             quit_request::allow();
+            note_ended(&windows, cx);
             cx.quit();
         });
     })
     .detach();
+}
+
+/// Writes down which commands end with the app.
+fn note_ended(windows: &[OpenWindow], cx: &mut App) {
+    let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
+    let sessions: Vec<_> = workspaces.flat_map(|workspace| workspace.read(cx).sessions().to_vec()).collect();
+    for session in sessions {
+        if let Some(done) = session.update(cx, |session, cx| session.cut_off(cx)) {
+            // Like the history, this is worth no message if it fails.
+            let _ = timeline::add(done);
+        }
+    }
 }
 
 fn handle_actions(cx: &mut App) {

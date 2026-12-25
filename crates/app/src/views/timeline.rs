@@ -173,7 +173,7 @@ impl Timeline {
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let run = self.run(index)?;
-        let command = without_disguises(&run.command);
+        let command = without_disguises(&run.command.trim().replace('\n', " ⏎ "));
         let (result, is_bad) = run.result();
         let risk = risky_commands::risk(&run.command);
         let warning = risk.map(|_| {
@@ -194,12 +194,7 @@ impl Timeline {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(command.replace('\n', " ⏎ ")),
-                    )
+                    .child(div().truncate().font_family(cx.theme().mono_font_family.clone()).child(command))
                     .child(detail),
             )
             .children(warning)

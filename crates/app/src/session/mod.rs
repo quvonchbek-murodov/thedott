@@ -40,7 +40,7 @@ use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
     FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, secrets,
-    shell_integration, worktree_ports,
+    shell_integration, timeline, worktree_ports,
 };
 
 pub use attempt::Attempt;
@@ -649,10 +649,10 @@ impl Session {
         for transfer in &self.transfers {
             transfer.progress.cancel();
         }
-        let ended = self.terminal.update(cx, |terminal, _| terminal.stop());
-        if let Some(finished) = ended {
-            shell::note_done(&finished, true, cx);
+        if let Some(done) = self.cut_off(cx) {
+            cx.background_executor().spawn(async { timeline::add(done) }).detach();
         }
+        self.terminal.update(cx, |terminal, _| terminal.stop());
         self.disconnect(cx);
     }
 

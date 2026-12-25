@@ -204,11 +204,15 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Ends the program and returns the command that was running. A program that was handed over goes on.
-    pub fn stop(&mut self) -> Option<FinishedCommand> {
-        self._reader = None;
-        self.emulator.take()?;
+    /// The command that ends with the terminal. A program that was handed over goes on.
+    pub fn cut_off(&mut self) -> Option<FinishedCommand> {
+        self.emulator.as_ref()?;
         self.end_command()
+    }
+
+    pub fn stop(&mut self) {
+        self._reader = None;
+        self.emulator = None;
     }
 
     fn handle(&mut self, event: EmulatorEvent, cx: &mut Context<Self>) {

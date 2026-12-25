@@ -4,7 +4,7 @@ use crate::services::code_changes::FIND_GIT;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, script, timestamp};
 
-const LIMIT: usize = 64 * 1024;
+const LIMIT: usize = 1024 * 1024;
 const LONGEST_NAME: usize = 40;
 
 /// Of the files that git leaves out, the ones that `.worktreeinclude` names are copied, as Claude Code does it. Without
@@ -83,17 +83,24 @@ base=$(git rev-parse -q --verify 'HEAD^{commit}') || exit 0
 objects=$(cd -- "$(git rev-parse --git-common-dir)/objects" && pwd) || exit 1
 tried=$(mktemp -d "${TMPDIR:-/tmp}/thedott.XXXXXX") || exit 1
 trap 'rm -rf -- "$tried"' EXIT
-apart() { GIT_OBJECT_DIRECTORY=$tried GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects "$@"; }
-# Prints the commit, or one with the changes that aren’t committed.
-as_it_is() {
-  cp -- "$(git rev-parse --git-path index)" "$tried/index" 2>/dev/null &&
-    GIT_INDEX_FILE=$tried/index apart git add -u -- "$(git rev-parse --show-toplevel)" 2>/dev/null &&
-    all=$(GIT_INDEX_FILE=$tried/index apart git write-tree 2>/dev/null) &&
-    GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a \
-      apart git commit-tree "$all" -p HEAD -m a 2>/dev/null || git rev-parse -q --verify HEAD
-}
+# Without this, "no conflicts" could also mean that nothing was compared.
+( export GIT_OBJECT_DIRECTORY="$tried" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  git merge-tree --write-tree "$base" "$base" >/dev/null 2>&1 ) || { echo "Finding conflicts needs git 2.38 or newer." >&2; exit 1; }
+# Everything below is only for the programs in these brackets, and settings that would write elsewhere are off. Prints
+# the commit, or one with the changes that aren’t committed.
+as_it_is() (
+  index=$(git rev-parse --git-path index) && root=$(git rev-parse --show-toplevel) && cp -- "$index" "$tried/index" || exit 1
+  export GIT_INDEX_FILE="$tried/index" GIT_OBJECT_DIRECTORY="$tried" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+  export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a
+  own() { git -c core.splitIndex=false -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.safecrlf=false "$@"; }
+  own update-index --no-split-index
+  # A file that can’t be read stays as it was committed.
+  own add -u --ignore-errors -- "$root"
+  [ $? -lt 128 ] && all=$(own write-tree) && own commit-tree "$all" -p HEAD -m a
+)
 collide() {
-  files=$(apart git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$1" "$2" 2>/dev/null)
+  files=$(export GIT_OBJECT_DIRECTORY="$tried" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+    git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$1" "$2" 2>/dev/null)
   [ $? = 1 ] || return
   files=$(printf '%s\n' "$files" | sed 1d | sort -u)
   printf '%s\0%s\0%s\0%s\0' "$3" "$4" "$(printf '%s\n' "$files" | grep -c .)" "$(printf '%s\n' "$files" | head -n 20)"
@@ -101,7 +108,8 @@ collide() {
 number=0
 for path do
   number=$((number + 1))
-  commit=$(cd -- "$path" 2>/dev/null && as_it_is) || continue
+  # During a merge, there is only what was committed before.
+  commit=$(cd -- "$path" 2>/dev/null && { as_it_is || git rev-parse -q --verify HEAD; }) || continue
   collide "$base" "$commit" $number 0
   while read -r other before; do
     collide "$other" "$commit" $number $before
@@ -111,7 +119,7 @@ done 2>/dev/null
 exit 0
 "#;
 /// Each of them is compared with all others.
-const MAX_COMPARED: usize = 12;
+pub const MAX_COMPARED: usize = 12;
 
 /// The worktrees of a repository besides its main folder.
 #[derive(Clone)]
@@ -122,6 +130,15 @@ pub struct Overview {
     pub worktrees: Vec<KeptWorktree>,
     /// How many there are, if they are too many to look at.
     pub total: Option<usize>,
+}
+
+impl Overview {
+    /// The worktrees with something that isn’t in the main folder.
+    pub fn to_merge(&self) -> impl Iterator<Item = &KeptWorktree> {
+        let has_something =
+            |worktree: &&KeptWorktree| matches!(worktree.state, WorktreeState::Changed | WorktreeState::Ahead(_));
+        self.worktrees.iter().filter(has_something)
+    }
 }
 
 #[derive(Clone)]
@@ -240,9 +257,7 @@ pub struct Collision {
 /// Which worktrees can’t be merged into the main folder without conflicts, or not one after the other. Each pair is
 /// there once.
 pub fn collisions(connection: Option<&SshConnection>, overview: &Overview) -> Result<Vec<Collision>, FileError> {
-    let has_something =
-        |worktree: &&KeptWorktree| matches!(worktree.state, WorktreeState::Changed | WorktreeState::Ahead(_));
-    let paths: Vec<_> = overview.worktrees.iter().filter(has_something).map(|worktree| &worktree.path).collect();
+    let paths: Vec<_> = overview.to_merge().map(|worktree| &worktree.path).collect();
     let paths = &paths[..paths.len().min(MAX_COMPARED)];
     if paths.is_empty() {
         return Ok(Vec::new());

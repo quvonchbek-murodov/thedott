@@ -7,7 +7,8 @@ use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, script, timestamp};
 
-const PATIENCE: Duration = Duration::from_secs(40);
+/// Longer than all limits of the script together.
+const PATIENCE: Duration = Duration::from_secs(60);
 const LIMIT: usize = 8 * 1024 * 1024;
 const DAY: u64 = 24 * 60 * 60;
 /// How far back is looked. The script says so too.
@@ -25,19 +26,21 @@ part() { printf '\001%s\n' "$1"; }
 wait=; command -v timeout >/dev/null 2>&1 && wait="timeout 6"
 changed() {
   if [ -r /proc/stat ]; then $wait find "$@" -type f -mtime -30 -exec stat -c '%Y %U %n' {} + 2>/dev/null
-  else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | head -n 1000
+  else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | head -n 2000
 }
 part now; date +%s; date +%z
 part files
+set --
 for folder in "$(cd /etc && pwd -P)" /usr/local/etc /usr/local/bin /usr/local/sbin /opt/homebrew/etc \
   /Library/LaunchDaemons /Library/LaunchAgents "$HOME/Library/LaunchAgents" "$HOME/.config/systemd"; do
-  [ -d "$folder" ] && changed "$folder" -xdev
+  [ -d "$folder" ] && set -- "$@" "$folder"
 done
+changed "$@" -xdev
 if [ -r /proc/stat ]; then
-  for folder in "$HOME" /opt /srv /var/www; do
-    [ -d "$folder" ] && [ "$folder" != / ] && changed "$folder" -xdev -maxdepth 3 \
-      \( -name 'compose*.y*ml' -o -name 'docker-compose*.y*ml' -o -name Dockerfile -o -name '.env*' -o -name '*.conf' \)
-  done
+  set --
+  for folder in "$HOME" /opt /srv /var/www; do [ -d "$folder" ] && [ "$folder" != / ] && set -- "$@" "$folder"; done
+  [ $# = 0 ] || changed "$@" -xdev -maxdepth 3 \
+    \( -name 'compose*.y*ml' -o -name 'docker-compose*.y*ml' -o -name Dockerfile -o -name '.env*' -o -name '*.conf' \)
   part start; sed -n 's/^btime //p' /proc/stat
   part packages
   cat /var/log/dpkg.log.1 /var/log/dpkg.log 2>/dev/null | grep -E '^[^ ]+ [^ ]+ (install|upgrade|remove|purge) ' | tail -n 3000
@@ -50,7 +53,8 @@ if [ -r /proc/stat ]; then
   part containers
   for tool in docker podman; do
     command -v $tool >/dev/null 2>&1 &&
-      $wait $tool ps --format '{{.CreatedAt}}	{{.Names}}	{{.Image}}' 2>/dev/null | head -n 500 && break
+      created=$($wait $tool ps --format '{{.CreatedAt}}	{{.Names}}	{{.Image}}' 2>/dev/null) &&
+      { printf '%s\n' "$created" | head -n 500; break; }
   done
   part logins; { last -F -w -n 1000 || last -F -n 1000; } 2>/dev/null
 else
@@ -336,11 +340,13 @@ fn logins(text: &str, zone: i64) -> Vec<Change> {
         }
         let from = if day > 2 { format!(" from {}", words[2]) } else { String::new() };
         let time = seconds_since_1970(&words.get(day + 1..day + 5)?.join(" "))?;
-        Some((format!("{user}{from}"), moment(time, zone)?, line))
+        // Each day is on its own, or somebody who comes every hour would only be there once.
+        Some((format!("{} {user}{from}", time / DAY as i64), moment(time, zone)?, line))
     });
-    let changes = grouped(events.collect(), DAY / 2).into_iter().map(|(who, at, lines)| {
+    let changes = grouped(events.collect(), DAY).into_iter().map(|(who, at, lines)| {
+        let who = who.split_once(' ').map_or("", |(_, who)| who);
         let count = if lines.len() > 1 { format!(", {} times", lines.len()) } else { String::new() };
-        let text = format!("Login of {}{count}", shown(&who));
+        let text = format!("Login of {}{count}", shown(who));
         Change { at, kind: ChangeKind::Login, text, names: all(&lines), next: None }
     });
     changes.collect()

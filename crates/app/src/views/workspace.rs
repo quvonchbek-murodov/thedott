@@ -571,7 +571,11 @@ impl Render for Workspace {
         let settings = Settings::get(cx).clone();
         let title_bar = self.title_bar(&entity, window.viewport_size().width, cx);
         let center = self.center(&entity, cx);
-        let question = self.question(cx);
+        // Over a dialog, because an agent waits for the answer.
+        let (question, question_above) = match (self.question(cx), &self.dialog) {
+            (question, None) => (question, None),
+            (question, Some(_)) => (None, question),
+        };
         let body = h_resizable("body")
             .with_state(&self.layout)
             .with_handle_appearance(ui::resize_line())
@@ -749,6 +753,18 @@ impl Render for Workspace {
                         }
                     },
                 ))
+            }))
+            .children(question_above.map(|question| {
+                let card = ui::popup(cx).w(px(640.0)).max_w_full().overflow_hidden().occlude();
+                div()
+                    .absolute()
+                    .top(px(8.0))
+                    .left_0()
+                    .right_0()
+                    .px_2()
+                    .flex()
+                    .justify_center()
+                    .child(card.child(question))
             }))
     }
 }

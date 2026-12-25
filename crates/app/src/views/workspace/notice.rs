@@ -186,7 +186,7 @@ impl Workspace {
     /// What an agent wants to run on a server, whichever terminal is in front, because it waits for the answer.
     pub(super) fn question(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let questions = &self.stores.questions.read(cx).0;
-        let Some(question) = questions.first().filter(|_| self.dialog.is_none()) else {
+        let Some(question) = questions.first() else {
             self.shown_question = None;
             return None;
         };
@@ -221,8 +221,8 @@ impl Workspace {
             .items_center()
             .gap_2()
             .child(div().flex_1().min_w_0().children(note))
-            .child(Button::new("refuse-command").small().ghost().label("Refuse").on_click(answer(false)))
-            .child(Button::new("allow-command").small().primary().label("Run once").on_click(answer(true)));
+            .child(Button::new(("refuse-command", number)).small().ghost().label("Refuse").on_click(answer(false)))
+            .child(Button::new(("allow-command", number)).small().primary().label("Run once").on_click(answer(true)));
         Some(
             div()
                 .flex_none()

@@ -10,7 +10,7 @@ use thedott_core::models::HostColor;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::SshConnection;
 use thedott_core::services::plain_text::without_disguises;
-use thedott_core::services::worktrees::{self, Collision, KeptWorktree, Overview, WorktreeState};
+use thedott_core::services::worktrees::{self, Collision, KeptWorktree, MAX_COMPARED, Overview, WorktreeState};
 
 use crate::actions::NewAgentTask;
 use crate::{theme, ui};
@@ -33,7 +33,7 @@ pub struct WorktreesDialog {
     /// Missing while they are looked for.
     found: Option<Result<Overview, String>>,
     /// Missing while merges are tried out.
-    collisions: Option<Vec<Collision>>,
+    collisions: Option<Result<Vec<Collision>, String>>,
     focus: FocusHandle,
     looking: Task<()>,
 }
@@ -73,10 +73,9 @@ impl WorktreesDialog {
                 cx.notify();
             });
             let Some(overview) = overview else { return };
-            let trying = cx
-                .background_executor()
-                .spawn(async move { worktrees::collisions(connection.as_deref(), &overview).unwrap_or_default() });
-            let collisions = trying.await;
+            let trying =
+                cx.background_executor().spawn(async move { worktrees::collisions(connection.as_deref(), &overview) });
+            let collisions = trying.await.map_err(|error| error.to_string());
             let _ = this.update(cx, |this, cx| {
                 this.collisions = Some(collisions);
                 cx.notify();
@@ -150,6 +149,21 @@ impl WorktreesDialog {
         div().px_2().py_1p5().flex().flex_col().gap_0p5().child(row).children(collisions)
     }
 
+    /// How far the search for conflicts has come. `None` if there is nothing to add to what is listed.
+    fn comparison(&self, overview: &Overview) -> Option<String> {
+        let count = overview.to_merge().count();
+        match &self.collisions {
+            _ if count == 0 => None,
+            None => Some("Looking for conflicts…".into()),
+            Some(Err(error)) => Some(format!("Conflicts aren’t known. {error}")),
+            Some(Ok(_)) if count > MAX_COMPARED => {
+                Some(format!("Conflicts are only known for the first {MAX_COMPARED} of {count} that can be merged."))
+            }
+            Some(Ok(found)) if found.is_empty() => Some("No conflicts were found.".into()),
+            Some(Ok(_)) => None,
+        }
+    }
+
     /// Tells what would stand in the way of merging this worktree.
     fn collisions(&self, overview: &Overview, worktree: &KeptWorktree, cx: &App) -> Vec<impl IntoElement + use<>> {
         let orange = theme::host_color(HostColor::Orange, cx);
@@ -158,14 +172,14 @@ impl WorktreesDialog {
             without_disguises(other.and_then(|other| other.branch.as_deref()).unwrap_or(file_name(path)))
         };
         let main = overview.branch.as_deref().map_or("the main folder".into(), without_disguises);
-        let found = self.collisions.iter().flatten().enumerate().filter_map(|(index, collision)| {
+        let found = self.collisions.iter().flatten().flatten().enumerate().filter_map(|(index, collision)| {
             let other = match &collision.with {
                 None if collision.path == worktree.path => main.clone(),
                 Some(with) if collision.path == worktree.path => name(with),
                 Some(with) if *with == worktree.path => name(&collision.path),
                 _ => return None,
             };
-            let files = without_disguises(&collision.files.join("\n"));
+            let files = collision.files.iter().map(|file| without_disguises(file)).collect::<Vec<_>>().join("\n");
             let first = collision.files.first().map_or("", |file| file_name(file));
             let more = if collision.count > 1 { format!(" and {} more", collision.count - 1) } else { String::new() };
             let text = format!("Conflicts with {other} in {}{more}", without_disguises(first));
@@ -220,6 +234,7 @@ impl Render for WorktreesDialog {
             .children(
                 total.map(|(shown, total)| ui::small(cx).child(format!("{shown} of {total} worktrees are shown."))),
             )
+            .children(overview.and_then(|overview| self.comparison(overview)).map(|text| ui::small(cx).child(text)))
             .child(ui::small(cx).child(
                 "A branch counts as merged if merging it would change nothing, so squashed commits count too. For \
                  conflicts, merges are only tried out, also with changes that aren’t committed. Deleting a worktree \

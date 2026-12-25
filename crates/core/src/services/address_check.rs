@@ -139,7 +139,13 @@ fn certificate(log: &str) -> Option<Certificate> {
         let mut lines = log.lines().rev().filter_map(|line| line.strip_prefix('*'));
         lines.find_map(|line| line.trim_start().strip_prefix(name)).map(str::trim)
     };
-    let end = seconds_since_1970(detail("expire date:")?)?;
+    let end = detail("expire date:")?;
+    let end = seconds_since_1970(end).or_else(|| {
+        // `curl` with GnuTLS writes `Tue, 01 Sep 2026 12:00:00 GMT`.
+        let words: Vec<_> = end.split_whitespace().collect();
+        let [_, day, month, year, time, _] = words[..] else { return None };
+        seconds_since_1970(&format!("{month} {day} {time} {year}"))
+    })?;
     let now = i64::try_from(lent_server::now()).unwrap_or(i64::MAX);
     Some(Certificate {
         name: part(detail("subject:").unwrap_or_default(), &["CN"]),
@@ -161,12 +167,13 @@ fn problem(code: &str, log: &str, has_connected: bool) -> Option<String> {
         // The last one means that the page is large, and by then everything is known.
         "0" | "63" => return None,
         "6" => "The name can’t be found.",
-        "7" => "Nothing accepts connections there.",
+        "7" if log.contains("refused") => "Nothing accepts connections there.",
         "28" if has_connected => "It accepted the connection, but the answer took too long.",
         "28" => "There was no reply in time. A firewall may be in the way.",
         "35" => "It accepted the connection, but not the encryption. Perhaps it only speaks http:// on this port.",
         "47" => "It redirects again and again.",
-        "52" | "56" => "It closed the connection without an answer.",
+        "52" => "It closed the connection without an answer.",
+        "56" if log.contains("reset by peer") => "It closed the connection without an answer.",
         _ => "",
     };
     if !known.is_empty() {

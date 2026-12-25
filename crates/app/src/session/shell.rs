@@ -65,7 +65,10 @@ impl Session {
             TerminalViewEvent::Risky { command, risk } => self.confirm_risk(command.clone(), risk, window, cx),
             TerminalViewEvent::Exited { status, command } => {
                 if let Some(finished) = command {
-                    note_done(finished, *status != 0, cx);
+                    // Its status is that of the command before.
+                    let is_wanted =
+                        ["exit", "logout"].contains(&finished.command.split(' ').next().unwrap_or_default());
+                    note_done(finished, *status != 0 && !is_wanted, cx);
                 }
                 // An agent on a server ends with the connection.
                 let command = command.as_ref().map(|finished| finished.command.as_str()).unwrap_or_default();
@@ -324,16 +327,32 @@ fn normalize(path: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
+impl Session {
+    /// Ends the running command, unless it was handed over, and tells what the timeline is to say about it.
+    pub fn cut_off(&mut self, cx: &mut App) -> Option<DoneCommand> {
+        let finished = self.terminal.update(cx, |terminal, _| terminal.cut_off())?;
+        done_command(&finished, true, cx)
+    }
+}
+
 /// Adds a command to the timeline.
-pub(super) fn note_done(finished: &FinishedCommand, is_cut_off: bool, cx: &App) {
+fn note_done(finished: &FinishedCommand, is_cut_off: bool, cx: &App) {
+    if let Some(done) = done_command(finished, is_cut_off, cx) {
+        // Like the history, this is worth no message if it fails.
+        cx.background_executor().spawn(async { timeline::add(done) }).detach();
+    }
+}
+
+/// What the timeline is to say about a command. `None` if that is nothing.
+fn done_command(finished: &FinishedCommand, is_cut_off: bool, cx: &App) -> Option<DoneCommand> {
     if !Settings::get(cx).remembers_commands || !finished.is_exact {
-        return;
+        return None;
     }
     let now = lent_server::now();
     let started = finished.started_at.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok());
     let started = started.map_or(now, |time| time.as_secs());
     let (place, directory) = finished.place.clone();
-    let done = DoneCommand {
+    Some(DoneCommand {
         command: finished.command.clone(),
         place,
         directory,
@@ -341,7 +360,5 @@ pub(super) fn note_done(finished: &FinishedCommand, is_cut_off: bool, cx: &App) 
         seconds: now.saturating_sub(started),
         exit_status: finished.exit_status,
         is_cut_off,
-    };
-    // Like the history, this is worth no message if it fails.
-    cx.background_executor().spawn(async { timeline::add(done) }).detach();
+    })
 }

@@ -16,12 +16,40 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// After this long without being drawn, it is out of sight.
 const HIDDEN_AFTER: Duration = Duration::from_secs(2);
 const LONGEST_NOTICE: usize = 200;
+const MOST_STEPS: u32 = 60;
 
 /// A row of the list. Similar messages can share one.
 #[derive(Clone, Copy, PartialEq)]
 pub struct LogRow {
     pub entry: usize,
     pub count: usize,
+}
+
+/// How many messages came when.
+pub struct LogTimeline {
+    pub start: u32,
+    /// In seconds.
+    pub step: u32,
+    /// All messages of each step, and the errors among them.
+    pub steps: Vec<(usize, usize)>,
+}
+
+impl LogTimeline {
+    /// `None` if they came all at once, or don’t say when.
+    fn new(entries: &[Entry], moments: &[Option<u32>], chosen: &[usize]) -> Option<Self> {
+        // It begins and ends with the whole log, so that a filter doesn’t change what a place stands for.
+        let start = *moments.iter().flatten().min()?;
+        let length = moments.iter().flatten().max()? - start + 1;
+        let step = length.div_ceil(MOST_STEPS);
+        let mut steps = vec![(0, 0); length.div_ceil(step) as usize];
+        for index in chosen {
+            let Some(moment) = moments[*index] else { continue };
+            let (all, errors) = &mut steps[((moment - start) / step) as usize];
+            *all += 1;
+            *errors += usize::from(entries[*index].level == Some(Level::Error));
+        }
+        (steps.len() > 1).then_some(Self { start, step, steps })
+    }
 }
 
 /// A new message fits the filter of a log that is being watched.
@@ -39,6 +67,17 @@ pub struct Log {
     pub filter: Entity<InputState>,
     level: Option<Level>,
     is_grouped: bool,
+    /// Names of fields and the values that messages have to have.
+    conditions: Vec<(String, String)>,
+    /// What can be counted.
+    names: Vec<String>,
+    /// The field whose values are counted in place of the messages, and how often each comes.
+    counted: Option<(String, Vec<(String, usize)>)>,
+    /// When each entry came.
+    moments: Vec<Option<u32>>,
+    timeline: Option<LogTimeline>,
+    /// Only messages from this part of the time are shown.
+    period: Option<(u32, u32)>,
     /// Opened entries, by their text or that of their group, because their places change when old output is dropped.
     opened: HashSet<String>,
     is_watched: bool,
@@ -78,6 +117,12 @@ impl Log {
             filter,
             level: None,
             is_grouped: false,
+            conditions: Vec::new(),
+            names: Vec::new(),
+            counted: None,
+            moments: Vec::new(),
+            timeline: None,
+            period: None,
             opened: HashSet::new(),
             is_watched: false,
             matched: (0, None),
@@ -114,11 +159,14 @@ impl Log {
         self.is_complete = !self.is_running(cx);
         self.reading = Some(cx.spawn(async move |this, cx| {
             if let Some(text) = text {
-                let reading = cx.background_executor().spawn(async move { (log_lines::read(&text), text) });
-                let (entries, text) = reading.await;
+                let reading = cx.background_executor().spawn(async move {
+                    let entries = log_lines::read(&text);
+                    (log_lines::names(&entries), log_lines::moments(&entries), entries, text)
+                });
+                let (names, moments, entries, text) = reading.await;
                 // Fails only if the pane has closed.
                 let _ = this.update(cx, |this, cx| {
-                    (this.entries, this.text) = (entries, text);
+                    (this.names, this.moments, this.entries, this.text) = (names, moments, entries, text);
                     let before = this.matched.clone();
                     this.choose(cx);
                     if let Some(text) = this.matched.1.clone().filter(|_| this.is_watched && this.matched != before) {
@@ -136,16 +184,37 @@ impl Log {
         }));
     }
 
-    /// The places of the entries that fit the filter.
-    fn chosen(&self, cx: &App) -> Vec<usize> {
+    /// The places of the entries that fit the filter, at any time.
+    fn chosen_at_any_time(&self, cx: &App) -> Vec<usize> {
         let filter = self.filter.read(cx).value().to_lowercase();
         let words: Vec<_> = filter.split_whitespace().collect();
-        let fits = |entry: &Entry| self.level.is_none_or(|level| entry.level >= Some(level)) && entry.matches(&words);
+        let fits = |entry: &Entry| {
+            self.level.is_none_or(|level| entry.level >= Some(level))
+                && self.conditions.iter().all(|(name, value)| entry.value(name) == Some(value))
+                && entry.matches(&words)
+        };
         self.entries.iter().enumerate().filter(|(_, entry)| fits(entry)).map(|(index, _)| index).collect()
     }
 
+    /// The places of the entries that are shown.
+    fn chosen(&self, cx: &App) -> Vec<usize> {
+        self.in_period(self.chosen_at_any_time(cx))
+    }
+
+    fn in_period(&self, mut chosen: Vec<usize>) -> Vec<usize> {
+        if let Some((from, to)) = self.period {
+            chosen.retain(|index| self.moments[*index].is_some_and(|moment| (from..to).contains(&moment)));
+        }
+        chosen
+    }
+
     fn choose(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.chosen(cx);
+        let chosen = self.chosen_at_any_time(cx);
+        self.timeline = LogTimeline::new(&self.entries, &self.moments, &chosen);
+        let chosen = self.in_period(chosen);
+        if let Some((name, values)) = &mut self.counted {
+            *values = log_lines::values(&self.entries, chosen.iter().copied(), name);
+        }
         self.matched = (chosen.len(), chosen.last().map(|index| self.entries[*index].text.clone()));
         let chosen = chosen.into_iter();
         let rows: Vec<_> = if self.is_grouped {
@@ -209,6 +278,50 @@ impl Log {
         } else {
             self.list.set_follow_mode(FollowMode::Tail);
         }
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    pub fn counted(&self) -> Option<&(String, Vec<(String, usize)>)> {
+        self.counted.as_ref()
+    }
+
+    /// Counts the values of a field, or shows the messages again.
+    pub fn count(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        self.counted = name.map(|name| (name, Vec::new()));
+        self.choose(cx);
+    }
+
+    pub fn conditions(&self) -> &[(String, String)] {
+        &self.conditions
+    }
+
+    /// Shows only messages with this value of the field that is counted.
+    pub fn require(&mut self, value: String, cx: &mut Context<Self>) {
+        if let Some((name, _)) = self.counted.take() {
+            self.conditions.push((name, value));
+            self.choose(cx);
+        }
+    }
+
+    pub fn drop_condition(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.conditions.remove(index);
+        self.choose(cx);
+    }
+
+    pub fn timeline(&self) -> Option<&LogTimeline> {
+        self.timeline.as_ref()
+    }
+
+    pub fn period(&self) -> Option<(u32, u32)> {
+        self.period
+    }
+
+    pub fn set_period(&mut self, period: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        self.period = period;
+        self.choose(cx);
     }
 
     pub fn is_watched(&self) -> bool {

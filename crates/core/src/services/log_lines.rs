@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -36,6 +36,14 @@ pub struct Group {
     pub count: usize,
 }
 
+/// These aren’t among the fields of a message.
+const LEVEL: &str = "level";
+const SOURCE_NAME: &str = "container";
+const DAY: u32 = 24 * 60 * 60;
+const MOST_NAMES: usize = 20;
+/// Among so few messages, all values may differ by chance.
+const FEW: usize = 10;
+
 const TIME_KEYS: [&str; 6] = ["time", "ts", "timestamp", "@timestamp", "datetime", "t"];
 const LEVEL_KEYS: [&str; 6] = ["level", "severity", "lvl", "loglevel", "log.level", "levelname"];
 const MESSAGE_KEYS: [&str; 5] = ["msg", "message", "event", "log", "text"];
@@ -61,6 +69,12 @@ static TIME: LazyLock<Regex> = LazyLock::new(|| {
 static KLOG: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^([IWEF])\d{4} (\d\d:\d\d:\d\d(?:\.\d{1,3})?)\d*\s+\d+ ([^\]\s]+)\] (.*)$"));
 static PAIR: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)"#));
+/// How web servers write: `203.0.113.5 - - [24/Dec/2026:13:05:01 +0100] "GET /cart?id=1 HTTP/1.1" 200 512 "…" "curl/8"`.
+static ACCESS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"^(\S+) \S+ (.+?) \[\d\d/[A-Z][a-z]{2}/\d{4}:(\d\d:\d\d:\d\d) [+-]\d{4}\] "([A-Z]+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "((?:[^"\\]|\\.)*)")?"#,
+    )
+});
 static HTTP_STATUS: LazyLock<Regex> = LazyLock::new(|| pattern(r#"HTTP/[\d.]+" (\d)\d\d\b"#));
 static VARYING: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -178,6 +192,9 @@ fn understand(line: &str) -> Entry {
         entry.message = parts[4].into();
         return entry;
     }
+    if read_access(rest, &mut entry) {
+        return entry;
+    }
     if let Some(parts) = TIME.captures(rest) {
         entry.time = Some(parts[1].into());
         rest = parts.get(2).map_or("", |rest| rest.as_str());
@@ -191,6 +208,22 @@ fn understand(line: &str) -> Entry {
         entry.message = rest.into();
     }
     entry
+}
+
+fn read_access(text: &str, entry: &mut Entry) -> bool {
+    let Some(parts) = ACCESS.captures(text) else { return false };
+    let part = |index: usize| parts.get(index).map_or("", |part| part.as_str());
+    let (method, target, status) = (part(4), part(5), part(6));
+    // What is asked for with it differs each time, and would hide which page it is.
+    let path = target.split('?').next().unwrap_or_default();
+    entry.time = Some(part(3).into());
+    entry.level = level_of_status(&status[..1]);
+    entry.message = format!("{status} {method} {target}");
+    let fields = [("client", part(1)), ("user", part(2)), ("method", method), ("path", path), ("status", status)];
+    let fields = fields.into_iter().chain([("size", part(7)), ("referrer", part(8)), ("agent", part(9))]);
+    let fields = fields.filter(|(_, value)| !value.is_empty() && *value != "-");
+    entry.fields = fields.map(|(name, value)| (name.into(), value.into())).collect();
+    true
 }
 
 fn read_json(text: &str, entry: &mut Entry) -> bool {
@@ -284,16 +317,21 @@ fn level_named(name: &str) -> Option<Level> {
     }
 }
 
+/// Of the first digit.
+fn level_of_status(digit: &str) -> Option<Level> {
+    Some(match digit {
+        "5" => Level::Error,
+        "4" => Level::Warning,
+        _ => Level::Info,
+    })
+}
+
 fn level_of_text(text: &str) -> Option<Level> {
     if text.starts_with("panic: ") || text.starts_with("Traceback ") {
         return Some(Level::Error);
     }
     if let Some(status) = HTTP_STATUS.captures(text) {
-        return Some(match &status[1] {
-            "5" => Level::Error,
-            "4" => Level::Warning,
-            _ => Level::Info,
-        });
+        return level_of_status(&status[1]);
     }
     text.split_whitespace().take(LEVEL_WORDS).find_map(|word| {
         let name = word.trim_matches(|character: char| !character.is_alphanumeric());
@@ -306,6 +344,27 @@ fn level_of_text(text: &str) -> Option<Level> {
 }
 
 impl Entry {
+    /// What it has under this name. Its level and what it comes from count as well.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        let field = self.fields.iter().find(|(field, _)| field == name).map(|(_, value)| value.as_str());
+        field.or_else(|| match name {
+            LEVEL => self.level.map(|level| match level {
+                Level::Debug => "debug",
+                Level::Info => "info",
+                Level::Warning => "warning",
+                Level::Error => "error",
+            }),
+            SOURCE_NAME => self.source.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// The time of the day in seconds.
+    fn second(&self) -> Option<u32> {
+        let mut parts = self.time.as_deref()?.splitn(3, ':').map(|part| part.get(..2)?.parse::<u32>().ok());
+        Some((parts.next()?? * 60 + parts.next()??) * 60 + parts.next()??)
+    }
+
     /// The message without what usually differs from one time to the next.
     pub fn shape(&self) -> String {
         VARYING.replace_all(&self.message, "#").into_owned()
@@ -323,6 +382,52 @@ impl Entry {
             _ => has(word),
         })
     }
+}
+
+/// The names of what can be counted, the ones that most messages have first.
+pub fn names(entries: &[Entry]) -> Vec<String> {
+    let mut seen: HashMap<&str, (usize, HashSet<&str>)> = HashMap::new();
+    for entry in entries {
+        let own = entry.fields.iter().map(|(name, _)| name.as_str());
+        for name in own.chain([LEVEL, SOURCE_NAME]) {
+            if let Some(value) = entry.value(name) {
+                let (count, values) = seen.entry(name).or_default();
+                *count += 1;
+                values.insert(value);
+            }
+        }
+    }
+    let mut names: Vec<_> = seen.into_iter().map(|(name, (count, values))| (name, count, values.len())).collect();
+    // What is always the same or never, such as the number of a request, has nothing to count.
+    names.retain(|(_, count, values)| *values > 1 && (*count < FEW || values * 10 < count * 9));
+    names.sort_by_key(|(name, count, _)| (std::cmp::Reverse(*count), *name));
+    names.into_iter().take(MOST_NAMES).map(|(name, ..)| name.to_string()).collect()
+}
+
+/// How often each value comes, the most frequent first.
+pub fn values(entries: &[Entry], chosen: impl Iterator<Item = usize>, name: &str) -> Vec<(String, usize)> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for value in chosen.filter_map(|index| entries[index].value(name)) {
+        *counts.entry(value).or_default() += 1;
+    }
+    let mut values: Vec<_> = counts.into_iter().map(|(value, count)| (value.to_string(), count)).collect();
+    values.sort_by(|one, other| other.1.cmp(&one.1).then_with(|| one.0.cmp(&other.0)));
+    values
+}
+
+/// When each message came, in seconds since the start of the first day. Logs only tell the time of the day here, so one
+/// that is much earlier than the one before is from the next day.
+pub fn moments(entries: &[Entry]) -> Vec<Option<u32>> {
+    let (mut day, mut last) = (0, 0);
+    let moments = entries.iter().map(|entry| {
+        let second = entry.second()?;
+        if second + DAY / 2 < last {
+            day += DAY;
+        }
+        last = second;
+        Some(day + second)
+    });
+    moments.collect()
 }
 
 /// Puts messages together that say the same, the most frequent first.

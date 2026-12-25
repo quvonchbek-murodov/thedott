@@ -1,18 +1,22 @@
 use std::fs;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use thedott_core::models::SshHost;
-use thedott_core::services::app_paths;
+use thedott_core::models::{HostColor, SshHost};
 use thedott_core::services::login_problems::{Fix, LoginProblem};
+use thedott_core::services::{app_paths, risky_commands};
 
 use super::Workspace;
 use crate::prompt;
 use crate::session::{RECONNECT_ATTEMPTS, Session, SessionStatus, SharedCodexNotice};
 use crate::theme;
+
+/// Shorter than this, nobody has read a question.
+const UNTIL_READ: Duration = Duration::from_millis(700);
 
 impl Workspace {
     /// A short message above the terminal, which moves down for it so that no output is hidden.
@@ -167,6 +171,68 @@ impl Workspace {
                         }
                     },
                 ))),
+        )
+    }
+
+    /// What an agent wants to run on a server, whichever terminal is in front, because it waits for the answer.
+    pub(super) fn question(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let questions = &self.stores.questions.read(cx).0;
+        let (question, asked) = questions.first()?;
+        let (number, asked) = (question.number, *asked);
+        let title = match questions.len() - 1 {
+            0 => format!("An agent wants to run this on {}", question.server),
+            more => format!("An agent wants to run this on {}. {more} more waiting", question.server),
+        };
+        let risk = risky_commands::risk(&question.command);
+        let orange = theme::host_color(HostColor::Orange, cx);
+        let answer = |is_allowed: bool| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                // It appears under the mouse, and a click may have been meant for what was there.
+                if asked.elapsed() < UNTIL_READ {
+                    return;
+                }
+                this.stores.questions.update(cx, |questions, cx| {
+                    if let Some(index) = questions.0.iter().position(|(question, _)| question.number == number) {
+                        questions.0.remove(index).0.answer(is_allowed);
+                        if let Some((_, asked)) = questions.0.first_mut() {
+                            *asked = Instant::now();
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+        };
+        Some(
+            div()
+                .flex_none()
+                .m_2()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(theme::CONTROL_RADIUS)
+                .bg(cx.theme().muted)
+                .child(div().child(title))
+                .child(
+                    div()
+                        .id(("question", number))
+                        .max_h(px(160.0))
+                        .overflow_y_scroll()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(question.command.clone()),
+                )
+                .children(risk.map(|risk| {
+                    let icon = Icon::new(IconName::TriangleAlert).size_4().flex_none().text_color(orange);
+                    div().flex().items_center().gap_2().child(icon).child(risk)
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(Button::new("refuse-command").small().ghost().label("Refuse").on_click(answer(false)))
+                        .child(Button::new("allow-command").small().primary().label("Run once").on_click(answer(true))),
+                ),
         )
     }
 

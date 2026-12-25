@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -7,6 +7,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::services::code_changes;
+use thedott_core::services::lent_server::{self, QuestionEvent};
 use thedott_core::services::program_keeper::{self, Keeper};
 use url::Url;
 
@@ -68,6 +69,7 @@ pub fn run() {
         open_folders(opened, cx);
         follow_global_shortcut(cx);
         follow_quit_requests(cx);
+        follow_questions(cx);
         cx.on_system_notification_response(|response, cx| show_terminal(response.tag, cx));
         cx.activate(true);
     });
@@ -131,6 +133,45 @@ fn follow_quit_requests(cx: &mut App) {
                 // There may be a question, and another app is in front.
                 cx.activate(true);
                 quit(cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// Collects what agents want to run on servers, for the windows to show.
+fn follow_questions(cx: &mut App) {
+    let (sender, mut events) = unbounded();
+    let listening = lent_server::listen(move |event| {
+        // Fails only while the app quits.
+        let _ = sender.unbounded_send(event);
+    });
+    if listening.is_err() {
+        // Agents are told that nobody can be asked.
+        return;
+    }
+    let questions = cx.global::<Windows>().stores.questions.clone();
+    cx.spawn(async move |cx| {
+        while let Some(event) = events.next().await {
+            cx.update(|cx| {
+                if let QuestionEvent::Asked(question) = &event
+                    && cx.active_window().is_none()
+                    && Settings::get(cx).notifies
+                {
+                    cx.show_system_notification(SystemNotification {
+                        tag: format!("question-{}", question.number).into(),
+                        title: format!("An agent asks to run a command on {}", question.server).into(),
+                        body: question.command.clone().into(),
+                        actions: Vec::new(),
+                    });
+                }
+                questions.update(cx, |questions, cx| {
+                    match event {
+                        QuestionEvent::Asked(question) => questions.0.push((question, Instant::now())),
+                        QuestionEvent::Gone(number) => questions.0.retain(|(question, _)| question.number != number),
+                    }
+                    cx.notify();
+                });
             });
         }
     })

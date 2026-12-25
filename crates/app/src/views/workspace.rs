@@ -65,6 +65,7 @@ impl Workspace {
     /// Shows the terminals of a saved window, or a new one.
     pub fn new(saved: Option<SavedWindow>, stores: Stores, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&stores.hosts, |_, _, cx| cx.notify()).detach();
+        cx.observe(&stores.questions, |_, _, cx| cx.notify()).detach();
         cx.observe(&stores.bookmarks, |_, _, cx| cx.notify()).detach();
         cx.observe_window_appearance(window, |_, window, cx| theme::sync(Some(window), cx)).detach();
         // Without this, shortcuts would stop working once the field that was typed in has gone away.

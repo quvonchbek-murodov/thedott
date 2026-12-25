@@ -175,6 +175,7 @@ fn end(run: &LentRun) -> (String, bool) {
         LentEnd::Unknown => ("Not finished".into(), false),
         LentEnd::Stopped => ("Stopped waiting. It may still run there.".into(), true),
         LentEnd::Refused => ("Not run, because it could change something".into(), true),
+        LentEnd::NotAllowed => ("Not run, because you didn’t allow it".into(), true),
         LentEnd::Exited { status: 0, seconds: 0 } => ("Done".into(), false),
         LentEnd::Exited { status: 0, seconds } => (format!("Done in {seconds} s"), false),
         LentEnd::Exited { status, .. } => (format!("Exit {status}"), true),

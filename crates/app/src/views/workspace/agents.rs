@@ -3,7 +3,8 @@ use gpui_kit::*;
 use thedott_core::models::Bookmark;
 use thedott_core::services::coding_agents;
 use thedott_core::services::command_history::is_private;
-use thedott_core::services::{lent_server, secrets};
+use thedott_core::services::lent_server::{self, LentRights};
+use thedott_core::services::secrets;
 
 use super::{Workspace, tag};
 use crate::actions::{NewAgentTask, QueueMessage, SendToAgent, ShowAgentSetup, ShowLentLog};
@@ -152,22 +153,27 @@ impl Workspace {
             return prompt::show_error("No agent is running on this Mac", detail, window, cx);
         };
         let question = format!("Let the agent run commands on {}?", connection.host.display_name());
-        let detail = "“Only look” runs commands that surely only read, such as ls or systemctl status, and refuses \
-                      others. It can still read all files that you can.\n\n\
-                      With “Allow everything”, it can do there what you can do. Whether it asks you first is up to the \
-                      agent.\n\n\
-                      Both end with this login. Agent › What Agents Did on Servers lists what was run.";
-        let answers =
-            [PromptButton::new("Only look"), PromptButton::new("Allow everything"), PromptButton::cancel("Cancel")];
+        let detail = "Commands that surely only read, such as ls or systemctl status, run at once. It can read all \
+                      files that you can.\n\n\
+                      With “Ask me”, you are asked here about each other command. With “Only look”, they are refused. \
+                      With “Allow everything”, whether it asks you is up to the agent.\n\n\
+                      This ends with the login. Agent › What Agents Did on Servers lists what was run.";
+        let answers = [
+            PromptButton::new("Ask me"),
+            PromptButton::new("Only look"),
+            PromptButton::new("Allow everything"),
+            PromptButton::cancel("Cancel"),
+        ];
         let answer = window.prompt(PromptLevel::Warning, &question, Some(detail), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let only_reads = match answer.await {
-                Ok(0) => true,
-                Ok(1) => false,
+            let rights = match answer.await {
+                Ok(0) => LentRights::Ask,
+                Ok(1) => LentRights::Look,
+                Ok(2) => LentRights::Everything,
                 _ => return,
             };
             let name = connection.host.display_name().to_string();
-            let lending = cx.background_spawn(async move { lent_server::lend(&connection, only_reads) });
+            let lending = cx.background_spawn(async move { lent_server::lend(&connection, rights) });
             let lent = lending.await;
             // Fails only if the window has closed.
             let _ = this.update_in(cx, |this, window, cx| {
@@ -177,12 +183,16 @@ impl Workspace {
                         return prompt::show_error("The server couldn’t be shared", &error.to_string(), window, cx);
                     }
                 };
-                let rule = match only_reads {
-                    true => {
+                let rule = match rights {
+                    LentRights::Ask => {
+                        "Commands that only read run at once. Others wait until I have allowed them in the terminal \
+                         app, so give them a time limit of 10 minutes, and run one thing at a time."
+                    }
+                    LentRights::Look => {
                         "This only lets you look: commands that could change something are refused. If something has \
                          to be changed, tell me the command."
                     }
-                    false => "Ask me before you change anything there.",
+                    LentRights::Everything => "Ask me before you change anything there.",
                 };
                 let message = format!(
                     "You can run commands on the server {name} through my open login. Put the command in place of \

@@ -8,7 +8,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Instant;
 
-use super::{LONGEST_LOG, LentEnd, LentRun, LentServer, folder, now, only_reads};
+use super::asking::{self, Answer};
+use super::{LONGEST_LOG, LentEnd, LentRights, LentRun, LentServer, folder, now, only_reads};
 use crate::services::{SshConnection, script, secrets};
 
 /// As shells report a command that may not be run.
@@ -24,11 +25,7 @@ static IS_STOPPED: AtomicBool = AtomicBool::new(false);
 /// Runs a command on a server, given after the id of what was lent. Returns the exit status.
 pub fn run(arguments: &[String]) -> i32 {
     let Some((id, command)) = arguments.split_first() else { return refuse("Which server?") };
-    // It is part of the name of a file.
-    let is_id = !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric());
-    let file = folder().join(format!("{id}.json"));
-    let server = is_id.then(|| fs::read(&file).ok()).flatten();
-    let Some(server) = server.and_then(|contents| serde_json::from_slice::<LentServer>(&contents).ok()) else {
+    let Some(server) = LentServer::find(id) else {
         return refuse("This server isn’t shared any more. Ask the user to share it again.");
     };
     let command = command.join(" ");
@@ -37,13 +34,14 @@ pub fn run(arguments: &[String]) -> i32 {
         return refuse("Add the command to run on the server, in quotes.");
     }
     let name = &server.name;
-    let log = file.with_extension("log");
+    let log = folder().join(format!("{id}.log"));
     let (key, started) = (std::process::id(), now());
     let note = |end| {
         let command = secrets::hide_in_command(&command).chars().take(LONGEST_COMMAND).collect();
         write(&log, key, &LentRun { server: String::new(), command, started, end });
     };
-    if server.only_reads && !only_reads(&command) {
+    let is_reader = only_reads(&command);
+    if server.rights == LentRights::Look && !is_reader {
         note(LentEnd::Refused);
         return refuse(&format!(
             "Not run on {name}: the user lets you only look there, and this could change something, or isn’t known to \
@@ -56,10 +54,32 @@ pub fn run(arguments: &[String]) -> i32 {
         eprintln!("The login to {name} has ended. Ask the user to connect again and to share the server again.");
         return NO_LOGIN;
     }
+    if server.rights == LentRights::Ask && !is_reader {
+        if !asking::is_readable(&command) {
+            note(LentEnd::NotAllowed);
+            return refuse("Not run: the command is too long to ask the user about, or has invisible characters.");
+        }
+        // It stays like this if the agent stops waiting.
+        note(LentEnd::NotAllowed);
+        eprintln!("Waiting until the user allows this in thedott.dev…");
+        match asking::ask(id, &command) {
+            Answer::Yes => {}
+            Answer::No => {
+                return refuse("Not run: the user didn’t allow it. Don’t try the same in another way, and ask them.");
+            }
+            Answer::Nobody => {
+                return refuse(&format!(
+                    "Not run on {name}: this could change something, and the user can’t be asked now, because \
+                     thedott.dev isn’t open or shows many questions already. Tell the user the command."
+                ));
+            }
+        }
+    }
     note(LentEnd::Unknown);
     let start = Instant::now();
     // What only reads in `sh` could do more in the login shell: `2>&1` makes a file in `csh`.
-    let sent = if server.only_reads { script::encoded(&command) } else { command.clone() };
+    let sent =
+        if is_reader && server.rights != LentRights::Everything { script::encoded(&command) } else { command.clone() };
     let child = Command::new(SshConnection::EXECUTABLE).args(&server.arguments).arg(sent).spawn();
     let mut child = match child {
         Ok(child) => child,

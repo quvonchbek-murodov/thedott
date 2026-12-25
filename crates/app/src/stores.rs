@@ -1,12 +1,14 @@
 use std::io;
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::services::lent_server::Question;
 use thedott_core::services::{BookmarkStore, CommandHistory, HostStore, ReadMarks, SnippetStore};
 
 use crate::prompt;
 
-/// What every window shares. All but the last is kept between launches.
+/// What every window shares. All but the last two is kept between launches.
 #[derive(Clone)]
 pub struct Stores {
     pub hosts: Entity<HostStore>,
@@ -14,7 +16,12 @@ pub struct Stores {
     pub history: Entity<CommandHistory>,
     pub snippets: Entity<SnippetStore>,
     pub read_marks: Entity<ReadMarks>,
+    pub questions: Entity<Questions>,
 }
+
+/// Commands of agents for servers that wait until the user allows them, the oldest first.
+#[derive(Default)]
+pub struct Questions(pub Vec<(Question, Instant)>);
 
 impl Stores {
     pub fn new(cx: &mut App) -> Self {
@@ -24,6 +31,7 @@ impl Stores {
             history: cx.new(|_| CommandHistory::default()),
             snippets: cx.new(|_| SnippetStore::default()),
             read_marks: cx.new(|_| ReadMarks::default()),
+            questions: cx.new(|_| Questions::default()),
         }
     }
 

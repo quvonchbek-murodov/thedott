@@ -1,6 +1,7 @@
 //! Lets an agent on this Mac run commands on a server through a login that is open in the app. The agent gets a short
 //! command that runs this program without a window. It passes the agent’s command on and writes down what was run.
 
+mod asking;
 mod only_reads;
 mod run;
 
@@ -15,6 +16,7 @@ use crate::services::plain_text::without_disguises;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileError, SshConnection, app_paths};
 
+pub use asking::{Question, QuestionEvent, listen};
 pub use only_reads::only_reads;
 pub use run::run;
 
@@ -24,6 +26,16 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// More of one log isn’t read.
 const LONGEST_LOG: u64 = 4 * 1024 * 1024;
 
+/// What an agent may do on a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LentRights {
+    /// Run commands that only read. Others are refused.
+    Look,
+    /// The same, but the user is asked about the others.
+    Ask,
+    Everything,
+}
+
 /// What an agent was allowed to use.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LentServer {
@@ -32,7 +44,16 @@ struct LentServer {
     socket: PathBuf,
     /// For `ssh`, up to the address.
     arguments: Vec<String>,
-    only_reads: bool,
+    rights: LentRights,
+}
+
+impl LentServer {
+    fn find(id: &str) -> Option<Self> {
+        // It is part of the name of a file.
+        let is_id = !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric());
+        let contents = fs::read(folder().join(format!("{id}.json"))).ok().filter(|_| is_id)?;
+        serde_json::from_slice(&contents).ok()
+    }
 }
 
 /// A command that an agent has run, or wanted to.
@@ -54,6 +75,8 @@ pub enum LentEnd {
     Unknown,
     /// Not allowed, because it could change something.
     Refused,
+    /// The user said no, or didn’t answer while the agent waited.
+    NotAllowed,
     /// The agent stopped waiting for it. Without a terminal, the server isn’t told, so it may go on there.
     Stopped,
     Exited {
@@ -68,14 +91,14 @@ fn folder() -> PathBuf {
 
 /// Lets an agent use the server until the login ends. Returns the command, which takes the one for the server as its last
 /// argument. Blocks briefly.
-pub fn lend(connection: &SshConnection, only_reads: bool) -> Result<String, FileError> {
+pub fn lend(connection: &SshConnection, rights: LentRights) -> Result<String, FileError> {
     forget_old();
     let id = Uuid::new_v4().simple().to_string()[..8].to_string();
     let server = LentServer {
         name: without_disguises(connection.host.display_name()),
         socket: connection.socket().into(),
         arguments: connection.lent_arguments(),
-        only_reads,
+        rights,
     };
     let contents = serde_json::to_vec(&server).map_err(std::io::Error::other)?;
     app_paths::replace_file(&folder().join(format!("{id}.json")), &contents)?;

@@ -19,6 +19,8 @@ use super::emulator::{GridSize, Listener};
 const PICTURE_LINK: &str = "thedott-picture:";
 /// The oldest pictures of a terminal go when all together need more.
 const MOST_MEMORY: usize = 128 * 1024 * 1024;
+/// Also of very small ones, because all are looked through for each new one.
+const MOST_PICTURES: usize = 1000;
 /// Points of the screen for each one that a picture is measured in, on all but old displays.
 const SCALE: u32 = 2;
 
@@ -64,7 +66,7 @@ impl Pictures {
             PictureEvent::Received { id, picture } => {
                 self.remove(Removal::Picture { id, placement: None }, true, term);
                 self.received.insert(id, Arc::new(render_image(picture)));
-                self.make_room(id);
+                self.make_room(id, None);
                 None
             }
             PictureEvent::Show { id, placement, answer } => {
@@ -99,6 +101,8 @@ impl Pictures {
         self.next += 1;
         let is_stretched = placement.is_stretched;
         self.shown.insert(key, Shown { image, id, placement: placement.number, columns, rows, is_stretched });
+        // A part of a picture, or a smaller copy, takes up memory of its own.
+        self.make_room(id, Some(key));
 
         let cursor = term.grid().cursor.point;
         for row in 0..rows {
@@ -149,24 +153,33 @@ impl Pictures {
         }
     }
 
-    /// Lets the oldest go if there are too many, but not the one that has just come.
-    fn make_room(&mut self, newest: u32) {
+    /// Lets the oldest go if there are too many, but not the one that has just come, or was just shown with this key.
+    fn make_room(&mut self, newest: u32, newest_shown: Option<u64>) {
         let mut memory = 0;
-        let mut kept: Vec<_> = Vec::new();
-        for shown in self.shown.values().rev().map(|shown| &shown.image).chain(self.received.values()) {
-            if !kept.contains(&shown.id) {
-                kept.push(shown.id);
-                memory += bytes(shown);
+        // The same picture can be shown several times.
+        let mut uses = HashMap::<_, usize>::new();
+        for image in self.shown.values().map(|shown| &shown.image).chain(self.received.values()) {
+            let count = uses.entry(image.id).or_default();
+            *count += 1;
+            if *count == 1 {
+                memory += bytes(image);
             }
         }
-        while memory > MOST_MEMORY {
-            if let Some((_, oldest)) = self.shown.pop_first() {
-                memory = memory.saturating_sub(bytes(&oldest.image));
-                continue;
+        while memory > MOST_MEMORY || self.shown.len() + self.received.len() > MOST_PICTURES {
+            let oldest = self.shown.first_entry().filter(|oldest| Some(*oldest.key()) != newest_shown);
+            let image = if let Some(oldest) = oldest {
+                oldest.remove().image
+            } else {
+                let id = self.received.keys().copied().filter(|id| *id != newest).min();
+                let Some(image) = id.and_then(|id| self.received.remove(&id)) else { break };
+                image
+            };
+            if let Some(count) = uses.get_mut(&image.id) {
+                *count -= 1;
+                if *count == 0 {
+                    memory -= bytes(&image);
+                }
             }
-            let Some(id) = self.received.keys().copied().filter(|id| *id != newest).min() else { break };
-            let image = self.received.remove(&id);
-            memory = memory.saturating_sub(image.map_or(0, |image| bytes(&image)));
         }
     }
 

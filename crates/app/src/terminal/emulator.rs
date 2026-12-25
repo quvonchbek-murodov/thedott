@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{self, PipeWriter, Write};
 use std::os::fd::OwnedFd;
 use std::panic::{self, AssertUnwindSafe};
@@ -519,10 +519,6 @@ impl OutputReader {
 
     fn process(&mut self, bytes: &[u8]) {
         let pieces = self.scanner.scan(bytes);
-        // Unpacking takes a moment, during which the window has to be able to draw.
-        let reports =
-            pieces.iter().filter_map(|piece| if let Piece::Picture(report) = piece { Some(report) } else { None });
-        let mut pictures: VecDeque<_> = reports.map(|report| self.picture_reader.read(report)).collect();
         let mut term = self.term.lock();
         for piece in pieces {
             match piece {
@@ -547,8 +543,13 @@ impl OutputReader {
                 Piece::Resume(report) => self.send(EmulatorEvent::Resume(report)),
                 Piece::Notification(text) => self.send(EmulatorEvent::Notification(Some(text))),
                 Piece::Appearance(request) => self.answer_appearance(request),
-                Piece::Picture(_) => {
-                    for event in pictures.pop_front().unwrap_or_default() {
+                Piece::Picture(report) => {
+                    // Unpacking takes a moment, during which the window has to be able to draw. Only one is unpacked at a
+                    // time, because a few bytes can become a very large picture.
+                    drop(term);
+                    let events = self.picture_reader.read(&report);
+                    term = self.term.lock();
+                    for event in events {
                         self.handle_picture(event, &mut term);
                     }
                 }
@@ -561,6 +562,8 @@ impl OutputReader {
                 Piece::Event { event, is_server } => {
                     if matches!(event, ShellEvent::Prompt { .. }) {
                         self.prompt += 1;
+                        // The program may have ended in the middle of a picture.
+                        self.picture_reader.forget_unfinished();
                         self.processor.advance(&mut *term, AFTER_PROGRAM);
                         self.answer_appearance(AppearanceRequest::Follow(false));
                     }

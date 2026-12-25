@@ -156,6 +156,12 @@ impl PictureReader {
         Vec::new()
     }
 
+    /// What comes next is not a part of what came so far.
+    pub fn forget_unfinished(&mut self) {
+        self.unfinished = None;
+        self.file = None;
+    }
+
     fn show_file(&mut self, keys: &str, data: &[u8]) -> Vec<PictureEvent> {
         let keys: HashMap<_, _> = keys.split(';').filter_map(|pair| pair.split_once('=')).collect();
         // Others are meant to be saved, which nobody has agreed to.

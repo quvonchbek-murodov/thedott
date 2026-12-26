@@ -26,14 +26,15 @@ part() { printf '\001%s\n' "$1"; }
 wait=; command -v timeout >/dev/null 2>&1 && wait="timeout 6"
 changed() {
   if [ -r /proc/stat ]; then $wait find "$@" -type f -mtime -30 -exec stat -c '%Y %U %n' {} + 2>/dev/null
-  else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | head -n 2000
+  else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | uniq | head -n 2000
 }
 part now; date +%s; date +%z
 part files
 set --
-for folder in "$(cd /etc && pwd -P)" /usr/local/etc /usr/local/bin /usr/local/sbin /opt/homebrew/etc \
-  /Library/LaunchDaemons /Library/LaunchAgents "$HOME/Library/LaunchAgents" "$HOME/.config/systemd"; do
-  [ -d "$folder" ] && set -- "$@" "$folder"
+for place in "$(cd /etc && pwd -P)" /usr/local/etc /usr/local/bin /usr/local/sbin /opt/homebrew/etc \
+  /Library/LaunchDaemons /Library/LaunchAgents "$HOME/Library/LaunchAgents" "$HOME/.config/systemd" \
+  /var/spool/cron "$HOME/.ssh/authorized_keys" /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
+  [ -e "$place" ] && set -- "$@" "$place"
 done
 changed "$@" -xdev
 if [ -r /proc/stat ]; then
@@ -218,7 +219,11 @@ fn files(text: &str) -> Vec<Change> {
     let groups = grouped(events.collect(), 2 * 60).into_iter().map(|(key, at, paths)| {
         let folder = key.split_once(' ').map_or("", |(_, folder)| folder);
         let (text, next) = match paths[..] {
-            [path] => (shown(path), Some(Next::Open(path.into()))),
+            [path] => {
+                let decides_logins = path.ends_with("/.ssh/authorized_keys");
+                let text = if decides_logins { format!("who may log in: {}", shown(path)) } else { shown(path) };
+                (text, Some(Next::Open(path.into())))
+            }
             _ => {
                 let names: Vec<_> = paths.iter().map(|path| file_name(path)).collect();
                 (format!("{} in {}", named(&names), shown(folder)), None)

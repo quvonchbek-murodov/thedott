@@ -42,6 +42,11 @@ impl Session {
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
                 self.docker_command_finished(&finished.command, cx);
+                if finished.command.contains("systemctl")
+                    && let Some(monitor) = &self.monitor
+                {
+                    monitor.update(cx, |monitor, _| monitor.look_at_all());
+                }
                 self.typed_login_ended(finished, cx);
                 if coding_agents::agent_in(&finished.command).is_some() {
                     // What is left was meant for this agent, and not for the one that is started next.

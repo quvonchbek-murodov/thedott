@@ -53,6 +53,8 @@ pub struct Document {
     /// Counts changes, to notice typing that happens while a save is running.
     revision: usize,
     saved_revision: usize,
+    /// The one that the user doesn’t want to save, while a terminal is being closed.
+    discarded_revision: Option<usize>,
 }
 
 /// A text to read rather than change.
@@ -92,7 +94,7 @@ impl Document {
             Some(format) => (Vec::new(), Some(Arc::new(Image::from_bytes(format, contents)))),
             None => (contents, None),
         };
-        if contents[..contents.len().min(8192)].contains(&0) {
+        if !Self::is_text(&contents) {
             let mut message = String::from("This isn’t a text file, so it can’t be opened in the editor.");
             if shell_integration::decompressor(&path).is_some() {
                 message += " To read the end of a compressed log, right-click it and choose “Show end in terminal”.";
@@ -140,12 +142,17 @@ impl Document {
                 saving: Arc::default(),
                 revision: 0,
                 saved_revision: 0,
+                discarded_revision: None,
             }
         }))
     }
 
     pub fn name(&self) -> &str {
         file_name(&self.path)
+    }
+
+    pub fn is_text(contents: &[u8]) -> bool {
+        !contents[..contents.len().min(8192)].contains(&0)
     }
 
     pub fn location(&self) -> String {
@@ -162,7 +169,8 @@ impl Document {
     /// What the user has typed and not saved, to have it again after a crash or a restart of the Mac.
     pub fn draft(&self, cx: &App) -> Option<Draft> {
         let editor = self.editor.read(cx);
-        let is_kept = self.is_dirty() && editor.text().len() <= LONGEST_DRAFT;
+        // Programs such as `kubectl edit secret` have files changed that must not stay anywhere.
+        let is_kept = self.is_dirty() && self.waiting.is_empty() && editor.text().len() <= LONGEST_DRAFT;
         is_kept.then(|| Draft { text: editor.value(), info: self.info })
     }
 
@@ -176,6 +184,19 @@ impl Document {
         self.editor.update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
         self.revision += 1;
         cx.notify();
+    }
+
+    /// Whether the user has to say what becomes of the changes before the file is closed.
+    pub fn is_undecided(&self) -> bool {
+        self.is_dirty() && self.discarded_revision != Some(self.revision)
+    }
+
+    pub fn discard(&mut self) {
+        self.discarded_revision = Some(self.revision);
+    }
+
+    pub fn forget_decision(&mut self) {
+        self.discarded_revision = None;
     }
 
     pub fn unsaved(&self, cx: &App) -> Result<Unsaved, FileError> {

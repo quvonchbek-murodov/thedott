@@ -322,7 +322,7 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <h2>Your data</h2>
 <p>Everything is in one folder on your Mac:</p>
 <pre tabindex="0"><code>~/Library/Application Support/thedott.dev</code></pre>
-<ul><li>Hosts, settings, bookmarks, saved commands and messages, open terminals and the commands you ran, with when and how they ended for 30 days.</li><li>Text you have typed in the editor and not saved, so that it is there again after a crash or a restart of the Mac. It is deleted once you save or close the file. Text of more than 1 MB, or that seems to hold a password or key, is left out.</li><li>Commands that seem to hold a password or key are left out too. That is a guess, so look before you share the file. You can turn remembering off, or clear it, in Settings.</li><li>Passwords and key phrases are never stored.</li><li>There is no account, no usage data and no check for updates.</li></ul>
+<ul><li>Hosts, settings, bookmarks, saved commands and messages, open terminals and the commands you ran, with when and how they ended for 30 days.</li><li>Text you have typed in the editor and not saved, so that it is there again after a crash or a restart of the Mac. It is deleted once you save or close the file. Left out is text of more than 1 MB, text that may hold a password or key, such as in <code>.env</code> files, and files that a program such as <code>kubectl edit</code> has opened.</li><li>Commands that seem to hold a password or key are left out too. That is a guess, so look before you share the file. You can turn remembering off, or clear it, in Settings.</li><li>Passwords and key phrases are never stored.</li><li>There is no account, no usage data and no check for updates.</li></ul>
 </section>
 
 <section id="shortcuts">

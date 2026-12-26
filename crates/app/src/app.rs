@@ -308,10 +308,16 @@ fn keep_saved(cx: &mut App) {
             if let Some((windows, number)) = changed {
                 let saving = cx.background_executor().spawn(async move {
                     // Tried again the next time if it fails.
-                    saved_state::save(&windows, number).ok().map(|()| windows)
+                    saved_state::save(&windows, number).unwrap_or(false).then_some(windows)
                 });
                 if let Some(windows) = saving.await {
-                    cx.update(|cx| cx.global_mut::<Windows>().saved = windows);
+                    cx.update(|cx| {
+                        let state = cx.global_mut::<Windows>();
+                        // Something newer may have been written in the meantime.
+                        if state.saves == number {
+                            state.saved = windows;
+                        }
+                    });
                 }
             }
             let history = cx.update(|cx| cx.global::<Windows>().stores.history.clone());
@@ -364,7 +370,10 @@ fn save_history(cx: &mut App) {
 
 fn open_windows(cx: &App) -> Vec<SavedWindow> {
     let workspaces = cx.global::<Windows>().open.iter().filter_map(|(_, workspace)| workspace.upgrade());
-    workspaces.map(|workspace| workspace.read(cx).saved(cx)).filter(|window| !window.terminals.is_empty()).collect()
+    workspaces
+        .map(|workspace| workspace.read(cx).saved(true, cx))
+        .filter(|window| !window.terminals.is_empty())
+        .collect()
 }
 
 fn next_save(cx: &mut App) -> u64 {
@@ -491,30 +500,39 @@ fn quit(cx: &mut App) {
     cx.spawn(async move |cx| {
         wait_for_programs(&windows, cx).await;
         let Some(keeps_programs) = asks_to_keep(&windows, cx).await else { return };
+        let mut asking = windows.clone();
+        while !asking.is_empty() {
+            for (window, workspace) in asking {
+                // A window that has closed has nothing to confirm.
+                let confirming = window.update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| workspace.confirm_close(false, window, cx)).ok()
+                });
+                if let Ok(Some(confirming)) = confirming
+                    && !confirming.await
+                {
+                    return cx.update(stay_open);
+                }
+            }
+            // The user can go on typing in one window while another one asks.
+            asking = cx.update(|cx| {
+                let is_undecided = |workspace: Entity<Workspace>| workspace.read(cx).has_undecided_files(cx);
+                let undecided = |(_, workspace): &&OpenWindow| workspace.upgrade().is_some_and(is_undecided);
+                windows.iter().filter(undecided).cloned().collect()
+            });
+        }
         let mut open: Vec<_> = cx.update(|cx| {
             let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
             let open = workspaces.map(|workspace| {
                 let workspace = workspace.read(cx);
-                // The questions below are about them.
-                (workspace.sessions().to_vec(), workspace.saved(cx).without_drafts())
+                (workspace.sessions().to_vec(), workspace.saved(false, cx))
             });
             open.filter(|(sessions, _)| !sessions.is_empty()).collect()
         });
-        for (window, workspace) in &windows {
-            // A window that has closed has nothing to confirm.
-            let confirming = window.update(cx, |_, window, cx| {
-                workspace.update(cx, |workspace, cx| workspace.confirm_close(false, window, cx)).ok()
-            });
-            if let Ok(Some(confirming)) = confirming
-                && !confirming.await
-            {
-                return;
-            }
-        }
         if keeps_programs {
             match cx.background_executor().spawn(async { Keeper::start() }).await {
                 Ok(keeper) => cx.update(|cx| keep_programs(&keeper, &mut open, cx)),
                 Err(error) => {
+                    cx.update(stay_open);
                     let Some((window, _)) = windows.first() else { return };
                     // Fails only if the window has closed.
                     let _ = window.update(cx, |_, window, cx| {
@@ -533,6 +551,12 @@ fn quit(cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn stay_open(cx: &mut App) {
+    for (session, _) in sessions(cx) {
+        session.update(cx, |session, cx| session.stay_open(cx));
+    }
 }
 
 /// Writes down which commands end with the app, and leaves those alone that go on.

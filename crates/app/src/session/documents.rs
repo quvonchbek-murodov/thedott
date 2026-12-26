@@ -106,13 +106,34 @@ impl Session {
     /// Opens the files that were open when the app quit. One that has been deleted since is left out.
     pub(super) fn reopen(&mut self, saved: SavedTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let active = saved.documents.get(saved.active_document).cloned();
-        let active = active.map(|active| SavedDocument { draft: None, ..active });
+        self.unopened = saved.documents;
+        self.open_unopened(window, cx);
         // Asking for the active file again shows it once all of them are open.
-        for document in saved.documents.into_iter().chain(active) {
-            let (files, server): (Arc<dyn FileService>, _) = match &self.files {
-                Some(files) if document.is_on_server => (files.clone(), self.server.clone()),
-                _ if document.is_on_server => continue,
-                _ => (Arc::new(LocalFileService), None),
+        let active = active.map(|active| SavedDocument { draft: None, ..active });
+        self.request_saved(active.into_iter().collect());
+        self.open_requested(window, cx);
+    }
+
+    /// Opens files from last time, now that they can be reached.
+    pub(super) fn open_unopened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_saved(self.unopened.clone());
+        self.open_requested(window, cx);
+    }
+
+    fn request_saved(&mut self, documents: Vec<SavedDocument>) {
+        for document in documents {
+            let (files, server): (Arc<dyn FileService>, _) = if document.is_on_server {
+                let is_there = self.server.is_some() && (document.server.is_none() || document.server == self.server);
+                match &self.files {
+                    Some(files) if is_there => (files.clone(), self.server.clone()),
+                    // The same path on another computer is another file. This one waits until the user is there again.
+                    _ => {
+                        self.unopened.retain(|other| *other != document || document.draft.is_some());
+                        continue;
+                    }
+                }
+            } else {
+                (Arc::new(LocalFileService), None)
             };
             let line = Some(document.line);
             self.requests.push_back(OpenRequest {
@@ -126,7 +147,6 @@ impl Session {
                 waiting: None,
             });
         }
-        self.open_requested(window, cx);
     }
 
     fn open_requested(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,12 +174,22 @@ impl Session {
                         Ok((info, if info.is_directory { Vec::new() } else { files.read(&path)? }))
                     })
                     .await;
-                // The text that was never saved is worth more than a file that can’t be read any more.
+                // The text that was never saved is worth more than a file that can’t be read or shown any more.
                 let loaded = match &request.draft {
-                    Some(draft) => loaded.or_else(|_| Ok((draft.info, Vec::new()))),
+                    Some(draft) => {
+                        let shown =
+                            loaded.ok().filter(|(info, contents)| !info.is_directory && Document::is_text(contents));
+                        Ok(shown.unwrap_or_else(|| (draft.info, Vec::new())))
+                    }
                     None => loaded,
                 };
                 let shown = this.update_in(cx, |this, window, cx| {
+                    if request.is_restored {
+                        let is_on_server = request.server.is_some();
+                        let is_this =
+                            |other: &SavedDocument| other.path == request.path && other.is_on_server == is_on_server;
+                        this.unopened.retain(|other| !is_this(other));
+                    }
                     let title = format!("“{}” couldn’t be opened", file_name(&request.path));
                     let result = loaded.and_then(|(info, contents)| {
                         if info.is_directory {
@@ -174,9 +204,6 @@ impl Session {
                             Some(document) => document,
                             None => {
                                 let document = Document::new(request.path, request.server, contents, info, window, cx)?;
-                                if let Some(draft) = request.draft {
-                                    document.update(cx, |document, cx| document.restore(draft, window, cx));
-                                }
                                 cx.observe(&document, |_, _, cx| cx.notify()).detach();
                                 let editor = document.read(cx).editor.focus_handle(cx);
                                 cx.on_focus_in(&editor, window, |this, _, _| this.was_in_editor = true).detach();
@@ -184,7 +211,12 @@ impl Session {
                                 document
                             }
                         };
-                        document.update(cx, |document, _| document.waiting.extend(request.waiting));
+                        document.update(cx, |document, cx| {
+                            document.waiting.extend(request.waiting);
+                            if let Some(draft) = request.draft.filter(|_| !document.is_dirty()) {
+                                document.restore(draft, window, cx);
+                            }
+                        });
                         // On a slow server, the user may have gone on typing somewhere else.
                         let focused = window.focused(cx);
                         let focused = focused.filter(|now| !request.takes_keyboard || Some(now) != focus.as_ref());
@@ -464,7 +496,10 @@ impl Session {
                     // What was typed during a slow save isn’t in the file, so it stays open.
                     saving.await && !document.read_with(cx, |document, _| document.is_dirty())
                 }
-                Ok(2) => true,
+                Ok(2) => {
+                    document.update(cx, |document, _| document.discard());
+                    true
+                }
                 _ => false,
             }
         })
@@ -508,17 +543,56 @@ impl Session {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        let unsaved = self.documents.iter().filter(|document| document.read(cx).is_dirty()).cloned();
-        let unsaved: Vec<_> = unsaved.collect();
+        let confirming = self.confirm_each(asks_about_command, window, cx);
+        cx.spawn(async move |this, cx| {
+            let is_closing = confirming.await;
+            if !is_closing {
+                // Fails only if the terminal has closed.
+                let _ = this.update(cx, |this, cx| this.stay_open(cx));
+            }
+            is_closing
+        })
+    }
+
+    /// The user doesn’t want to close the terminal after all, or another one that was to be closed with it, so the next
+    /// time they are asked again.
+    pub fn stay_open(&mut self, cx: &mut Context<Self>) {
+        for document in &self.documents {
+            document.update(cx, |document, _| document.forget_decision());
+        }
+    }
+
+    fn confirm_each(&mut self, asks_about_command: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
-            for document in unsaved {
+            loop {
                 let confirming = this.update_in(cx, |this, window, cx| {
+                    let document = this.documents.iter().find(|document| document.read(cx).is_undecided())?.clone();
                     this.activate(document.clone(), None, window, cx);
-                    this.confirm_loss(document, window, cx)
+                    Some(this.confirm_loss(document, window, cx))
                 });
-                // An error means that the window has closed.
-                let Ok(confirming) = confirming else { return true };
-                if !confirming.await {
+                match confirming {
+                    Ok(Some(confirming)) => {
+                        if !confirming.await {
+                            return false;
+                        }
+                    }
+                    Ok(None) => break,
+                    // The window has closed.
+                    Err(_) => return true,
+                }
+            }
+            let unopened = this.update(cx, |this, _| {
+                let document = this.unopened_draft().filter(|_| asks_about_command)?;
+                Some(file_name(&document.path).to_string())
+            });
+            if let Ok(Some(name)) = unopened {
+                let answer = cx.prompt(
+                    PromptLevel::Critical,
+                    &format!("“{name}” has changes from last time that aren’t saved"),
+                    Some("They can be saved once the file is open again. Closing this terminal deletes them."),
+                    &[PromptButton::new("Close anyway"), PromptButton::cancel("Cancel")],
+                );
+                if answer.await != Ok(0) {
                     return false;
                 }
             }

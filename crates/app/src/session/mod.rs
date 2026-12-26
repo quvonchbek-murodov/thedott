@@ -119,6 +119,8 @@ pub struct Session {
     files_error: Option<&'static str>,
     documents: Vec<Entity<Document>>,
     active_document: Option<Entity<Document>>,
+    /// Files from last time that aren’t open again yet, with text that may be nowhere else.
+    unopened: Vec<SavedDocument>,
     /// Whether the user last typed in the editor and not in the shell.
     was_in_editor: bool,
     /// A host the user connected to by typing `ssh`, offered for saving.
@@ -238,6 +240,7 @@ impl Session {
             files_error: None,
             documents: Vec::new(),
             active_document: None,
+            unopened: Vec::new(),
             was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
@@ -337,7 +340,8 @@ impl Session {
         self.shared_connection = Some(connection);
     }
 
-    pub fn saved(&self, cx: &App) -> SavedTerminal {
+    /// `keeps_drafts` tells whether text that isn’t saved is to come back, also of the files that are open.
+    pub fn saved(&self, keeps_drafts: bool, cx: &App) -> SavedTerminal {
         if let Some(saved) = &self.restoring {
             // The queue may have changed while the user was logging in.
             return SavedTerminal {
@@ -353,10 +357,12 @@ impl Session {
             SavedDocument {
                 path: document.path.clone(),
                 is_on_server: document.server.is_some(),
+                server: document.server.clone(),
                 line: document.line(cx),
-                draft: document.draft(cx),
+                draft: document.draft(cx).filter(|_| keeps_drafts),
             }
         });
+        let documents = documents.chain(self.unopened.iter().cloned());
         let active = self.documents.iter().position(|document| self.active_document.as_ref() == Some(document));
         let proposed = || self.proposed_command.as_ref().or(self.waiting_command.as_ref()).cloned();
         SavedTerminal {
@@ -569,11 +575,21 @@ impl Session {
     }
 
     pub fn needs_confirmation(&self, cx: &App) -> bool {
-        self.has_unfinished_files(cx) || self.running_program(cx).is_some()
+        self.has_unfinished_files(cx) || self.running_program(cx).is_some() || self.unopened_draft().is_some()
     }
 
     pub fn has_unfinished_files(&self, cx: &App) -> bool {
-        self.has_unsaved_changes(cx) || self.is_transferring()
+        self.has_undecided_files(cx) || self.is_transferring()
+    }
+
+    pub fn has_undecided_files(&self, cx: &App) -> bool {
+        self.documents.iter().any(|document| document.read(cx).is_undecided())
+    }
+
+    /// A file with text that was typed last time, never saved, and can’t be shown yet.
+    fn unopened_draft(&self) -> Option<&SavedDocument> {
+        let restoring = self.restoring.iter().flat_map(|saved| &saved.documents);
+        restoring.chain(&self.unopened).find(|document| document.draft.is_some())
     }
 
     /// The command that would end with this terminal.
@@ -603,6 +619,9 @@ impl Session {
         match self.kind.clone() {
             SessionKind::Local => {
                 let saved = self.restoring.take();
+                if let Some(saved) = &saved {
+                    self.unopened = saved.documents.clone();
+                }
                 if let Some(directory) = saved.as_ref().and_then(|saved| saved.directory.clone()) {
                     self.local_directory = Some(directory);
                 }
@@ -627,8 +646,9 @@ impl Session {
                 self.status = SessionStatus::Running;
                 self.show_local_files(cx);
                 self.remove_leftovers(cx);
-                if let Some(saved) = saved {
-                    self.reopen(saved, window, cx);
+                match saved {
+                    Some(saved) => self.reopen(saved, window, cx),
+                    None => self.open_unopened(window, cx),
                 }
             }
             SessionKind::Ssh(host) => {
@@ -760,11 +780,15 @@ impl Session {
                         this.show_directory(directory, cx);
                         this.watch_server(cx);
                         this.remove_leftovers(cx);
-                        if let Some(saved) = saved {
-                            this.reopen(saved, window, cx);
+                        match saved {
+                            Some(saved) => this.reopen(saved, window, cx),
+                            None => this.open_unopened(window, cx),
                         }
                     }
                     Err(is_connected) => {
+                        if let Some(saved) = saved {
+                            this.unopened = saved.documents;
+                        }
                         this.files_error = Some(if is_connected {
                             "This server doesn’t offer file access (SFTP). The terminal still works."
                         } else {

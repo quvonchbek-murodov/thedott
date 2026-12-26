@@ -117,6 +117,25 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
     separate(known.chain(assigned).chain(named).collect())
 }
 
+/// Whether a file or its text is of a kind that often holds passwords. This is right too often rather than too seldom.
+pub fn is_likely_in(path: &str, text: &str) -> bool {
+    static PLACES: LazyLock<Regex> = LazyLock::new(|| {
+        let names = r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.env|\.netrc|\.pgpass|\.npmrc|\.pypirc|id_[a-z0-9]+|\.kube/config|kubeconfig)$";
+        Regex::new(&format!(
+            r"{names}|(?i)(?:secret|credential|password|vault)[^/]*$|\.(?:pem|key|p12|tfvars|htpasswd)$"
+        ))
+        .expect("a valid pattern")
+    });
+    // Code is full of these names, but settings only have them with a value.
+    static SETTINGS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:\.(?:ya?ml|json|toml|ini|conf|cnf|cfg|properties|txt)|/[^/.]+)$").expect("a valid pattern")
+    });
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r#"(?i){NAMES}[\w-]*["']?\s*(?:=|:|\s)\s*["']?[^\s"'{{\[]"#)).expect("a valid pattern")
+    });
+    PLACES.is_match(path) || !find(text).is_empty() || SETTINGS.is_match(path) && VALUE.is_match(text)
+}
+
 /// Puts those that overlap together, in order.
 fn separate(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     found.sort_unstable_by_key(|range| (range.start, range.end));

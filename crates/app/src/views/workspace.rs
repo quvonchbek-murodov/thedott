@@ -173,8 +173,9 @@ impl Workspace {
         layout
     }
 
-    pub fn saved(&self, cx: &App) -> SavedWindow {
-        let terminals = self.sessions.iter().map(|session| session.read(cx).saved(cx)).collect();
+    /// `keeps_drafts` as in `Session::saved`.
+    pub fn saved(&self, keeps_drafts: bool, cx: &App) -> SavedWindow {
+        let terminals = self.sessions.iter().map(|session| session.read(cx).saved(keeps_drafts, cx)).collect();
         let place = |session: &Entity<Session>| self.sessions.iter().position(|open| open == session);
         let pairs = self.pairs.iter().filter_map(|[left, right]| Some([place(left)?, place(right)?])).collect();
         SavedWindow { terminals, active: self.active, pairs, frame: self.frame.clone() }
@@ -477,6 +478,8 @@ impl Workspace {
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
                 {
+                    // Fails only if the window has closed.
+                    let _ = this.update(cx, |this, cx| this.stay_open(cx));
                     return false;
                 }
             }
@@ -484,9 +487,19 @@ impl Workspace {
         })
     }
 
+    pub fn stay_open(&self, cx: &mut Context<Self>) {
+        for session in &self.sessions {
+            session.update(cx, |session, cx| session.stay_open(cx));
+        }
+    }
+
+    pub fn has_undecided_files(&self, cx: &App) -> bool {
+        self.sessions.iter().any(|session| session.read(cx).has_undecided_files(cx))
+    }
+
     /// The last window comes back at the next launch, but not with text that the user didn’t want to save.
     fn forget_drafts(&self, cx: &mut Context<Self>) {
-        app::save_last_window(self.saved(cx).without_drafts(), cx);
+        app::save_last_window(self.saved(false, cx), cx);
     }
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -13,7 +13,7 @@ use crate::session::Attempt;
 use crate::window_frame::WindowFrame;
 
 /// What was open when the app quit, kept in `~/Library/Application Support/thedott.dev/windows.json`.
-/// It holds paths, hosts, messages for agents and text that isn’t saved yet, never what seems to be a password.
+/// It holds paths, hosts, messages for agents and text that isn’t saved yet, but no text that seems to hold a password.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SavedWindow {
@@ -48,6 +48,8 @@ pub struct SavedTerminal {
 pub struct SavedDocument {
     pub path: String,
     pub is_on_server: bool,
+    /// Which server that is. Unknown for files that older versions have saved.
+    pub server: Option<String>,
     /// Where the cursor was, counted from 1.
     pub line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,12 +66,6 @@ pub struct Draft {
 }
 
 impl SavedWindow {
-    /// For when the user says what becomes of them.
-    pub fn without_drafts(mut self) -> Self {
-        self.documents().for_each(|document| document.draft = None);
-        self
-    }
-
     fn documents(&mut self) -> impl Iterator<Item = &mut SavedDocument> {
         self.terminals.iter_mut().flat_map(|terminal| &mut terminal.documents)
     }
@@ -81,19 +77,20 @@ pub fn load() -> Vec<SavedWindow> {
 }
 
 /// `number` counts the states of the windows, so that an older one never replaces a newer one, which matters when the app
-/// quits.
-pub fn save(windows: &[SavedWindow], number: u64) -> io::Result<()> {
+/// quits. Returns whether this one was written.
+pub fn save(windows: &[SavedWindow], number: u64) -> io::Result<bool> {
     static WRITTEN: Mutex<u64> = Mutex::new(0);
     let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
     if number < *written {
-        return Ok(());
+        return Ok(false);
     }
     *written = number;
     let mut windows = windows.to_vec();
     for document in windows.iter_mut().flat_map(SavedWindow::documents) {
-        document.draft.take_if(|draft| !secrets::find(&draft.text).is_empty());
+        document.draft.take_if(|draft| secrets::is_likely_in(&document.path, &draft.text));
     }
-    app_paths::replace_file(&file(), &serde_json::to_vec_pretty(&windows)?)
+    app_paths::replace_file(&file(), &serde_json::to_vec_pretty(&windows)?)?;
+    Ok(true)
 }
 
 fn file() -> PathBuf {

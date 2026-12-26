@@ -36,6 +36,8 @@ pub struct Monitor {
     /// Agents that still run on this Mac without a terminal.
     leftovers: Vec<Leftover>,
     last_drawn: Instant,
+    /// What is only looked at once an hour may have changed.
+    looks_at_all: bool,
     _looking: Task<()>,
 }
 
@@ -49,6 +51,9 @@ impl Monitor {
                     this.read_with(cx, |this, _| (this.environment.clone(), this.last_drawn.elapsed() < HIDDEN_AFTER));
                 let Ok((environment, is_shown)) = state else { return };
                 if is_shown {
+                    if this.update(cx, |this, _| std::mem::take(&mut this.looks_at_all)).unwrap_or_default() {
+                        observer.look_at_all();
+                    }
                     let look = cx.background_executor().spawn(async move {
                         let result = observer.look(&environment);
                         (observer, environment, result)
@@ -96,8 +101,13 @@ impl Monitor {
             terminal_memory: HashMap::new(),
             leftovers: Vec::new(),
             last_drawn: Instant::now(),
+            looks_at_all: false,
             _looking: looking,
         }
+    }
+
+    pub(super) fn look_at_all(&mut self) {
+        self.looks_at_all = true;
     }
 
     fn set(&mut self, overview: Overview) {

@@ -383,6 +383,11 @@ impl Observer {
         }
     }
 
+    /// Makes the next look a complete one, because the user has done something about what was found.
+    pub fn look_at_all(&mut self) {
+        self.rare_read = None;
+    }
+
     /// Lists the containers of the Docker that the environment chooses. Blocks until done.
     pub fn look(&mut self, environment: &Environment) -> Result<Overview, FileError> {
         let is_due = self.rare_read.is_none_or(|read| read.elapsed() >= RARE_INTERVAL);

@@ -370,17 +370,34 @@ impl FileService for RemoteFileService {
         let target = if existing.is_some() { self.client.real_path(path)? } else { path.into() };
         let temporary = unfinished(&target);
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE;
-        // Nobody else may read it before it has the permissions of the file it replaces.
-        let sent = self.client.write(&temporary, contents, flags, Some(existing.map_or(permissions, |_| PRIVATE)));
+        // Until it has the owner and the permissions of the file it replaces, its group may be another one.
+        let first = existing.map_or(permissions, |existing| existing.permissions & 0o707);
+        let sent = self.client.write(&temporary, contents, flags, Some(first));
         let kept = sent.and_then(|()| {
-            let Some(existing) = existing else { return Ok(()) };
-            if let Some(owner) = existing.owner {
-                // Only root may give a file to somebody else.
-                let _ = self.client.set_owner(&temporary, owner);
+            let Some(existing) = existing else { return Ok(false) };
+            let new = self.client.attributes(&temporary)?;
+            // Only root may give a file to somebody else, but others may still give it to a group of theirs.
+            let is_kept = |owner| new.owner == Some(owner) || self.client.set_owner(&temporary, owner).is_ok();
+            let keeps_owner = existing.owner.is_none_or(is_kept);
+            if !keeps_owner {
+                // Whoever could read the old file may not be able to read a new one, so it stays the same file if possible.
+                if self.client.can_copy() && self.client.overwrite(&target, &temporary, new.size).is_ok() {
+                    return Ok(true);
+                }
+                let group = new.owner.zip(existing.owner).map(|((user, _), (_, group))| (user, group));
+                group.map(|owner| self.client.set_owner(&temporary, owner));
             }
-            self.client.set_permissions(&temporary, existing.permissions & PERMISSION_BITS)
+            // A program must not run with the rights of another user than before.
+            let bits = if keeps_owner { PERMISSION_BITS } else { PERMISSION_BITS & 0o1777 };
+            match self.client.set_permissions(&temporary, existing.permissions & bits) {
+                // Some servers have no permissions, or don’t let anybody change them.
+                Err(FileError::Status { .. }) => Ok(false),
+                result => result.map(|()| false),
+            }
         });
-        let result = kept.and_then(|()| self.client.replace(&temporary, &target));
+        let result = kept.and_then(|is_done| {
+            if is_done { self.client.remove_file(&temporary) } else { self.client.replace(&temporary, &target) }
+        });
         if result.is_err() {
             // What went wrong first is the error worth reporting.
             let _ = self.client.remove_file(&temporary);

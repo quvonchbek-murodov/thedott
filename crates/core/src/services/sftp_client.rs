@@ -349,9 +349,14 @@ impl SftpClient {
         });
         match result {
             Err(FileError::Status { code: status::UNSUPPORTED, .. }) => {
-                // There may be no file to replace. If it can't be removed, the rename says why.
-                let _ = self.remove_file(destination);
-                self.rename(path, destination)
+                let old = format!("{path}.old");
+                let has_old = self.rename(destination, &old).is_ok();
+                let result = self.rename(path, destination);
+                if has_old {
+                    // The old file goes back if the new one can’t take its place.
+                    let _ = if result.is_ok() { self.remove_file(&old) } else { self.rename(&old, destination) };
+                }
+                result
             }
             result => result,
         }

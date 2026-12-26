@@ -262,8 +262,8 @@ impl Render for SettingsView {
             ))
             .child(Self::setting(
                 "Claude Code plan limits",
-                "Shows how much of your plan is used. Claude Code loads a small plugin from thedott.dev for this, in \
-                 terminals you open from now on.",
+                "Shows how much of your plan is used and how full the context is. Claude Code loads a small plugin from \
+                 thedott.dev for this, in terminals you open from now on.",
                 Self::switch("claude-limits", settings.shows_claude_limits, |settings, is_on| {
                     settings.shows_claude_limits = is_on;
                 }),

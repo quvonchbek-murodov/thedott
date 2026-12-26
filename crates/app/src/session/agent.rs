@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::*;
 use thedott_core::models::file_item::file_name;
 use thedott_core::services::agent_sessions::RunningAgent;
+use thedott_core::services::agent_sessions::context::ContextSize;
 use thedott_core::services::agent_sessions::limits::Limit;
 use thedott_core::services::code_changes::Base;
 use thedott_core::services::program_resume::ResumeCommand;
@@ -162,8 +163,8 @@ impl Session {
         }
     }
 
-    /// How many tokens the conversation takes up, while the agent it was measured in is in front.
-    pub fn context_size(&self, cx: &App) -> Option<u64> {
+    /// How much of the context the conversation takes up, while the agent it was measured in is in front.
+    pub fn context_size(&self, cx: &App) -> Option<ContextSize> {
         let (process, size) = self.context_size?;
         (self.terminal.read(cx).front_process() == Some(process)).then_some(size)
     }

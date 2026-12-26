@@ -1,6 +1,7 @@
 pub mod background;
 mod claude;
 pub(super) mod codex;
+pub mod context;
 mod copilot;
 pub(super) mod gemini;
 pub mod limits;
@@ -18,6 +19,7 @@ use regex::bytes::{Regex, RegexBuilder};
 use serde_json::Value;
 
 use crate::services::plain_text::{cut, without_disguises};
+use context::ContextSize;
 
 pub(super) use claude::folder as claude_folder;
 pub(super) use gemini::{folder as gemini_folder, state_in_title as gemini_state};
@@ -134,21 +136,21 @@ impl RunningAgent {
 
     /// How many tokens the conversation takes up, or `None` if that isn’t known, as after it was compacted and until
     /// the agent answers again.
-    pub fn context_size(&self) -> Option<u64> {
+    pub fn context_size(&self) -> Option<ContextSize> {
         let conversation = self.conversation()?;
         let path = match &conversation {
-            Conversation::OpenCode(place) => return place.size(),
+            Conversation::OpenCode(place) => return place.size().map(ContextSize::from),
             Conversation::Claude(path)
             | Conversation::Codex(path)
             | Conversation::Gemini(path)
             | Conversation::Qwen(path) => path,
         };
         let last_size = |end: String| match conversation {
-            Conversation::Claude(_) => claude::last_size(&end),
+            Conversation::Claude(_) => Some(claude::last_size(&end)?.map(|tokens| context::in_claude(path, tokens))),
             Conversation::Codex(_) => codex::last_size(&end),
-            Conversation::Gemini(_) => gemini::last_size(&end),
+            Conversation::Gemini(_) => Some(gemini::last_size(&end)?.map(ContextSize::from)),
             Conversation::OpenCode(_) => None,
-            Conversation::Qwen(_) => qwen::last_size(&end),
+            Conversation::Qwen(_) => Some(qwen::last_size(&end)?.map(ContextSize::from)),
         };
         let mut file = File::open(path).ok()?;
         let length = file.metadata().ok()?.len();

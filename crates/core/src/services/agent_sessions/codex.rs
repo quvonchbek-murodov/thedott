@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
+use super::context::ContextSize;
 use super::{AgentSession, END, Source, entries, inside, is_id, open_file, part, read_latest, text, title};
 use crate::services::app_paths;
 
@@ -131,10 +132,13 @@ pub(super) fn conversation(resume_arguments: &[String], days: usize) -> Option<P
 }
 
 /// `None` if nothing tells how many tokens the conversation takes up.
-pub(super) fn last_size(end: &str) -> Option<Option<u64>> {
+pub(super) fn last_size(end: &str) -> Option<Option<ContextSize>> {
     entries(end).rev().find_map(|entry| {
         let event = entry.get("payload").filter(|event| is_type(event, "token_count"))?;
-        Some(Some(event.get("info")?.get("last_token_usage")?.get("total_tokens")?.as_u64()?))
+        let info = event.get("info")?;
+        let tokens = info.get("last_token_usage")?.get("total_tokens")?.as_u64()?;
+        let window = info.get("model_context_window").and_then(Value::as_u64);
+        Some(Some(ContextSize { window, ..ContextSize::from(tokens) }))
     })
 }
 

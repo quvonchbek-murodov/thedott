@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use super::codex::is_type;
-use super::{Conversation, RunningAgent, claude, codex, entries, inside, part, text};
+use super::{Conversation, RunningAgent, claude, codex, context, entries, inside, part, text};
 use crate::services::{app_paths, timestamp};
 
 /// Lets Claude Code read a folder with a mod of ours for as long as it runs, without any change to its settings.
@@ -19,7 +19,7 @@ const CLAUDE_MOD: &str = include_str!("../../../shell/claude-limits/limits.js");
 const CLAUDE_BARRIERS: [&str; 4] =
     ["disableSideloadFlags", "allowManagedModsOnly", "allowManagedHooksOnly", "policyHelper"];
 /// Far more than Claude Code and the mod write.
-const LONGEST_FILE: u64 = 64 * 1024;
+pub(super) const LONGEST_FILE: u64 = 64 * 1024;
 
 /// How many days with conversations of Codex are searched, and how many of the files that were changed last.
 const CODEX_DAYS: usize = 30;
@@ -123,10 +123,11 @@ pub(in crate::services) fn prepare_claude() -> Option<PathBuf> {
         return None;
     }
     let file = serde_json::to_string(&claude_file()).ok()?;
+    let chats = serde_json::to_string(&context::prepare_claude_chats()?).ok()?;
     let files = [
         (".claude-plugin/plugin.json", CLAUDE_MANIFEST.into()),
         ("hooks/hooks.json", CLAUDE_HOOKS.into()),
-        ("hooks/limits.js", CLAUDE_MOD.replace("{{file}}", &file)),
+        ("hooks/limits.js", CLAUDE_MOD.replace("{{file}}", &file).replace("{{chats}}", &chats)),
     ];
     for (name, contents) in files {
         let path = folder.join(name);

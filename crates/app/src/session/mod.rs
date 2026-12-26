@@ -33,6 +33,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::file_item::file_name;
 use thedott_core::models::{Bookmark, HostColor, SshHost};
+use thedott_core::services::agent_sessions::context::ContextSize;
 use thedott_core::services::agent_sessions::limits::Limit;
 use thedott_core::services::file_comparison::Computer;
 use thedott_core::services::git_branch::Checkout;
@@ -182,7 +183,7 @@ pub struct Session {
     queue: Queue,
     attempt: Option<Attempt>,
     /// The process number of an agent, and how many tokens its conversation takes up.
-    context_size: Option<(i32, u64)>,
+    context_size: Option<(i32, ContextSize)>,
     /// How much of the plan is used, by the same process.
     limits: Option<(i32, Vec<Limit>)>,
     /// The command that goes on with its conversation, by the same process. Finding it can take a while.

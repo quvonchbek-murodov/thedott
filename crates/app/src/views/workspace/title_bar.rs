@@ -6,9 +6,10 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::HostColor;
+use thedott_core::services::agent_sessions::context::ContextSize;
 use thedott_core::services::agent_sessions::limits::Limit;
 use thedott_core::services::aws_sign_in::{SignIn, SignInEnd, SignInWarning};
-use thedott_core::services::timestamp;
+use thedott_core::services::{ProgramState, timestamp};
 
 use super::Workspace;
 use crate::actions::{
@@ -117,6 +118,25 @@ fn plan_limit(limits: &[Limit], cx: &App) -> Option<impl IntoElement + use<>> {
     Some(label)
 }
 
+/// Shows how much of the context is used, and until when the agent’s next turn is quick once that ends soon.
+fn context_label(size: &ContextSize, is_working: bool, cx: &App) -> impl IntoElement + use<> {
+    let color = size.percent().and_then(|percent| theme::limit_color(percent, cx));
+    // Each step of the agent makes the cache last longer.
+    let ending_cache = size.ending_cache().filter(|_| !is_working).map(|end| format!(", cached until {end}"));
+    let share = size.percent().map_or_else(String::new, |percent| format!(", {percent}% of what fits in"));
+    let mut hint = format!("Size of the conversation in the agent’s context{share}");
+    if let Some(cache) = size.cache_hint().filter(|_| !is_working) {
+        hint = format!("{hint}\n{cache}");
+    }
+    div()
+        .id("context-size")
+        .flex_none()
+        .text_size(theme::SMALL_TEXT)
+        .text_color(color.unwrap_or(cx.theme().muted_foreground))
+        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+        .child(format!("{}{}", size.label(), ending_cache.unwrap_or_default()))
+}
+
 impl Workspace {
     pub(super) fn title_bar(
         &self,
@@ -128,6 +148,7 @@ impl Workspace {
         let aws_profile = aws_profile(session, cx);
         let session = session.read(cx);
         let (context_size, queued) = (session.context_size(cx), session.queued().len());
+        let is_working = session.program_status(cx).is_some_and(|status| status.state == ProgramState::Working);
         let plan_limit = plan_limit(&session.limits(cx), cx);
         let (title, subtitle, is_on_this_mac) = (session.label(cx), session.subtitle(), session.is_on_this_mac());
         // The home folder has no longer path to show.
@@ -267,17 +288,7 @@ impl Workspace {
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(QueueMessage), cx))
                             .child(format!("{queued} next"))
                     }))
-                    .children(context_size.map(|tokens| {
-                        div()
-                            .id("context-size")
-                            .flex_none()
-                            .text_size(theme::SMALL_TEXT)
-                            .text_color(muted)
-                            .tooltip(|window, cx| {
-                                Tooltip::new("Size of the conversation in the agent’s context").build(window, cx)
-                            })
-                            .child(format!("{}k tokens", tokens.div_ceil(1000)))
-                    }))
+                    .children(context_size.map(|size| context_label(&size, is_working, cx)))
                     .children(plan_limit),
             )
             .child(

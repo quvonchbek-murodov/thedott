@@ -18,6 +18,7 @@ pub enum FindEvent {
 /// Looks for text in the terminal's output, newest first.
 pub struct FindBar {
     input: Entity<InputState>,
+    is_missing: bool,
 }
 
 impl EventEmitter<FindEvent> for FindBar {}
@@ -33,7 +34,7 @@ impl FindBar {
             _ => {}
         })
         .detach();
-        Self { input }
+        Self { input, is_missing: false }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -41,6 +42,12 @@ impl FindBar {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
+    }
+
+    /// Says whether the text isn’t in the output.
+    pub fn show_missing(&mut self, is_missing: bool, cx: &mut Context<Self>) {
+        self.is_missing = is_missing;
+        cx.notify();
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -76,6 +83,10 @@ impl Render for FindBar {
                 }
             }))
             .child(Input::new(&self.input).small().appearance(false))
+            .when(self.is_missing, |bar| {
+                let color = cx.theme().muted_foreground;
+                bar.child(div().flex_none().px_1().text_size(theme::SMALL_TEXT).text_color(color).child("Not found"))
+            })
             .child(
                 icon_button("find-previous", IconName::ChevronUp, "Previous")
                     .on_click(cx.listener(|this, _, _, cx| this.find(Direction::Left, cx))),

@@ -28,9 +28,9 @@ impl TerminalView {
         match event {
             FindEvent::Start(text) => {
                 self.clear_selection();
-                self.find(text, Direction::Left, cx);
+                self.look_for(text, Direction::Left, cx);
             }
-            FindEvent::Continue(text, direction) => self.find(text, *direction, cx),
+            FindEvent::Continue(text, direction) => self.look_for(text, *direction, cx),
             FindEvent::Close => {
                 self.find_bar = None;
                 window.focus(&self.focus, cx);
@@ -42,8 +42,16 @@ impl TerminalView {
     pub fn find_again(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if let Some(bar) = &self.find_bar {
             let text = bar.read(cx).text(cx);
-            self.find(&text, direction, cx);
+            self.look_for(&text, direction, cx);
         }
+    }
+
+    fn look_for(&mut self, text: &str, direction: Direction, cx: &mut Context<Self>) {
+        let is_missing = !text.is_empty() && !self.find(text, direction);
+        if let Some(bar) = &self.find_bar {
+            bar.update(cx, |bar, cx| bar.show_missing(is_missing, cx));
+        }
+        cx.notify();
     }
 
     fn clear_selection(&self) {
@@ -52,19 +60,16 @@ impl TerminalView {
         }
     }
 
-    fn find(&mut self, text: &str, direction: Direction, cx: &mut Context<Self>) {
-        let Some(emulator) = &self.emulator else { return };
+    /// Selects the next match, if there is one.
+    fn find(&mut self, text: &str, direction: Direction) -> bool {
+        let Some(emulator) = &self.emulator else { return false };
         let mut term = emulator.term.lock();
         let selected = term.selection.as_ref().and_then(|selection| selection.to_range(&term));
         term.selection = None;
-        cx.notify();
         // With a backslash, these two would stand for the edge of a word.
         let is_special = |c: char| c.is_ascii_punctuation() && !matches!(c, '<' | '>');
         let pattern: String = text.chars().flat_map(|c| [is_special(c).then_some('\\'), Some(c)]).flatten().collect();
-        if text.is_empty() {
-            return;
-        }
-        let Ok(mut search) = RegexSearch::new(&pattern) else { return };
+        let Ok(mut search) = RegexSearch::new(&pattern) else { return false };
         let bottom = GridPoint::new(term.bottommost_line(), term.last_column());
         // Continue past the last match, or start from the newest output.
         let origin = match (selected, direction) {
@@ -73,10 +78,11 @@ impl TerminalView {
             (None, _) => bottom,
         };
         let side = if direction == Direction::Left { Side::Right } else { Side::Left };
-        let Some(found) = term.search_next(&mut search, origin, direction, side, None) else { return };
+        let Some(found) = term.search_next(&mut search, origin, direction, side, None) else { return false };
         let mut selection = Selection::new(SelectionType::Simple, *found.start(), Side::Left);
         selection.update(*found.end(), Side::Right);
         term.selection = Some(selection);
         term.scroll_to_point(*found.start());
+        true
     }
 }

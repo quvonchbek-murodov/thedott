@@ -6,6 +6,7 @@ use regex::Regex;
 use crate::models::file_item::file_name;
 use crate::services::plain_text::one_line;
 use crate::services::review_hints::pattern;
+use crate::services::shell_integration::quoted;
 use crate::services::{cluster_commands, timestamp};
 
 const LONGEST_NAME: usize = 100;
@@ -34,6 +35,17 @@ static UPSTREAM: LazyLock<Regex> =
 static BROKEN_SERVICE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^Job for ([\w][\w@.:-]*) failed"));
 static PACKAGE_LOCK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"Could not get lock /var/lib/\S+ It is held by process (\d+)(?: \(([\w.-]+)\))?"));
+/// Older versions of git say it in another way.
+static OTHER_WORKTREE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^fatal: '([^'\n]+)' is already (?:used by worktree|checked out) at '(/[^'\n]*)'"));
+/// Git says itself how to trust a folder.
+static OTHER_OWNER: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^\s*(git config --global --add safe\.directory (?:'/[^'\n]+'|/[\w./@+-]+))\s*$"));
+static STOPPED_DOCKER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)(?:cannot connect to the docker daemon|failed to connect to the docker API) at unix://(/[^\s;]+)")
+});
+/// It looks there if it knows no cluster at all.
+const NO_CLUSTER: &str = "The connection to the server localhost:8080 was refused";
 
 /// What helps after a command has failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +76,11 @@ pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
         .or_else(|| pending(command, output))
         .or_else(|| port(command, output, is_server))
         .or_else(|| upstream(command, output))
+        .or_else(|| other_worktree(command, output))
+        .or_else(|| other_owner(command, output))
         .or_else(|| docker_rights(command, output))
+        .or_else(|| stopped_docker(command, output, is_server))
+        .or_else(|| no_cluster(command, output))
         .or_else(|| broken_service(command, output))
         .or_else(|| package_lock(command, output))
         .or_else(|| full_disk(command, output, is_server))
@@ -108,6 +124,48 @@ fn docker_rights(command: &str, output: &str) -> Option<Help> {
     }
     let text = "Your user may not use Docker here. Only root and the members of the group docker may.";
     Some(Help { text: text.into(), label: "Use sudo", command: format!("sudo {command}") })
+}
+
+/// Git lets only one folder have a branch, and agents often have one of their own.
+fn other_worktree(command: &str, output: &str) -> Option<Help> {
+    let found = OTHER_WORKTREE.captures(output).filter(|_| !RUNS_ELSEWHERE.is_match(command))?;
+    let (branch, folder) = (one_line(&found[1], LONGEST_NAME), &found[2]);
+    let text = format!("The branch {branch} is open in another worktree, and can only be in one.");
+    Some(Help { text, label: "Go there", command: format!("cd {}", quoted(folder)) })
+}
+
+fn other_owner(command: &str, output: &str) -> Option<Help> {
+    if !output.contains("detected dubious ownership in repository") || RUNS_ELSEWHERE.is_match(command) {
+        return None;
+    }
+    let trust = &OTHER_OWNER.captures(output)?[1];
+    // The settings of root are others.
+    let start = if command.trim().starts_with("sudo ") { "sudo " } else { "" };
+    let text = "This repository belongs to another user, whose settings could run programs as you. Trust it only if you \
+                know who made it.";
+    Some(Help { text: text.into(), label: "Trust it", command: format!("{start}{trust}") })
+}
+
+/// The socket tells which program should have been there.
+fn stopped_docker(command: &str, output: &str, is_server: bool) -> Option<Help> {
+    let socket = &STOPPED_DOCKER.captures(output).filter(|_| !RUNS_ELSEWHERE.is_match(command))?[1];
+    let command = match is_server {
+        true if socket.starts_with("/run/user/") => "systemctl --user start docker",
+        true => "sudo systemctl start docker",
+        false if socket.contains("/.orbstack/") => "open -a OrbStack",
+        false if socket.contains("/.colima/default/") => "colima start",
+        false if socket.contains("/.docker/run/") => "open -a Docker",
+        false => return None,
+    };
+    Some(Help { text: "Docker isn’t running.".into(), label: "Start it", command: command.into() })
+}
+
+fn no_cluster(command: &str, output: &str) -> Option<Help> {
+    if !output.contains(NO_CLUSTER) || RUNS_ELSEWHERE.is_match(command) && !command.trim().starts_with("kubectl ") {
+        return None;
+    }
+    let text = "No cluster is chosen, so kubectl looked for one on this computer.";
+    Some(Help { text: text.into(), label: "Show clusters", command: "kubectl config get-contexts".into() })
 }
 
 /// Systemd only says where the reason can be read.

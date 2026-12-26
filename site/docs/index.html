@@ -281,6 +281,7 @@
 <p>Save a plan with <code>terraform plan -out=tfplan</code>, then choose <b>Terminal › Review Terraform Plan…</b>. Deletions and replacements come first, with the setting that forces a replacement. It also works with OpenTofu.</p>
 <p>Sensitive values stay hidden, and an agent only gets names, not values. <b>Apply this plan</b> puts the command at the prompt. Plans that were made in HCP Terraform can’t be read.</p>
 <p>To read a plan, Terraform starts the providers in the folder. If its <code>.terraform</code> folder is part of the git repository, the plan isn’t opened, because the programs in there could be anybody’s. Before the plan is applied, the app checks that the file is still the one you read.</p>
+<h3>When the state is locked</h3><p>If a run was killed or lost its connection, its lock can stay and stop everybody else. When Terraform or OpenTofu says so, the app shows who locked the state, when and for what. <b>Unlock</b> puts <code>terraform force-unlock</code> with the right number at the prompt, and Terraform asks once more. Ask that person first: if their run still goes on, unlocking can damage the state.</p>
 </section>
 
 <section id="aws">

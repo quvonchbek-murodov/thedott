@@ -35,6 +35,7 @@ use thedott_core::models::file_item::file_name;
 use thedott_core::models::{Bookmark, HostColor, SshHost};
 use thedott_core::services::agent_sessions::context::ContextSize;
 use thedott_core::services::agent_sessions::limits::Limit;
+use thedott_core::services::command_help::Help;
 use thedott_core::services::file_comparison::Computer;
 use thedott_core::services::git_branch::Checkout;
 use thedott_core::services::login_problems::LoginProblem;
@@ -129,8 +130,8 @@ pub struct Session {
     suggested_host: Option<SshHost>,
     /// Work that was left on the server, offered at the first prompt after the login.
     offered_tmux: Option<TmuxSession>,
-    /// The command that gets into a pod whose image has no shell.
-    offered_debug: Option<String>,
+    /// What helps after the last command, which has failed.
+    offered_help: Option<Help>,
     stores: Stores,
     connection: Option<Arc<SshConnection>>,
     /// The login of another terminal, to be used instead of asking the user to log in again.
@@ -249,7 +250,7 @@ impl Session {
             was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
-            offered_debug: None,
+            offered_help: None,
             stores,
             connection: None,
             shared_connection: None,
@@ -566,13 +567,13 @@ impl Session {
         self.offered_tmux.as_ref().filter(|_| self.waiting_command.is_none() && self.is_at_prompt(cx))
     }
 
-    pub fn offered_debug(&self, cx: &App) -> Option<&str> {
-        self.offered_debug.as_deref().filter(|_| self.is_at_prompt(cx))
+    pub fn offered_help(&self, cx: &App) -> Option<&Help> {
+        self.offered_help.as_ref().filter(|_| self.is_at_prompt(cx))
     }
 
-    pub fn take_offered_debug(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub fn take_offered_help(&mut self, cx: &mut Context<Self>) -> Option<Help> {
         cx.notify();
-        self.offered_debug.take()
+        self.offered_help.take()
     }
 
     pub fn take_offered_tmux(&mut self, cx: &mut Context<Self>) -> Option<TmuxSession> {
@@ -725,7 +726,7 @@ impl Session {
         self.monitor = None;
         self.docker = None;
         self.offered_tmux = None;
-        self.offered_debug = None;
+        self.offered_help = None;
         self.forget_cluster();
         let (files, connection) = (self.files.take(), self.connection.take());
         self.server = None;

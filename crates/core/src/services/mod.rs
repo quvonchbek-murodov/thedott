@@ -20,6 +20,7 @@ mod cluster_objects;
 pub mod cluster_problems;
 pub mod code_changes;
 pub mod coding_agents;
+pub mod command_help;
 pub mod command_history;
 pub mod commit_history;
 pub mod config_syntax;

@@ -7,7 +7,7 @@ use thedott_core::services::cluster_commands;
 use thedott_core::services::risky_commands::Target;
 use thedott_core::services::shell_events::ShellEvent;
 use thedott_core::services::timeline::{self, DoneCommand};
-use thedott_core::services::{SshConnection, coding_agents, lent_server, ssh_command_parser};
+use thedott_core::services::{SshConnection, coding_agents, command_help, lent_server, ssh_command_parser};
 
 use super::kubernetes::protected_risk;
 use super::{Session, SessionEvent, SessionKind};
@@ -41,9 +41,9 @@ impl Session {
                 self.look_again(window, cx);
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
-                self.offered_debug = finished.exit_status.filter(|status| *status != 0).and_then(|_| {
-                    let output = self.terminal.read(cx).last_output().filter(|_| finished.command.contains("exec"))?;
-                    cluster_commands::debug_instead(&finished.command, &output)
+                self.offered_help = finished.exit_status.filter(|status| *status != 0).and_then(|_| {
+                    let output = self.terminal.read(cx).last_output()?;
+                    command_help::help(&finished.command, &output)
                 });
                 self.docker_command_finished(&finished.command, cx);
                 if finished.command.contains("systemctl")
@@ -144,7 +144,7 @@ impl Session {
                 self.dismiss_login_problem(cx);
                 self.waiting_command = None;
                 self.offered_tmux = None;
-                self.offered_debug = None;
+                self.offered_help = None;
                 // Agents that don’t report their status are followed from here.
                 if coding_agents::agent_in(command).is_some() {
                     self.begin_turn(cx);

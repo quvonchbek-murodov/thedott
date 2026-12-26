@@ -6,6 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::models::file_item::file_name;
 use thedott_core::models::{HostColor, SshHost};
 use thedott_core::services::login_problems::{Fix, LoginProblem};
 use thedott_core::services::{app_paths, risky_commands};
@@ -164,6 +165,25 @@ impl Workspace {
                                 });
                             }),
                     ),
+            );
+        }
+        if let Some(waiting) = session.draft_for_elsewhere() {
+            let text = waiting.draft.as_ref().map(|draft| draft.text.clone()).unwrap_or_default();
+            let place = waiting.server.as_deref().unwrap_or("a server");
+            let note = format!(
+                "“{}” on {place} has changes that aren’t saved. It opens once this terminal is connected there.",
+                file_name(&waiting.path)
+            );
+            let ignored = entity.clone();
+            return Some(
+                notice(IconName::FileText, note)
+                    .child(Button::new("ignore-draft").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                        ignored.update(cx, |session, cx| session.pass_draft(cx));
+                    }))
+                    .child(Button::new("copy-draft").small().primary().label("Copy text").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                        entity.update(cx, |session, cx| session.pass_draft(cx));
+                    })),
             );
         }
         let suggestion = suggestion?;

@@ -150,7 +150,13 @@ impl Workspace {
                 background.spawn(async move { worktrees::remove(connection.as_deref(), &path, has_changes) }).await;
             let is_removed = removed.is_ok();
             let _ = this.update_in(cx, |this, window, cx| match removed {
-                Ok(()) => sessions.iter().for_each(|session| this.remove(session, window, cx)),
+                Ok(()) => {
+                    // Something may have been typed since the questions.
+                    let is_done = |session: &&Entity<Session>, cx: &App| !session.read(cx).has_undecided_files(cx);
+                    let done: Vec<_> = sessions.iter().filter(|session| is_done(session, cx)).collect();
+                    done.into_iter().for_each(|session| this.remove(session, window, cx));
+                    this.stay_open(cx);
+                }
                 Err(error) => {
                     this.stay_open(cx);
                     prompt::show_error(NOT_DELETED, &error.to_string(), window, cx);

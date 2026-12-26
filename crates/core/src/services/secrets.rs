@@ -120,7 +120,7 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
 /// Whether a file or its text is of a kind that often holds passwords. This is right too often rather than too seldom.
 pub fn is_likely_in(path: &str, text: &str) -> bool {
     static PLACES: LazyLock<Regex> = LazyLock::new(|| {
-        let names = r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.env|\.netrc|\.pgpass|\.npmrc|\.pypirc|id_[a-z0-9]+|\.kube/config|kubeconfig)$";
+        let names = r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.env|\.netrc|\.pgpass|\.npmrc|\.pypirc|id_[a-z0-9]+|\.kube/config|kubeconfig|\.docker/config\.json|g?shadow-?|wp-config[^/]*|wpa_supplicant[^/]*)$";
         Regex::new(&format!(
             r"{names}|(?i)(?:secret|credential|password|vault)[^/]*$|\.(?:pem|key|p12|tfvars|htpasswd)$"
         ))
@@ -128,10 +128,12 @@ pub fn is_likely_in(path: &str, text: &str) -> bool {
     });
     // Code is full of these names, but settings only have them with a value.
     static SETTINGS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:\.(?:ya?ml|json|toml|ini|conf|cnf|cfg|properties|txt)|/[^/.]+)$").expect("a valid pattern")
+        Regex::new(r"(?i)(?:\.(?:ya?ml|json|toml|ini|conf|cnf|cfg|properties|txt|service|sh|php|env[^/]*)|/\.?[^/.]+)$")
+            .expect("a valid pattern")
     });
     static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r#"(?i){NAMES}[\w-]*["']?\s*(?:=|:|\s)\s*["']?[^\s"'{{\[]"#)).expect("a valid pattern")
+        Regex::new(&format!(r#"(?i)(?:{NAMES}|\b(?:auth|psk)\b)[\w-]*["']?\s*(?:=|:|,|\s)\s*["']?[^\s"'{{\[]"#))
+            .expect("a valid pattern")
     });
     PLACES.is_match(path) || !find(text).is_empty() || SETTINGS.is_match(path) && VALUE.is_match(text)
 }

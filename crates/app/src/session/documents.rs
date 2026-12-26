@@ -123,7 +123,9 @@ impl Session {
     fn request_saved(&mut self, documents: Vec<SavedDocument>) {
         for document in documents {
             let (files, server): (Arc<dyn FileService>, _) = if document.is_on_server {
-                let is_there = self.server.is_some() && (document.server.is_none() || document.server == self.server);
+                // Older versions didn’t say which server it was. In a terminal of a host, it can only be that one.
+                let is_same = document.server == self.server || document.server.is_none() && self.host().is_some();
+                let is_there = self.server.is_some() && is_same;
                 match &self.files {
                     Some(files) if is_there => (files.clone(), self.server.clone()),
                     // The same path on another computer is another file. This one waits until the user is there again.
@@ -185,9 +187,12 @@ impl Session {
                 };
                 let shown = this.update_in(cx, |this, window, cx| {
                     if request.is_restored {
-                        let is_on_server = request.server.is_some();
-                        let is_this =
-                            |other: &SavedDocument| other.path == request.path && other.is_on_server == is_on_server;
+                        let is_this = |other: &SavedDocument| {
+                            let is_same_server = other.server.is_none() || other.server == request.server;
+                            other.path == request.path
+                                && other.is_on_server == request.server.is_some()
+                                && is_same_server
+                        };
                         this.unopened.retain(|other| !is_this(other));
                     }
                     let title = format!("“{}” couldn’t be opened", file_name(&request.path));

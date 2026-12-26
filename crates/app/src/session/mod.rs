@@ -121,6 +121,8 @@ pub struct Session {
     active_document: Option<Entity<Document>>,
     /// Files from last time that aren’t open again yet, with text that may be nowhere else.
     unopened: Vec<SavedDocument>,
+    /// How many of those with such text the user has been told of.
+    known_drafts: usize,
     /// Whether the user last typed in the editor and not in the shell.
     was_in_editor: bool,
     /// A host the user connected to by typing `ssh`, offered for saving.
@@ -241,6 +243,7 @@ impl Session {
             documents: Vec::new(),
             active_document: None,
             unopened: Vec::new(),
+            known_drafts: 0,
             was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
@@ -590,6 +593,20 @@ impl Session {
     fn unopened_draft(&self) -> Option<&SavedDocument> {
         let restoring = self.restoring.iter().flat_map(|saved| &saved.documents);
         restoring.chain(&self.unopened).find(|document| document.draft.is_some())
+    }
+
+    /// Such a file that needs another server than the one this terminal is on, if the user doesn’t know of it yet.
+    pub fn draft_for_elsewhere(&self) -> Option<&SavedDocument> {
+        let is_reachable = |document: &SavedDocument| {
+            !document.is_on_server || document.server == self.server && self.server.is_some()
+        };
+        let mut waiting = self.unopened.iter().filter(|document| document.draft.is_some() && !is_reachable(document));
+        waiting.nth(self.known_drafts).filter(|_| self.connecting.is_none() || self.server.is_some())
+    }
+
+    pub fn pass_draft(&mut self, cx: &mut Context<Self>) {
+        self.known_drafts += 1;
+        cx.notify();
     }
 
     /// The command that would end with this terminal.

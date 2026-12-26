@@ -86,7 +86,8 @@ impl Session {
                 }
                 self.ended(*status, window, cx);
                 // A closed local shell has nothing left to show; a server tab stays so the user can reconnect.
-                if matches!(self.kind, SessionKind::Local) && self.documents.is_empty() {
+                let has_text = !self.documents.is_empty() || self.unopened_draft().is_some();
+                if matches!(self.kind, SessionKind::Local) && !has_text {
                     cx.emit(SessionEvent::Finished);
                 }
             }
@@ -116,6 +117,11 @@ impl Session {
                     self.disconnect(cx);
                     self.files_error = None;
                     self.show_local_files(cx);
+                    // If the login never came about, the files of this Mac still wait for it.
+                    match self.restoring.take() {
+                        Some(saved) => self.reopen(saved, window, cx),
+                        None => self.open_unopened(window, cx),
+                    }
                 }
                 self.waiting_command = None;
                 if is_server == self.connection.is_some() {

@@ -10,6 +10,7 @@ mod title_bar;
 mod used_space;
 mod worktrees;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -462,9 +463,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        let sessions = self.sessions.clone();
+        let mut asking: VecDeque<_> = self.sessions.iter().cloned().collect();
+        let mut asks_about_commands = asks_about_commands;
         cx.spawn_in(window, async move |this, cx| {
-            for session in sessions {
+            while let Some(session) = asking.pop_front() {
                 let confirming = this.update_in(cx, |this, window, cx| {
                     let state = session.read(cx);
                     if !(asks_about_commands && state.needs_confirmation(cx) || state.has_unfinished_files(cx)) {
@@ -481,6 +483,15 @@ impl Workspace {
                     // Fails only if the window has closed.
                     let _ = this.update(cx, |this, cx| this.stay_open(cx));
                     return false;
+                }
+                if asking.is_empty() {
+                    // The user can go on typing in one terminal while a file of another one is saved.
+                    asks_about_commands = false;
+                    let is_undecided = |session: &&Entity<Session>, cx: &App| session.read(cx).has_undecided_files(cx);
+                    let undecided = this.update(cx, |this, cx| {
+                        this.sessions.iter().filter(|session| is_undecided(session, cx)).cloned().collect()
+                    });
+                    asking = undecided.unwrap_or_default();
                 }
             }
             true

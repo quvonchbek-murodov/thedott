@@ -17,13 +17,14 @@ export COMPOSE_PROFILES COMPOSE_EXPERIMENTAL_GIT_REMOTE COMPOSE_EXPERIMENTAL_OCI
 compare() {
   name=$1 folder=$2; shift 2
   settings=$("$tool" compose "$@" config 2>/dev/null) || return 0
-  # A variable that isn’t in the files with variables could have had any value in the user’s shell.
+  # A variable that isn’t in the files with variables could have had any value in the user’s shell. The others could too,
+  # but rarely have.
   if raw=$("$tool" compose "$@" config --no-interpolate 2>/dev/null); then
     printf '%s\n' "$raw" | awk '/^[^ ]/ { inside = /^services:/ } inside && /^  [^ ].*:$/ { service = $1; sub(/:$/, "", service) }
       inside { gsub(/\$\$/, ""); while (match($0, /\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
         name = substr($0, RSTART, RLENGTH); gsub(/[${]/, "", name); print service, name; $0 = substr($0, RSTART + RLENGTH) } }' |
       sort -u | while read -r service variable; do
-        variables | grep -q "^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$variable[[:space:]]*=" || echo "? $service"
+        variables | grep -q "^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$variable[[:space:]]*=" && echo "~ $service" || echo "? $service"
       done
   else echo '?'; fi
   printf '%s\n' "$settings" | awk '{ place = match($0, /[^ ]/) } /^  [^ ].*:$/ { service = $1; sub(/:$/, "", service) }
@@ -47,6 +48,8 @@ pub struct Service {
 pub struct Comparison {
     /// The file has other settings for them now.
     pub(super) changed: HashSet<String>,
+    /// The same, unless a variable had another value in the shell that started them.
+    pub(super) perhaps_changed: HashSet<String>,
     /// Their service isn’t in the file any more.
     pub(super) left_over: HashSet<String>,
 }
@@ -79,8 +82,11 @@ impl Comparison {
         let version = short_version(version);
         let mut numbers = version.split('.').map(|number| number.parse().unwrap_or(0));
         let lists_all = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= KNOWS_ALL_PROFILES;
-        let services: HashMap<_, _> =
-            output.lines().filter_map(|line| line.split_once(' ')).filter(|(name, _)| *name != "?").collect();
+        let services: HashMap<_, _> = output
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(name, _)| !["?", "~"].contains(name))
+            .collect();
         if services.is_empty() {
             return;
         }
@@ -100,7 +106,9 @@ impl Comparison {
                         && short_version(&service.version) == version
                         && **settings != service.settings =>
                 {
-                    self.changed.insert(container.id.clone());
+                    let has_variable = output.lines().any(|line| line.strip_prefix("~ ") == Some(&service.name));
+                    let changed = if has_variable { &mut self.perhaps_changed } else { &mut self.changed };
+                    changed.insert(container.id.clone());
                 }
                 _ => {}
             }

@@ -20,6 +20,14 @@ static PORT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?i)(?:(?:\d+\.){3}\d+|\]|\*|::|\blocalhost|\s):(\d{2,5})\b|\bport (\d{2,5})\b|', (\d{2,5})\)")
 });
 
+/// The port is one of another computer or a container.
+static RUNS_ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x) \b(ssh|mosh|kubectl|vagrant|multipass|ansible|ansible-playbook)\b | \bDOCKER_(HOST|CONTEXT)=
+        | \b(docker|podman)\b.*\s(exec|logs|attach|-H|--host|--context)\b",
+    )
+});
+
 /// What helps after a command has failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Help {
@@ -33,7 +41,7 @@ pub struct Help {
 pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
     let other_shell = || {
         let shell = cluster_commands::missing_shell(command, output).filter(|shell| *shell != "sh")?;
-        let (start, _) = command.trim().split_once(" -- ")?;
+        let (start, _) = command.trim().split_once(" -- ").filter(|(start, _)| is_simple(start))?;
         let text = format!("This image has no {shell}, but it may have sh.");
         Some(Help { text, label: "Use sh", command: format!("{start} -- sh") })
     };
@@ -47,18 +55,24 @@ pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
         .or_else(debug)
         .or_else(|| unlock(command, output))
         .or_else(|| pending(command, output))
-        .or_else(|| port(output, is_server))
+        .or_else(|| port(command, output, is_server))
 }
 
 /// Shows what has a port that the command wanted for itself.
-fn port(output: &str, is_server: bool) -> Option<Help> {
+fn port(command: &str, output: &str, is_server: bool) -> Option<Help> {
+    if RUNS_ELSEWHERE.is_match(command) {
+        return None;
+    }
     let mut lines = output.lines().rev().take(LAST_LINES);
     // Some just take the next one.
-    let line = lines.find(|line| TAKEN_PORT.is_match(line) && !line.to_lowercase().contains("trying"))?;
+    let goes_on = |line: &str| ["trying", "using", "instead"].iter().any(|word| line.to_lowercase().contains(word));
+    let line = lines.find(|line| TAKEN_PORT.is_match(line) && !goes_on(line))?;
     let port: u16 = PORT.captures(line)?.iter().skip(1).flatten().next()?.as_str().parse().ok()?;
-    let command = match is_server {
-        true => format!("sudo ss -ltnp 'sport = :{port}'"),
-        false => format!("lsof -nP -iTCP:{port} -sTCP:LISTEN"),
+    let command = match (is_server, line.to_lowercase().contains("udp")) {
+        (true, false) => format!("sudo ss -ltnp 'sport = :{port}'"),
+        (true, true) => format!("sudo ss -lunp 'sport = :{port}'"),
+        (false, false) => format!("lsof -nP -iTCP:{port} -sTCP:LISTEN"),
+        (false, true) => format!("lsof -nP -iUDP:{port}"),
     };
     Some(Help { text: format!("Another program already listens on port {port}."), label: "Show it", command })
 }
@@ -68,16 +82,24 @@ fn pending(command: &str, output: &str) -> Option<Help> {
     if !output.contains("another operation (install/upgrade/rollback) is in progress") {
         return None;
     }
-    let mut words = command.split_whitespace().skip_while(|word| file_name(word) != "helm");
-    let mut list = format!("{} list --pending --all-namespaces", words.next()?);
+    let (start, options) = split_at_tool(command, &["helm"])?;
+    let options = options.replace("2>&1", "");
+    // Options after these would be those of another command.
+    if options.contains([';', '&', '\n']) {
+        return None;
+    }
+    let mut list = format!("{start} list --pending --all-namespaces");
+    let mut words = options.split_whitespace();
     while let Some(word) = words.next() {
         let value = match word {
             "--kube-context" | "--kubeconfig" => words.next()?,
             _ if word.starts_with("--kube-context=") || word.starts_with("--kubeconfig=") => "",
+            // The cluster is told in another way, perhaps with a password.
+            _ if word.starts_with("--kube-") => return None,
             _ => continue,
         };
         // It would be another cluster without what the shell makes of it.
-        if [word, value].iter().any(|word| word.contains(['`', '$', '\'', '"', '\\', ';', '|', '&'])) {
+        if [word, value].iter().any(|word| word.contains(['`', '$', '\'', '"', '\\', '|'])) {
             return None;
         }
         list = format!("{list} {word} {value}").trim_end().into();
@@ -120,27 +142,41 @@ fn unlock(command: &str, output: &str) -> Option<Help> {
              state can be damaged."
         ),
         label: "Unlock",
-        command: format!("{} force-unlock {}", start(command)?, id),
+        command: format!("{} force-unlock {}", terraform(command)?, id),
     })
 }
 
 /// The part of a command that says which Terraform works where.
-fn start(command: &str) -> Option<&str> {
-    let mut end = None;
+fn terraform(command: &str) -> Option<String> {
+    let (start, options) = split_at_tool(command, &["terraform", "tofu", "terragrunt"])?;
+    let folder = options.split_whitespace().next().filter(|word| word.starts_with("-chdir="));
+    let start = folder.map_or_else(|| start.into(), |folder| format!("{start} {folder}"));
+    is_simple(&start).then_some(start)
+}
+
+/// A command up to the name of the tool that it runs, and the rest. What comes before the name can matter, such as a
+/// variable, but nothing that would be done again.
+fn split_at_tool<'a>(command: &'a str, tools: &[&str]) -> Option<(&'a str, &'a str)> {
+    let command = command.trim();
+    let mut before = None;
     for word in command.split_whitespace() {
-        // Each word is a part of the command itself.
-        let after = word.as_ptr() as usize - command.as_ptr() as usize + word.len();
-        let is_tool = matches!(file_name(word), "terraform" | "tofu" | "terragrunt");
-        if end.is_none() && is_tool || end.is_some() && word.starts_with("-chdir=") {
-            end = Some(after);
-        } else if end.is_some() {
-            break;
+        // A folder can have the same name.
+        let is_run = before.is_none_or(|before: &str| {
+            ["sudo", "time", "env", "--"].contains(&before) || before.contains('=') && !before.starts_with('-')
+        });
+        if is_run && tools.contains(&file_name(word)) {
+            // Each word is a part of the command itself.
+            let after = word.as_ptr() as usize - command.as_ptr() as usize + word.len();
+            return Some(command.split_at(after)).filter(|(start, _)| is_simple(start));
         }
+        before = Some(word);
     }
-    // What was done before it isn’t to be done again.
-    let start = command[..end?].trim_start();
-    let is_simple = !start.contains(['|', ';', '&', '`', '$', '\n', '(']);
+    None
+}
+
+/// Whether the start of a command does nothing by itself.
+fn is_simple(start: &str) -> bool {
     // The end of a folder with a space in its name would be missing.
     let is_whole = start.matches(['\'', '"']).count().is_multiple_of(2);
-    (is_simple && is_whole).then_some(start)
+    is_whole && !start.contains(['|', ';', '&', '`', '$', '\n', '('])
 }

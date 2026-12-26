@@ -47,7 +47,7 @@ pub fn findings(found: &Containers, comparison: &Comparison, is_server: bool) ->
         }
         if let Some(image) = newer_image(container, found).filter(|_| is_running) {
             let command = container.project.as_ref().filter(|project| project.has_files());
-            let command = command.map(|project| ("Start anew", start_anew(project, &[container])));
+            let command = command.map(|project| ("Start anew", start_anew(&found.tool, project, &[container])));
             add(false, format!("{name} still runs an older {image} than the one that is here."), command);
         }
     }
@@ -56,7 +56,17 @@ pub fn findings(found: &Containers, comparison: &Comparison, is_server: bool) ->
         let changed: Vec<_> = own().filter(|container| comparison.changed.contains(&container.id)).collect();
         if !changed.is_empty() {
             let text = format!("The Compose file has other settings now than {} runs with.", names(&changed));
-            add(false, text, Some(("Start anew", start_anew(project, &changed))));
+            add(false, text, Some(("Start anew", start_anew(&found.tool, project, &changed))));
+        }
+        let changed: Vec<_> = own().filter(|container| comparison.perhaps_changed.contains(&container.id)).collect();
+        if !changed.is_empty() {
+            // Starting them anew could bring back an old version.
+            let text = format!(
+                "The Compose file or its variables have other settings now than {} runs with, unless a variable was set \
+                 only for that start.",
+                names(&changed)
+            );
+            add(false, text, None);
         }
         let left: Vec<_> = own().filter(|container| comparison.left_over.contains(&container.id)).collect();
         if !left.is_empty() {
@@ -95,12 +105,12 @@ fn newer_image<'a>(container: &'a Container, found: &Containers) -> Option<&'a s
 }
 
 /// Names the services, or others would be started too, and those that are only started on demand would be left out.
-fn start_anew(project: &Project, containers: &[&Container]) -> String {
+fn start_anew(tool: &str, project: &Project, containers: &[&Container]) -> String {
     let mut services: Vec<_> =
         containers.iter().filter_map(|container| container.service.as_ref()).map(|service| &service.name).collect();
     services.dedup();
     let names: String = services.into_iter().map(|name| format!(" {}", quoted(name))).collect();
-    project.command("docker", &format!("up -d{names}"))
+    project.command(tool, &format!("up -d{names}"))
 }
 
 fn names(containers: &[&Container]) -> String {

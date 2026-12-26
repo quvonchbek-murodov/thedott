@@ -21,6 +21,9 @@ part "system jobs"; for file in /etc/crontab /etc/cron.d/*; do
   [ -f "$file" ] && [ -r "$file" ] && { head -c 20000 -- "$file"; echo; }
 done | head -c 60000
 part "skipped jobs"
+for file in "$(command -v crond 2>/dev/null)" /usr/sbin/crond; do
+  case $(readlink -f "$file" 2>/dev/null) in *busybox*) echo busybox; break ;; esac
+done
 was_put_aside() {
   case ${1##*/} in *~|*.bak|*.old|*.orig|*.save|*.disabled|*.off|*.tmp|*.swp|*.example|*.sample|*.[0-9]*) return 0 ;;
     *.dpkg-*|*.ucf-*|*.rpm*) return 0 ;; esac
@@ -70,6 +73,8 @@ pub(super) fn jobs(own: &str, system: &str) -> Vec<CronJob> {
 
 /// Jobs that never run, or not as they are written, given what `LOOK` has printed about those that are skipped.
 pub(super) fn findings(skipped: &str, jobs: &[CronJob]) -> Vec<Finding> {
+    // The one of BusyBox takes a percent sign as it is.
+    let is_busybox = skipped.lines().any(|line| line == "busybox");
     let skipped = skipped.lines().filter_map(|line| {
         let (reason, path) = line.split_once(' ')?;
         if !path.starts_with("/etc/cron.") || path.contains(plain_text::is_hidden) {
@@ -95,7 +100,7 @@ pub(super) fn findings(skipped: &str, jobs: &[CronJob]) -> Vec<Finding> {
         // That is also how a job is switched off.
         Some(Finding { text, is_urgent: reason != "executable", command: Some((label, command)) })
     });
-    let cut = jobs.iter().filter(|job| job.is_cut).map(|job| {
+    let cut = jobs.iter().filter(move |job| job.is_cut && !is_busybox).map(|job| {
         let command = plain_text::one_line(&job.command, SHOWN_COMMAND);
         let text = format!("Cron ends this command at its first %: {command}. Write \\% instead.");
         let edit = job.user.is_none().then(|| ("Edit", "crontab -e".into()));

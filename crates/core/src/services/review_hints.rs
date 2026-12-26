@@ -107,7 +107,11 @@ pub(super) fn hints(file: &ChangedFile) -> Vec<String> {
     // Rust has its tests beside the code.
     if is_test || name.ends_with(".rs") {
         let loose = |text: &str| ASSERTION.is_match(text) && LOOSE_ASSERTION.is_match(text);
-        let exact = |text: &str| ASSERTION.is_match(text) && !LOOSE_ASSERTION.is_match(text);
+        // What it asserts may only come in the next lines.
+        let is_open = |text: &str| {
+            ["expect(", "assertThat(", "assert(", "assert!("].iter().any(|end| text.trim_end().ends_with(end))
+        };
+        let exact = |text: &str| ASSERTION.is_match(text) && !LOOSE_ASSERTION.is_match(text) && !is_open(text);
         let lost = -gained(file, |_, text| exact(text));
         // Only a part of a long change is known.
         let loosened = if file.is_cut { 0 } else { lost.min(gained(file, |_, text| loose(text))).max(0) };

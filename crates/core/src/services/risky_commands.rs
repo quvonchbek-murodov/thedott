@@ -30,8 +30,9 @@ const RUNS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 /// Options of `ssh` that are followed by a value.
 const SSH_OPTIONS: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 /// Of `docker exec`, the same.
-const EXEC_OPTIONS: [&str; 9] =
-    ["-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "--detach-keys", "--index"];
+const EXEC_OPTIONS: &str = "euw";
+const LONG_EXEC_OPTIONS: [&str; 6] = ["--env", "--env-file", "--user", "--workdir", "--detach-keys", "--index"];
+const LONG_SUDO_OPTIONS: [&str; 6] = ["--user", "--group", "--host", "--prompt", "--chdir", "--chroot"];
 /// Kinds of things that `docker` manages, named before what to do with them.
 const CONTAINER_GROUPS: [&str; 14] = [
     "container",
@@ -195,8 +196,9 @@ pub(super) fn risk_of(words: &[String], depth: usize) -> Option<&'static str> {
         }
         "find" => {
             let run = arguments.iter().position(|argument| RUNS.contains(&argument.as_str()));
-            has(&["-delete"]).then_some(deletes).or_else(|| match run.map(|index| &arguments[index + 1..]) {
-                Some([program, ..]) if program == "rm" => Some(deletes),
+            let inside = run.map(|index| without_wrappers(&arguments[index + 1..]));
+            has(&["-delete"]).then_some(deletes).or_else(|| match inside {
+                Some([program, ..]) if file_name(program) == "rm" => Some(deletes),
                 Some(rest) => risk_of(rest, depth.checked_sub(1)?),
                 None => None,
             })
@@ -333,9 +335,24 @@ pub(super) fn plain_words<'a>(name: &str, arguments: &'a [String]) -> impl Itera
         "serverless" | "sls" => &["-s", "--stage", "-r", "--region", "--aws-profile", "-c", "--config", "--param"],
         "terragrunt" => &["--terragrunt-working-dir", "--working-dir"],
         "pulumi" => &["-s", "--stack", "-C", "--cwd"],
-        "docker" | "podman" | "docker-compose" => {
-            &["-c", "--context", "-H", "--host", "-f", "--file", "-p", "--project-name", "--profile", "--env-file"]
-        }
+        "docker" | "podman" | "docker-compose" => &[
+            "-c",
+            "--context",
+            "-H",
+            "--host",
+            "-f",
+            "--file",
+            "-p",
+            "--project-name",
+            "--project-directory",
+            "--profile",
+            "--env-file",
+            "--ansi",
+            "--progress",
+            "--parallel",
+            "-l",
+            "--log-level",
+        ],
         _ => &[],
     };
     let mut is_value = false;
@@ -366,22 +383,33 @@ fn container_command<'a>(name: &str, arguments: &'a [String]) -> Option<&'a [Str
     if action != "exec" {
         return None;
     }
-    let mut rest = &arguments[arguments.iter().position(|argument| argument == "exec")? + 1..];
-    while let Some((option, others)) = rest.split_first().filter(|(option, _)| option.starts_with('-')) {
-        rest = if EXEC_OPTIONS.contains(&option.as_str()) { others.get(1..)? } else { others };
+    let rest = &arguments[arguments.iter().position(|argument| argument == "exec")? + 1..];
+    without_options(rest, EXEC_OPTIONS, &LONG_EXEC_OPTIONS)?.get(1..)
+}
+
+/// Whether the word after an option is its value. Several with one dash can be put together, as in `-itu root`, and the
+/// value can be a part of the same word, as in `-uroot`.
+fn takes_next(option: &str, with_value: &str, long: &[&str]) -> bool {
+    if option.starts_with("--") {
+        return long.contains(&option);
     }
-    rest.get(1..)
+    let Some(flags) = option.strip_prefix('-') else { return false };
+    flags.find(|flag| with_value.contains(flag)).is_some_and(|place| place + 1 == flags.len())
+}
+
+/// Leaves out the options at the beginning, with their values.
+fn without_options<'a>(mut words: &'a [String], with_value: &str, long: &[&str]) -> Option<&'a [String]> {
+    while let Some((option, others)) = words.split_first().filter(|(option, _)| option.starts_with('-')) {
+        words = if takes_next(option, with_value, long) { others.get(1..)? } else { others };
+    }
+    Some(words)
 }
 
 /// What `ssh` runs on the server. It puts the words together again, and the shell there splits them once more.
 fn ssh_command(arguments: &[String]) -> Option<&[String]> {
-    let mut rest = arguments;
-    while let Some((option, others)) = rest.split_first().filter(|(option, _)| option.starts_with('-')) {
-        // The value can be a part of the same word.
-        let takes_next = option.find(|flag| SSH_OPTIONS.contains(flag)).is_some_and(|place| place + 1 == option.len());
-        rest = if takes_next { others.get(1..)? } else { others };
-    }
-    rest.get(1..).filter(|command| !command.is_empty())
+    let after_host = without_options(arguments, SSH_OPTIONS, &[])?.get(1..)?;
+    // Options can also come after the host.
+    without_options(after_host, SSH_OPTIONS, &[]).filter(|command| !command.is_empty())
 }
 
 /// Whether what a command prints goes to a disk, past its file system.
@@ -474,31 +502,15 @@ pub(super) fn without_wrappers(mut words: &[String]) -> &[String] {
         words = rest;
         while let Some((option, rest)) = words.split_first() {
             let takes_value = match name {
-                "sudo" | "doas" => matches!(
-                    option.as_str(),
-                    "-u" | "-g"
-                        | "-h"
-                        | "-p"
-                        | "-C"
-                        | "-D"
-                        | "-R"
-                        | "-T"
-                        | "--user"
-                        | "--group"
-                        | "--host"
-                        | "--prompt"
-                        | "--chdir"
-                        | "--chroot"
-                ),
-                "env" => matches!(option.as_str(), "-u" | "-C" | "-S"),
-                "nice" => option == "-n",
-                "ionice" => matches!(option.as_str(), "-c" | "-n" | "-p"),
-                "xargs" => matches!(option.as_str(), "-n" | "-P" | "-I" | "-L" | "-d" | "-a" | "-s" | "-E"),
-                "parallel" => matches!(option.as_str(), "-j" | "--jobs" | "-n" | "-N" | "-a" | "-I" | "-C" | "-S"),
-                "watch" => matches!(option.as_str(), "-n"),
-                "timeout" => matches!(option.as_str(), "-k" | "-s"),
-                "stdbuf" => matches!(option.as_str(), "-i" | "-o" | "-e"),
-                "caffeinate" => matches!(option.as_str(), "-t" | "-w"),
+                "sudo" | "doas" => takes_next(option, "ughpCDRT", &LONG_SUDO_OPTIONS),
+                "env" => takes_next(option, "uCS", &[]),
+                "nice" | "watch" => takes_next(option, "n", &[]),
+                "ionice" => takes_next(option, "cnp", &[]),
+                "xargs" => takes_next(option, "nPILdasE", &[]),
+                "parallel" => takes_next(option, "jnNaICS", &["--jobs"]),
+                "timeout" => takes_next(option, "ks", &[]),
+                "stdbuf" => takes_next(option, "ioe", &[]),
+                "caffeinate" => takes_next(option, "tw", &[]),
                 _ => false,
             };
             let is_duration = name == "timeout" && option.starts_with(|c: char| c.is_ascii_digit());

@@ -118,7 +118,11 @@ pub enum LogPlace {
         repository: String,
         run: u64,
     },
-    GitLabJob(u64),
+    GitLabJob {
+        /// Its number, or `:fullpath` for the one that is checked out.
+        project: String,
+        job: u64,
+    },
 }
 
 /// The first of a few comments on a place in the changes, with the answers.
@@ -173,7 +177,7 @@ pub fn look_up(folder: &str, is_cancelled: &AtomicBool) -> Result<Pipeline, Prob
 /// The log of a job that failed. Blocks until done.
 pub fn log(folder: &str, place: &LogPlace, is_cancelled: &AtomicBool) -> Result<Log, String> {
     let log = match place {
-        LogPlace::GitLabJob(job) => gitlab::log(folder, *job, is_cancelled),
+        LogPlace::GitLabJob { project, job } => gitlab::log(folder, project, *job, is_cancelled),
         _ => github::log(folder, place, is_cancelled),
     }?;
     if log.text.is_empty() && log.errors.is_empty() {

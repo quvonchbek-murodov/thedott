@@ -21,6 +21,8 @@ const COPY: &str = "copy-data";
 const HAS_SIZE: u32 = 0x1;
 /// Marks file attributes that include permissions.
 const HAS_PERMISSIONS: u32 = 0x4;
+/// The same for the owner and the group.
+const HAS_OWNER: u32 = 0x2;
 
 pub(crate) mod status {
     pub const OK: u32 = 0;
@@ -70,6 +72,8 @@ impl OpenFlags {
 pub(crate) struct Attributes {
     pub size: u64,
     pub permissions: u32,
+    /// The numbers of the user and the group.
+    pub owner: Option<(u32, u32)>,
     pub modified: u32,
 }
 
@@ -80,6 +84,12 @@ impl Attributes {
 
     pub fn is_file(&self) -> bool {
         self.permissions & 0o170000 == 0o100000
+    }
+
+    /// Such as a pipe or a socket, where nothing can be copied and opening may wait forever.
+    pub fn is_special(&self) -> bool {
+        // 0 means that the server left the kind out.
+        self.permissions & 0o170000 != 0 && !self.is_directory() && !self.is_file() && !self.is_symlink()
     }
 
     pub fn is_symlink(&self) -> bool {
@@ -355,6 +365,15 @@ impl SftpClient {
         })
     }
 
+    pub fn set_owner(&self, path: &str, (user, group): (u32, u32)) -> Result<()> {
+        self.command(kind::SETSTAT, |packet| {
+            packet.string(path);
+            packet.uint32(HAS_OWNER);
+            packet.uint32(user);
+            packet.uint32(group);
+        })
+    }
+
     pub fn remove_file(&self, path: &str) -> Result<()> {
         self.command(kind::REMOVE, |packet| packet.string(path))
     }
@@ -588,8 +607,8 @@ impl PacketReader {
         if flags & HAS_SIZE != 0 {
             result.size = self.uint64()?;
         }
-        if flags & 0x2 != 0 {
-            self.uint64()?;
+        if flags & HAS_OWNER != 0 {
+            result.owner = Some((self.uint32()?, self.uint32()?));
         }
         if flags & HAS_PERMISSIONS != 0 {
             result.permissions = self.uint32()?;

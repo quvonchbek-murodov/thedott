@@ -99,7 +99,13 @@ impl Upload {
                     continue;
                 }
             }
-            items.push(FileItem { path, size: info.size, is_directory: info.is_directory, is_symlink: false });
+            items.push(FileItem {
+                path,
+                size: info.size,
+                is_directory: info.is_directory,
+                is_symlink: false,
+                is_special: false,
+            });
         }
         let exists = |item: &&FileItem| files.info(&join(&directory, item.name())).is_ok();
         let conflicts = items.iter().filter(exists).map(|item| item.name().to_string()).collect();
@@ -154,7 +160,7 @@ impl Upload {
 /// What a finished download left on this Mac.
 pub struct Downloaded {
     pub path: PathBuf,
-    /// How many links were left out.
+    /// How many links and special files were left out.
     pub skipped: usize,
 }
 
@@ -178,7 +184,7 @@ pub fn download(
                 has_started = true;
                 continue;
             }
-            if item.is_symlink && files.info(&item.path).is_err() {
+            if item.is_special || item.is_symlink && files.info(&item.path).is_err() {
                 plan.skipped += 1;
                 continue;
             }

@@ -151,7 +151,8 @@ pub fn hide_in_command(command: &str) -> String {
         };
         (end > 0 && !stands_for_another(rest)).then_some(begin..begin + end)
     });
-    let command = without(&command, headers.collect());
+    // One can hold a command with another.
+    let command = without(&command, separate(headers.collect()));
     let quotes = quotes(&command);
     let begins = GIVEN.iter().flat_map(|pattern| pattern.find_iter(&command)).map(|found| found.end());
     let mut begins: Vec<usize> = begins.collect();

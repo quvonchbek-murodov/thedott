@@ -144,10 +144,15 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
         if jobs.len() == PAGE {
             pipeline.notes.push(format!("Only the last {PAGE} jobs are shown."));
         }
+        // The jobs of a fork are only known there.
+        let retry = |job: u64| match pipeline.request.as_ref().is_some_and(|request| request.is_from_fork) {
+            true => format!("glab api --method POST projects/{project}/jobs/{job}/retry"),
+            false => format!("glab ci retry {job}"),
+        };
         let failed = jobs.iter().filter(|job| job.status == "failed" && !job.allow_failure);
-        let commands: Vec<_> = failed.take(MAX_RERUNS).map(|job| format!("glab ci retry {}", job.id)).collect();
+        let commands: Vec<_> = failed.take(MAX_RERUNS).map(|job| retry(job.id)).collect();
         pipeline.rerun_command = (!commands.is_empty()).then(|| commands.join(" && "));
-        pipeline.checks = jobs.into_iter().map(check).collect();
+        pipeline.checks = jobs.into_iter().map(|job| check(job, &project)).collect();
         pipeline.checks.sort_by_key(|check| check.state);
     }
     Ok(pipeline)
@@ -188,7 +193,7 @@ fn request(found: MergeRequest) -> Request {
     }
 }
 
-fn check(job: Job) -> Check {
+fn check(job: Job, project: &str) -> Check {
     let (state, words) = match &*job.status {
         "success" => (CheckState::Passed, "Passed"),
         "failed" if job.allow_failure => (CheckState::Skipped, "Failed, which is allowed"),
@@ -208,7 +213,7 @@ fn check(job: Job) -> Check {
         state,
         detail: reason.map_or_else(|| words.into(), |reason| format!("{words}: {}", name(&reason.replace('_', " ")))),
         url: job.web_url.filter(|url| is_web(url)),
-        log: (job.status == "failed").then_some(LogPlace::GitLabJob(job.id)),
+        log: (job.status == "failed").then(|| LogPlace::GitLabJob { project: project.into(), job: job.id }),
     }
 }
 
@@ -244,8 +249,8 @@ fn add_comments(pipeline: &mut Pipeline, number: u64, place: &Place) {
     }
 }
 
-pub(crate) fn log(folder: &str, job: u64, is_cancelled: &AtomicBool) -> Result<Log, String> {
-    let script = format!("NO_COLOR=1 \"$tool\" api projects/:fullpath/jobs/{job}/trace");
+pub(crate) fn log(folder: &str, project: &str, job: u64, is_cancelled: &AtomicBool) -> Result<Log, String> {
+    let script = format!("NO_COLOR=1 \"$tool\" api projects/{project}/jobs/{job}/trace");
     // GitLab itself stops at 100 MB unless it is set up otherwise.
     let script = format!("log=$({script} | tail -c 400000); [ -n \"$log\" ] || exit 1; printf '%s\\n' \"$log\"");
     let output = question(folder, &["glab"], &script, is_cancelled).ask(is_logged_out);

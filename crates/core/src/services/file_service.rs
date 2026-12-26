@@ -99,7 +99,8 @@ pub trait FileService: Send + Sync {
     fn write(&self, path: &str, contents: &[u8]) -> Result<()>;
     /// Copies a file of any size into `output`.
     fn send(&self, path: &str, output: &mut dyn Write) -> Result<()>;
-    /// Creates a file of any size, replacing one at `path` once all of it has arrived.
+    /// Creates a file of any size, replacing one at `path` once all of it has arrived. That one’s permissions stay, and
+    /// so does a link to it.
     fn receive(&self, path: &str, contents: &mut dyn Read, permissions: u32) -> Result<()>;
     /// Fails if something already exists at `path`.
     fn create_file(&self, path: &str) -> Result<()>;
@@ -151,7 +152,9 @@ impl FileService for LocalFileService {
             // Follows links. A broken link shows as a file.
             let info = fs::metadata(&path).ok();
             let is_directory = info.as_ref().is_some_and(|info| info.is_dir());
-            items.push(FileItem { path, size: info.map_or(0, |info| info.len()), is_directory, is_symlink });
+            let is_special = info.as_ref().is_some_and(|info| !info.is_dir() && !info.is_file());
+            let size = info.map_or(0, |info| info.len());
+            items.push(FileItem { path, size, is_directory, is_symlink, is_special });
         }
         sort_for_display(&mut items);
         Ok(items)
@@ -165,6 +168,7 @@ impl FileService for LocalFileService {
             modified: modified.as_secs().try_into().unwrap_or(u32::MAX),
             nanoseconds: modified.subsec_nanos(),
             is_directory: info.is_dir(),
+            is_special: !info.is_dir() && !info.is_file(),
         })
     }
 
@@ -176,7 +180,13 @@ impl FileService for LocalFileService {
     }
 
     fn write(&self, path: &str, contents: &[u8]) -> Result<()> {
-        Ok(file_saving::save(Path::new(path), contents)?)
+        match file_saving::save(Path::new(path), contents) {
+            // It was deleted after it was opened, and what is written here may be all that is left of it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok(fs::File::create_new(path)?.write_all(contents)?)
+            }
+            result => Ok(result?),
+        }
     }
 
     fn send(&self, path: &str, output: &mut dyn Write) -> Result<()> {
@@ -185,9 +195,13 @@ impl FileService for LocalFileService {
     }
 
     fn receive(&self, path: &str, contents: &mut dyn Read, permissions: u32) -> Result<()> {
-        let temporary = unfinished(path);
+        let existing = fs::metadata(path).ok().filter(fs::Metadata::is_file);
+        let target =
+            if existing.is_some() { fs::canonicalize(path)?.to_string_lossy().into() } else { path.to_string() };
+        let temporary = unfinished(&target);
         let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(permissions).open(&temporary)?;
-        let result = io::copy(contents, &mut file).and_then(|_| fs::rename(&temporary, path));
+        let kept = existing.map_or(Ok(()), |existing| file.set_permissions(existing.permissions()));
+        let result = kept.and_then(|()| io::copy(contents, &mut file)).and_then(|_| fs::rename(&temporary, &target));
         if result.is_err() {
             // What went wrong first is the error worth reporting.
             let _ = fs::remove_file(&temporary);
@@ -314,6 +328,7 @@ impl FileService for RemoteFileService {
                     size: target.map_or(0, |target| target.size),
                     is_directory: target.is_some_and(|target| target.is_directory()),
                     is_symlink,
+                    is_special: target.is_some_and(|target| target.is_special()),
                 }
             })
             .collect();
@@ -328,6 +343,7 @@ impl FileService for RemoteFileService {
             modified: attributes.modified,
             nanoseconds: 0,
             is_directory: attributes.is_directory(),
+            is_special: attributes.is_special(),
         })
     }
 
@@ -350,12 +366,21 @@ impl FileService for RemoteFileService {
     }
 
     fn receive(&self, path: &str, contents: &mut dyn Read, permissions: u32) -> Result<()> {
-        let temporary = unfinished(path);
+        let existing = self.client.attributes(path).ok().filter(Attributes::is_file);
+        let target = if existing.is_some() { self.client.real_path(path)? } else { path.into() };
+        let temporary = unfinished(&target);
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE;
-        let result = self
-            .client
-            .write(&temporary, contents, flags, Some(permissions))
-            .and_then(|()| self.client.replace(&temporary, path));
+        // Nobody else may read it before it has the permissions of the file it replaces.
+        let sent = self.client.write(&temporary, contents, flags, Some(existing.map_or(permissions, |_| PRIVATE)));
+        let kept = sent.and_then(|()| {
+            let Some(existing) = existing else { return Ok(()) };
+            if let Some(owner) = existing.owner {
+                // Only root may give a file to somebody else.
+                let _ = self.client.set_owner(&temporary, owner);
+            }
+            self.client.set_permissions(&temporary, existing.permissions & PERMISSION_BITS)
+        });
+        let result = kept.and_then(|()| self.client.replace(&temporary, &target));
         if result.is_err() {
             // What went wrong first is the error worth reporting.
             let _ = self.client.remove_file(&temporary);

@@ -1,11 +1,15 @@
 use std::cmp::Ordering;
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileItem {
     pub path: String,
     pub size: u64,
     pub is_directory: bool,
     pub is_symlink: bool,
+    /// Such as a pipe or a socket, which has no contents to copy.
+    pub is_special: bool,
 }
 
 impl FileItem {
@@ -14,7 +18,8 @@ impl FileItem {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FileInfo {
     pub size: u64,
     /// In seconds.
@@ -22,6 +27,8 @@ pub struct FileInfo {
     /// The part below a second, which SFTP version 3 doesn’t report.
     pub nanoseconds: u32,
     pub is_directory: bool,
+    /// A pipe, a socket or a device, which has no end that reading would come to.
+    pub is_special: bool,
 }
 
 pub fn file_name(path: &str) -> &str {

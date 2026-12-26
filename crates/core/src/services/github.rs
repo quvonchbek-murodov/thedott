@@ -349,7 +349,7 @@ pub(crate) fn log(folder: &str, place: &LogPlace, is_cancelled: &AtomicBool) -> 
         LogPlace::GitHubRun { repository, run } => {
             (repository, format!("run view {run} --log-failed --repo {} {END}", quoted(repository)))
         }
-        LogPlace::GitLabJob(_) => return Err("This job isn’t on GitHub.".into()),
+        LogPlace::GitLabJob { .. } => return Err("This job isn’t on GitHub.".into()),
     };
     let host = repository.split('/').next().unwrap_or_default();
     let said = match run(folder, &script, is_cancelled) {

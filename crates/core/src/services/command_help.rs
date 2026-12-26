@@ -44,6 +44,17 @@ static OTHER_OWNER: LazyLock<Regex> =
 static STOPPED_DOCKER: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?i)(?:cannot connect to the docker daemon|failed to connect to the docker API) at unix://(/[^\s;]+)")
 });
+static AWS_SIGN_IN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"The SSO session associated with this profile has expired|Token has expired and refresh failed|Error loading SSO Token",
+    )
+});
+static AWS_PROFILE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?:\bAWS_PROFILE=|\baws\b.*\s--profile[ =])([\w.@+-]+)(?:\s|$)"));
+/// The tools of Google and Azure say themselves how to sign in.
+static CLOUD_SIGN_IN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?m)^\s*(?:\$ )?((?:gcloud auth(?: application-default)? login|az login)(?: --[a-z-]+ [\w.:/-]+)*)\s*$")
+});
 /// It looks there if it knows no cluster at all.
 const NO_CLUSTER: &str = "The connection to the server localhost:8080 was refused";
 
@@ -80,6 +91,7 @@ pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
         .or_else(|| other_owner(command, output))
         .or_else(|| docker_rights(command, output))
         .or_else(|| stopped_docker(command, output, is_server))
+        .or_else(|| sign_in(command, output, is_server))
         .or_else(|| no_cluster(command, output))
         .or_else(|| broken_service(command, output))
         .or_else(|| package_lock(command, output))
@@ -158,6 +170,24 @@ fn stopped_docker(command: &str, output: &str, is_server: bool) -> Option<Help> 
         false => return None,
     };
     Some(Help { text: "Docker isn’t running.".into(), label: "Start it", command: command.into() })
+}
+
+/// Other tools fail too if the sign-in at a cloud has expired, such as Terraform.
+fn sign_in(command: &str, output: &str, is_server: bool) -> Option<Help> {
+    if RUNS_ELSEWHERE.is_match(command) && !command.trim().starts_with("kubectl ") {
+        return None;
+    }
+    let (cloud, command) = if AWS_SIGN_IN.is_match(output) {
+        let profile =
+            AWS_PROFILE.captures(command).map(|found| format!(" --profile {}", &found[1])).unwrap_or_default();
+        // A server has no browser, and one on this Mac couldn’t report back to it.
+        let device = if is_server { " --use-device-code" } else { "" };
+        ("AWS", format!("aws sso login{profile}{device}"))
+    } else {
+        let command = CLOUD_SIGN_IN.captures(output)?[1].to_string();
+        (if command.starts_with("az") { "Azure" } else { "Google Cloud" }, command)
+    };
+    Some(Help { text: format!("Your sign-in at {cloud} has expired."), label: "Sign in", command })
 }
 
 fn no_cluster(command: &str, output: &str) -> Option<Help> {

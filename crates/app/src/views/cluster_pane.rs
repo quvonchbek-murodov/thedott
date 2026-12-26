@@ -235,7 +235,8 @@ impl ClusterPane {
         notes
     }
 
-    fn problems(&self, context: &str, problems: &[Problem], cx: &App) -> impl IntoElement + use<> {
+    fn problems(&self, context: &str, cluster: &Cluster, cx: &App) -> impl IntoElement + use<> {
+        let problems = &cluster.problems;
         let rows = problems.iter().take(MAX_PROBLEMS).enumerate().map(|(index, problem)| {
             let color = match problem.severity {
                 Severity::Broken => cx.theme().danger,
@@ -276,7 +277,17 @@ impl ClusterPane {
                 .child(div().pl_1p5().flex().flex_wrap().children(self.problem_buttons(context, index, problem)))
         });
         let note = cut_note(problems.len(), MAX_PROBLEMS, cx);
-        section("Wrong right now", note, cx).children(rows)
+        let shared = cluster.suspicious_node().map(|(node, count)| {
+            let text = format!("All {count} of these pods are on {node}, so look at the node first.");
+            row("shared-node", text.clone(), cx).child(div().flex_1().min_w_0().whitespace_normal().child(text)).child(
+                self.command_button(
+                    "Describe node",
+                    ("shared-node-describe", 0),
+                    cluster_commands::describe_node(context, node),
+                ),
+            )
+        });
+        section("Wrong right now", note, cx).children(shared).children(rows)
     }
 
     fn problem_buttons(&self, context: &str, index: usize, problem: &Problem) -> Vec<Button> {
@@ -521,7 +532,7 @@ impl ClusterPane {
             .flex()
             .flex_col()
             .gap_5()
-            .when(!cluster.problems.is_empty(), |list| list.child(self.problems(context, &cluster.problems, cx)))
+            .when(!cluster.problems.is_empty(), |list| list.child(self.problems(context, cluster, cx)))
             .when(!cluster.nodes.is_empty(), |list| list.child(self.nodes(context, &cluster.nodes, cx)))
             .when(!cluster.findings.is_empty(), |list| list.child(self.findings(context, &cluster.findings, cx)))
             .when(!cluster.warnings.is_empty(), |list| list.child(self.warnings(&cluster.warnings, cx)));

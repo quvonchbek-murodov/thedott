@@ -11,6 +11,7 @@ const RECENTLY: i64 = 60 * 60;
 /// Pods that have failed stay around until somebody deletes them.
 const FAILED_RECENTLY: i64 = 24 * 60 * 60;
 const MANY_RESTARTS: u32 = 5;
+const SENT_NODES: usize = 10;
 /// How many of its warnings go to an agent.
 const SENT_EVENTS: usize = 5;
 
@@ -36,6 +37,8 @@ pub struct Problem {
     pub pod: Option<Pod>,
     /// How many pods have it.
     pub count: usize,
+    /// Where these pods run, each once.
+    pub nodes: Vec<String>,
     /// As Kubernetes calls it, such as `CrashLoopBackOff`.
     pub reason: String,
     pub detail: String,
@@ -93,6 +96,9 @@ impl Problem {
         if self.count > 1 {
             text += &format!("\n{} pods have the same problem.", self.count);
         }
+        if !self.nodes.is_empty() {
+            text += &format!("\nOn: {}", self.nodes.iter().take(SENT_NODES).cloned().collect::<Vec<_>>().join(", "));
+        }
         if let Some(rollout) = &self.rollout {
             let minutes = now().saturating_sub(rollout.time) / 60;
             text += &format!("\nLast rollout, {minutes} minutes ago: {}", rollout.changes);
@@ -117,6 +123,7 @@ pub(super) fn problem_of(object: &PodObject, pod: Pod, now: i64) -> Option<Probl
         severity: Severity::Broken,
         namespace: pod.namespace.clone(),
         owner: pod.owner.clone(),
+        nodes: pod.node.iter().cloned().collect(),
         pod: Some(pod),
         count: 1,
         reason: String::new(),

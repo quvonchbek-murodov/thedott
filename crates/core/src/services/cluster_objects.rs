@@ -70,6 +70,8 @@ pub(super) struct PodObject {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct PodSpec {
+    #[serde(rename = "nodeName")]
+    pub node_name: Option<String>,
     pub containers: Option<Vec<ContainerSpec>>,
 }
 

@@ -20,6 +20,8 @@ use crate::services::timestamp::seconds;
 const TEXT_LENGTH: usize = 400;
 /// Older warnings say nothing about now.
 const WARNINGS_AGE: i64 = 60 * 60;
+/// What happens by chance only once in so many times is worth a word.
+const RARE: usize = 8;
 /// In percent of the memory that a container may use.
 const NEAR_LIMIT: u8 = 90;
 
@@ -47,6 +49,8 @@ pub struct Pod {
     pub name: String,
     pub namespace: String,
     pub owner: Option<Owner>,
+    /// `None` until it has a place.
+    pub node: Option<String>,
     /// `Running` for most.
     pub phase: String,
     pub ready: usize,
@@ -155,6 +159,8 @@ pub struct Cluster {
     pub notes: Vec<String>,
     /// All pods that were looked at, as `namespace/name`, with the place of their problem.
     seen: HashMap<String, Option<usize>>,
+    /// Where they run.
+    used_nodes: HashSet<String>,
     /// How much memory the containers of a pod may use, in bytes, by the same names.
     memory_limits: HashMap<String, Vec<(String, u64)>>,
     /// When each deployment last got further, by namespace and name, in seconds since 1970.
@@ -185,6 +191,17 @@ impl Cluster {
         self.seen.len()
     }
 
+    /// The node that all pods with a problem are on, and how many they are, if that is hardly by chance.
+    pub fn suspicious_node(&self) -> Option<(&str, usize)> {
+        let placed: Vec<_> = self.problems.iter().filter(|problem| !problem.nodes.is_empty()).collect();
+        let node = placed.first()?.nodes.first()?;
+        let count: usize = placed.iter().map(|problem| problem.count).sum();
+        let is_alone = placed.iter().all(|problem| problem.nodes.len() == 1 && problem.nodes[0] == *node);
+        // How often as many pods would come together on one of these nodes.
+        let chance = self.used_nodes.len().saturating_pow(count.saturating_sub(1).try_into().unwrap_or(u32::MAX));
+        (is_alone && chance >= RARE).then_some((node, count))
+    }
+
     pub(super) fn add_pods(&mut self, page: PodPage) {
         let now = now();
         self.pods_left = page.left.or(self.pods_left);
@@ -194,6 +211,7 @@ impl Cluster {
             if self.seen.contains_key(&key) {
                 continue;
             }
+            self.used_nodes.extend(pod.node.clone());
             let problem = problem_of(&object, pod.clone(), now);
             let place = problem.map(|problem| {
                 // Pods that stand alone each have their own problem.
@@ -204,7 +222,13 @@ impl Cluster {
                 };
                 match self.problems.iter().position(is_same) {
                     Some(index) => {
-                        self.problems[index].count += 1;
+                        let known = &mut self.problems[index];
+                        known.count += 1;
+                        for node in problem.nodes {
+                            if !known.nodes.contains(&node) {
+                                known.nodes.push(node);
+                            }
+                        }
                         index
                     }
                     None => {
@@ -367,6 +391,7 @@ impl Cluster {
                 owner: Some(owner),
                 pod: None,
                 count: 0,
+                nodes: Vec::new(),
                 reason: clean(reason.as_deref().unwrap_or("Stopped")),
                 detail: clean(message.as_deref().unwrap_or_default()),
                 container: None,
@@ -483,6 +508,7 @@ fn pod(object: &PodObject) -> Option<Pod> {
         container: running.map(|container| container.name.clone()),
         has_started,
         port,
+        node: object.spec.node_name.as_deref().filter(|node| is_name(node)).map(String::from),
         usage: None,
         name,
         namespace,

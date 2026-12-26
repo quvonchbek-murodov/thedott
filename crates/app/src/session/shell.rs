@@ -41,6 +41,10 @@ impl Session {
                 self.look_again(window, cx);
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
+                self.offered_debug = finished.exit_status.filter(|status| *status != 0).and_then(|_| {
+                    let output = self.terminal.read(cx).last_output().filter(|_| finished.command.contains("exec"))?;
+                    cluster_commands::debug_instead(&finished.command, &output)
+                });
                 self.docker_command_finished(&finished.command, cx);
                 if finished.command.contains("systemctl")
                     && let Some(monitor) = &self.monitor
@@ -140,6 +144,7 @@ impl Session {
                 self.dismiss_login_problem(cx);
                 self.waiting_command = None;
                 self.offered_tmux = None;
+                self.offered_debug = None;
                 // Agents that don’t report their status are followed from here.
                 if coding_agents::agent_in(command).is_some() {
                     self.begin_turn(cx);

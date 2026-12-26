@@ -129,6 +129,8 @@ pub struct Session {
     suggested_host: Option<SshHost>,
     /// Work that was left on the server, offered at the first prompt after the login.
     offered_tmux: Option<TmuxSession>,
+    /// The command that gets into a pod whose image has no shell.
+    offered_debug: Option<String>,
     stores: Stores,
     connection: Option<Arc<SshConnection>>,
     /// The login of another terminal, to be used instead of asking the user to log in again.
@@ -247,6 +249,7 @@ impl Session {
             was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
+            offered_debug: None,
             stores,
             connection: None,
             shared_connection: None,
@@ -563,6 +566,15 @@ impl Session {
         self.offered_tmux.as_ref().filter(|_| self.waiting_command.is_none() && self.is_at_prompt(cx))
     }
 
+    pub fn offered_debug(&self, cx: &App) -> Option<&str> {
+        self.offered_debug.as_deref().filter(|_| self.is_at_prompt(cx))
+    }
+
+    pub fn take_offered_debug(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        cx.notify();
+        self.offered_debug.take()
+    }
+
     pub fn take_offered_tmux(&mut self, cx: &mut Context<Self>) -> Option<TmuxSession> {
         cx.notify();
         self.offered_tmux.take()
@@ -713,6 +725,7 @@ impl Session {
         self.monitor = None;
         self.docker = None;
         self.offered_tmux = None;
+        self.offered_debug = None;
         self.forget_cluster();
         let (files, connection) = (self.files.take(), self.connection.take());
         self.server = None;

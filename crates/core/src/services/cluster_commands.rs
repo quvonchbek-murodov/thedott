@@ -1,3 +1,4 @@
+use crate::models::file_item::file_name;
 use crate::services::cluster::Workload;
 use crate::services::risky_commands::{
     self, AimedRisk, Target, all_commands, is_chain_certain, is_rehearsal, named, plain_words, value, without_wrappers,
@@ -259,6 +260,37 @@ impl Place {
         let from = quoted(&format!("--from=cronjob/{cron_job}"));
         self.command(&format!("create job {} {from}", quoted(&format!("{name}-manual-{now}"))), "")
     }
+}
+
+/// The command that adds a container with a shell and tools to a pod, after one that failed because its image has none.
+pub fn debug_instead(command: &str, output: &str) -> Option<String> {
+    let has_no_shell = output.contains("executable file not found") || output.contains("exec failed");
+    let (command, shell) = command.trim().split_once(" -- ")?;
+    let is_shell = matches!(file_name(shell.trim()), "sh" | "bash" | "ash" | "zsh");
+    let is_simple = !command.contains(['|', ';', '&', '`', '$', '\n']);
+    if !has_no_shell || !is_shell || !is_simple {
+        return None;
+    }
+    let mut words = command.split_whitespace();
+    let mut debug = String::from(words.next().filter(|word| file_name(word) == "kubectl")?);
+    let mut is_exec = false;
+    for word in words {
+        let word = match word {
+            "exec" if !is_exec => {
+                is_exec = true;
+                "debug".into()
+            }
+            "-c" | "--container" => "--target".into(),
+            word => word.replacen("--container=", "--target=", 1),
+        };
+        // It only works for a pod, not for one of a deployment.
+        let kind = word.trim_start_matches(['\'', '"']).split_once('/').map(|(kind, _)| kind);
+        if !word.starts_with('-') && kind.is_some_and(|kind| !matches!(kind, "pod" | "pods" | "po")) {
+            return None;
+        }
+        debug = format!("{debug} {word}");
+    }
+    is_exec.then(|| format!("{debug} --image=busybox:stable --profile=general -- sh"))
 }
 
 /// Nodes belong to no namespace.

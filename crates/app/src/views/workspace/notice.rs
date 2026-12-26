@@ -144,6 +144,31 @@ impl Workspace {
                 }
             });
         }
+        if let Some(command) = session.offered_debug(cx) {
+            let text = "This image has no shell. You can add a container with tools to the pod. It stays there until \
+                        the pod is gone.";
+            let ignored = entity.clone();
+            return Some(
+                notice(IconName::Wrench, text.into())
+                    .child(Button::new("ignore-debug").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                        ignored.update(cx, |session, cx| drop(session.take_offered_debug(cx)));
+                    }))
+                    .child(
+                        Button::new("add-debug")
+                            .small()
+                            .primary()
+                            .label("Add tools")
+                            .tooltip(format!("Puts “{command}” at the prompt"))
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |session, cx| {
+                                    if let Some(command) = session.take_offered_debug(cx) {
+                                        session.suggest(&command, window, cx);
+                                    }
+                                });
+                            }),
+                    ),
+            );
+        }
         if let Some(left) = session.offered_tmux(cx) {
             let ignored = entity.clone();
             return Some(

@@ -39,6 +39,22 @@ static SKIPPED_TEST: LazyLock<Regex> = LazyLock::new(|| {
         | \bpytest\.(mark\.)?(skip|xfail) | @(unittest\.)?skip(If|Unless)?\b | \#\[ignore\b | @(Disabled|Ignore)\b | \bXCTSkip",
     )
 });
+static ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)^\s*(await\s+)?( expect\w*[(!] | assert\w*(\.\w+)*\s*[(!] | assert\s | require\.\w+\( | XCTAssert\w*\( | \#expect\(
+        | self\.assert\w+\( | (\$this->|self::|static::)assert\w+\( | Assert(ions)?\.\w+\( | t\.(is|deepEqual|equal|true|truthy)\(
+        | (is_expected|expect\ ?\{) )",
+    )
+});
+/// These only say that there is something, and not what.
+static LOOSE_ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x) \.(toBeTruthy|toBeDefined|toBeFalsy|toHaveBeenCalled|toBeCalled)\(\) | \.not\.(toBeNull|toBeUndefined|toThrow)\(\)
+        | \b(assert)?(NotNull|NotNone|IsNotNone|NotNil|NotEmpty|isNotNull|isNotEmpty|isDefined)\(\S* | \bXCTAssertNotNil\(
+        | \bt\.truthy\( | \bassert!\([^=<>]*\.(is_some|is_ok)\(\) | ^\s*assert\s+[\w.()\[\]]+(\s+is\s+not\s+None)?\s*(\#.*)?$
+        | \.to(\ be_truthy|\ be_present|_not\ be_nil|\.exist|\.be\.ok)\b",
+    )
+});
 static SILENCED: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"(?x) \beslint-disable | @ts-(ignore|nocheck|expect-error)\b | \#\s*noqa\b | \#\s*type:\s*ignore\b
@@ -90,9 +106,20 @@ pub(super) fn hints(file: &ChangedFile) -> Vec<String> {
     }
     // Rust has its tests beside the code.
     if is_test || name.ends_with(".rs") {
+        let loose = |text: &str| ASSERTION.is_match(text) && LOOSE_ASSERTION.is_match(text);
+        let exact = |text: &str| ASSERTION.is_match(text) && !LOOSE_ASSERTION.is_match(text);
+        let lost = -gained(file, |_, text| exact(text));
+        // Only a part of a long change is known.
+        let loosened = if file.is_cut { 0 } else { lost.min(gained(file, |_, text| loose(text))).max(0) };
+        hints.extend(counted(loosened, "1 assertion says less", "assertions say less"));
         // One with a table can stand for several.
         if !lines(LineKind::Added).any(|line| TEST_TABLE.is_match(line)) {
-            hints.extend(counted(-more(&TEST), "1 test fewer", "tests fewer"));
+            let fewer = -more(&TEST);
+            hints.extend(counted(fewer, "1 test fewer", "tests fewer"));
+            // They go with their test.
+            if fewer <= 0 && !file.is_cut {
+                hints.extend(counted(-more(&ASSERTION), "1 assertion fewer", "assertions fewer"));
+            }
         }
         hints.extend(counted(more(&SKIPPED_TEST), "1 test skipped", "tests skipped"));
     }

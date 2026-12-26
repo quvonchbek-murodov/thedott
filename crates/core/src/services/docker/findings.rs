@@ -1,4 +1,4 @@
-use super::{Comparison, Container, Containers, compose};
+use super::{Comparison, Container, Containers, Project, compose};
 use crate::services::overview::ContainerState;
 use crate::services::shell_integration::quoted;
 
@@ -47,7 +47,7 @@ pub fn findings(found: &Containers, comparison: &Comparison, is_server: bool) ->
         }
         if let Some(image) = newer_image(container, found).filter(|_| is_running) {
             let command = container.project.as_ref().filter(|project| project.has_files());
-            let command = command.map(|project| ("Start anew", project.command(&container.tool, "up -d")));
+            let command = command.map(|project| ("Start anew", start_anew(project, &[container])));
             add(false, format!("{name} still runs an older {image} than the one that is here."), command);
         }
     }
@@ -56,7 +56,7 @@ pub fn findings(found: &Containers, comparison: &Comparison, is_server: bool) ->
         let changed: Vec<_> = own().filter(|container| comparison.changed.contains(&container.id)).collect();
         if !changed.is_empty() {
             let text = format!("The Compose file has other settings now than {} runs with.", names(&changed));
-            add(false, text, Some(("Start anew", project.command(&found.tool, "up -d"))));
+            add(false, text, Some(("Start anew", start_anew(project, &changed))));
         }
         let left: Vec<_> = own().filter(|container| comparison.left_over.contains(&container.id)).collect();
         if !left.is_empty() {
@@ -92,6 +92,15 @@ fn newer_image<'a>(container: &'a Container, found: &Containers) -> Option<&'a s
     let full = if has_tag { image.to_string() } else { format!("{image}:latest") };
     let current = found.images.iter().find(|image| image.name.as_deref() == Some(&full))?;
     (!container.image_id.is_empty() && !container.uses(current)).then_some(image)
+}
+
+/// Names the services, or others would be started too, and those that are only started on demand would be left out.
+fn start_anew(project: &Project, containers: &[&Container]) -> String {
+    let mut services: Vec<_> =
+        containers.iter().filter_map(|container| container.service.as_ref()).map(|service| &service.name).collect();
+    services.dedup();
+    let names: String = services.into_iter().map(|name| format!(" {}", quoted(name))).collect();
+    project.command("docker", &format!("up -d{names}"))
 }
 
 fn names(containers: &[&Container]) -> String {

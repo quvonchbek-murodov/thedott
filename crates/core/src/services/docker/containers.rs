@@ -6,7 +6,7 @@ use serde::Deserialize;
 use super::TEXT_LENGTH;
 use super::compose::Service;
 use super::storage::{Image, bytes};
-use crate::models::file_item::parent;
+use crate::models::file_item::{join, parent};
 use crate::services::ci_log::without_codes;
 use crate::services::overview::{self, ContainerState};
 use crate::services::plain_text::one_line;
@@ -76,6 +76,11 @@ impl Project {
     /// Where its paths begin.
     pub(super) fn folder(&self) -> &str {
         self.folder.as_deref().or(self.files.first().map(|file| parent(file))).unwrap_or("/")
+    }
+
+    /// The files with variables that Compose reads.
+    pub(super) fn variables(&self) -> Vec<String> {
+        if self.variables.is_empty() { vec![join(self.folder(), ".env")] } else { self.variables.clone() }
     }
 
     pub(super) fn options(&self) -> String {

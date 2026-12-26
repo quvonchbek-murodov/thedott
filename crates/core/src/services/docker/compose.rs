@@ -16,11 +16,18 @@ export COMPOSE_PROFILES COMPOSE_EXPERIMENTAL_GIT_REMOTE COMPOSE_EXPERIMENTAL_OCI
 "$tool" compose version --short 2>/dev/null || return 0
 compare() {
   name=$1 folder=$2; shift 2
-  printf '\002\n'
   settings=$("$tool" compose "$@" config 2>/dev/null) || return 0
-  "$tool" compose "$@" config -q 2>&1 | grep -q 'variable is not set' && echo '?'
+  # A variable that isn’t in the files with variables could have had any value in the user’s shell.
+  if raw=$("$tool" compose "$@" config --no-interpolate 2>/dev/null); then
+    printf '%s\n' "$raw" | awk '/^[^ ]/ { inside = /^services:/ } inside && /^  [^ ].*:$/ { service = $1; sub(/:$/, "", service) }
+      inside { gsub(/\$\$/, ""); while (match($0, /\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr($0, RSTART, RLENGTH); gsub(/[${]/, "", name); print service, name; $0 = substr($0, RSTART + RLENGTH) } }' |
+      sort -u | while read -r service variable; do
+        variables | grep -q "^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$variable[[:space:]]*=" || echo "? $service"
+      done
+  else echo '?'; fi
   printf '%s\n' "$settings" | awk '{ place = match($0, /[^ ]/) } /^  [^ ].*:$/ { service = $1; sub(/:$/, "", service) }
-    inside && place <= outer { inside = 0 } /^ *environment:$/ { inside = 1; outer = place }
+    inside && place && place <= outer { inside = 0 } /^ *environment:$/ { inside = 1; outer = place }
     inside && /: null$/ { print "? " service }'
   printf '%s\n' "$settings" | "$tool" compose -p "$name" --project-directory "$folder" -f - config --hash '*' 2>/dev/null
 }
@@ -56,36 +63,36 @@ pub(super) fn projects(found: &Containers) -> Vec<&Project> {
     projects
 }
 
-pub(super) fn script(projects: &[&Project]) -> String {
-    let mut script = String::from(START);
-    for project in projects {
-        script += &format!("compare {} {} {}\n", quoted(&project.name), quoted(project.folder()), project.options());
-    }
-    script + "return 0"
+pub(super) fn script(project: &Project) -> String {
+    let (name, folder) = (quoted(&project.name), quoted(project.folder()));
+    let variables: String = project.variables().iter().map(|file| format!(" {}", quoted(file))).collect();
+    format!(
+        "{START}variables() {{ cat --{variables} 2>/dev/null; }}\ncompare {name} {folder} {}\nreturn 0",
+        project.options()
+    )
 }
 
-pub(super) fn comparison(found: &Containers, projects: &[&Project], output: &str) -> Comparison {
-    let mut parts = output.split("\u{2}\n");
-    let version = parts.next().map(short_version).unwrap_or_default();
-    let mut numbers = version.split('.').map(|number| number.parse().unwrap_or(0));
-    let lists_all = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= KNOWS_ALL_PROFILES;
-    let mut comparison = Comparison::default();
-    for (project, part) in projects.iter().zip(parts) {
+impl Comparison {
+    /// Adds what the script has printed about a project.
+    pub(super) fn add(&mut self, found: &Containers, project: &Project, output: &str) {
+        let (version, output) = output.split_once('\n').unwrap_or_default();
+        let version = short_version(version);
+        let mut numbers = version.split('.').map(|number| number.parse().unwrap_or(0));
+        let lists_all = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= KNOWS_ALL_PROFILES;
         let services: HashMap<_, _> =
-            part.lines().filter_map(|line| line.split_once(' ')).filter(|(name, _)| *name != "?").collect();
-        // Variables that were only set in the shell of the user change the settings too. They are told by the service, or
-        // for all of them.
-        let is_uncertain = |name: &str| {
-            part.lines().any(|line| line == "?" || line.strip_prefix("? ").is_some_and(|other| other == name))
-        };
+            output.lines().filter_map(|line| line.split_once(' ')).filter(|(name, _)| *name != "?").collect();
         if services.is_empty() {
-            continue;
+            return;
         }
+        // Told for one service, or for all of them.
+        let is_uncertain = |name: &str| {
+            output.lines().any(|line| line == "?" || line.strip_prefix("? ").is_some_and(|other| other == name))
+        };
         for container in found.containers.iter().filter(|container| container.project.as_ref() == Some(project)) {
             let Some(service) = container.service.as_ref().filter(|_| container.is_up()) else { continue };
             match services.get(service.name.as_str()) {
                 None if lists_all => {
-                    comparison.left_over.insert(container.id.clone());
+                    self.left_over.insert(container.id.clone());
                 }
                 // Another version may write the same settings down differently.
                 Some(settings)
@@ -93,13 +100,12 @@ pub(super) fn comparison(found: &Containers, projects: &[&Project], output: &str
                         && short_version(&service.version) == version
                         && **settings != service.settings =>
                 {
-                    comparison.changed.insert(container.id.clone());
+                    self.changed.insert(container.id.clone());
                 }
                 _ => {}
             }
         }
     }
-    comparison
 }
 
 /// Without what a packager has added.

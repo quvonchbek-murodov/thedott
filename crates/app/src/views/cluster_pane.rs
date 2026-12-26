@@ -278,7 +278,9 @@ impl ClusterPane {
         });
         let note = cut_note(problems.len(), MAX_PROBLEMS, cx);
         let shared = cluster.suspicious_node().map(|(node, count)| {
-            let text = format!("All {count} pods are on {node}. Look there first.");
+            let are_placed = cluster.problems.iter().all(|problem| !problem.nodes.is_empty());
+            let which = if are_placed { "pods" } else { "pods that have a node" };
+            let text = format!("All {count} {which} are on {node}. Look there first.");
             row("shared-node", text.clone(), cx)
                 .pb_2()
                 .child(div().flex_1().min_w_0().whitespace_normal().child(text))

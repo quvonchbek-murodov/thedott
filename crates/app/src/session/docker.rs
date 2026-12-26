@@ -31,6 +31,7 @@ pub struct DockerMonitor {
     last_drawn: Instant,
     _looking: Task<()>,
     _measuring: Task<()>,
+    _comparing: Task<()>,
 }
 
 impl DockerMonitor {
@@ -48,6 +49,7 @@ impl DockerMonitor {
             last_drawn: Instant::now(),
             _looking: Task::ready(()),
             _measuring: Task::ready(()),
+            _comparing: Task::ready(()),
         };
         this.refresh(cx);
         this
@@ -59,6 +61,7 @@ impl DockerMonitor {
         self.docker.is_cancelled = Arc::default();
         (self.is_looking, self.is_measuring) = (true, true);
         self.comparison = None;
+        self._comparing = Task::ready(());
         self.start_looking(cx);
         let docker = self.docker.clone();
         self._measuring = cx.spawn(async move |this, cx| {
@@ -98,17 +101,7 @@ impl DockerMonitor {
                     cx.notify();
                     this.found.as_ref().is_some_and(|found| found.containers.iter().any(|container| container.is_up()))
                 })?;
-                // Files hardly change while nothing is done here.
-                let uncompared =
-                    this.read_with(cx, |this, _| this.found.clone().filter(|_| this.comparison.is_none()))?;
-                if let Some(found) = uncompared {
-                    let docker = docker.clone();
-                    let comparison = cx.background_executor().spawn(async move { docker.compare(&found) }).await;
-                    this.update(cx, |this, cx| {
-                        this.comparison = Some(comparison);
-                        cx.notify();
-                    })?;
-                }
+                this.update(cx, Self::compare)?;
                 if is_running {
                     let usage = cx.background_executor().spawn(async move { docker.usage() }).await;
                     this.update(cx, |this, cx| {
@@ -121,6 +114,21 @@ impl DockerMonitor {
             }
             cx.background_executor().timer(interval).await;
         }
+    }
+
+    /// Looks once for differences to the Compose files, which hardly change while nothing is done here.
+    fn compare(&mut self, cx: &mut Context<Self>) {
+        let Some(found) = self.found.clone().filter(|_| self.comparison.is_none()) else { return };
+        self.comparison = Some(Comparison::default());
+        let docker = self.docker.clone();
+        self._comparing = cx.spawn(async move |this, cx| {
+            let comparison = cx.background_executor().spawn(async move { docker.compare(&found) }).await;
+            // Fails only if it isn’t shown any more.
+            let _ = this.update(cx, |this, cx| {
+                this.comparison = Some(comparison);
+                cx.notify();
+            });
+        });
     }
 
     pub fn found(&self) -> Option<&Containers> {

@@ -262,13 +262,25 @@ impl Place {
     }
 }
 
+/// The shell that `kubectl exec` was to start, if the image doesn’t have it.
+pub fn missing_shell<'a>(command: &'a str, output: &str) -> Option<&'a str> {
+    let shell = command.trim().split_once(" -- ")?.1.trim();
+    let name = Some(file_name(shell)).filter(|name| matches!(*name, "sh" | "bash" | "ash" | "zsh"))?;
+    let missing = format!("exec: \"{shell}\": ");
+    // Another program that is missing would say the same of itself.
+    let is_missing = |line: &str| {
+        let said = line.replace('\\', "");
+        let said = said.split_once(&missing).map(|(_, said)| said);
+        said.is_some_and(|said| said.contains("executable file not found") || said.contains("no such file"))
+    };
+    output.lines().any(is_missing).then_some(name)
+}
+
 /// The command that adds a container with a shell and tools to a pod, after one that failed because its image has none.
 pub fn debug_instead(command: &str, output: &str) -> Option<String> {
-    let has_no_shell = output.contains("executable file not found") || output.contains("exec failed");
-    let (command, shell) = command.trim().split_once(" -- ")?;
-    let is_shell = matches!(file_name(shell.trim()), "sh" | "bash" | "ash" | "zsh");
+    let (command, _) = command.trim().split_once(" -- ").filter(|_| missing_shell(command, output) == Some("sh"))?;
     let is_simple = !command.contains(['|', ';', '&', '`', '$', '\n']);
-    if !has_no_shell || !is_shell || !is_simple {
+    if !is_simple {
         return None;
     }
     let mut words = command.split_whitespace();

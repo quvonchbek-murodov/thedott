@@ -123,7 +123,7 @@ pub struct Session {
     /// Files from last time that aren’t open again yet, with text that may be nowhere else.
     unopened: Vec<SavedDocument>,
     /// How many of those with such text the user has been told of.
-    known_drafts: usize,
+    known_drafts: Vec<(Option<String>, String)>,
     /// Whether the user last typed in the editor and not in the shell.
     was_in_editor: bool,
     /// A host the user connected to by typing `ssh`, offered for saving.
@@ -246,7 +246,7 @@ impl Session {
             documents: Vec::new(),
             active_document: None,
             unopened: Vec::new(),
-            known_drafts: 0,
+            known_drafts: Vec::new(),
             was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
@@ -613,12 +613,18 @@ impl Session {
         let is_reachable = |document: &SavedDocument| {
             !document.is_on_server || document.server == self.server && self.server.is_some()
         };
-        let mut waiting = self.unopened.iter().filter(|document| document.draft.is_some() && !is_reachable(document));
-        waiting.nth(self.known_drafts).filter(|_| self.connecting.is_none() || self.server.is_some())
+        let is_known = |document: &SavedDocument| {
+            self.known_drafts.iter().any(|(server, path)| (server, path) == (&document.server, &document.path))
+        };
+        let mut waiting = self.unopened.iter().filter(|document| document.draft.is_some());
+        waiting
+            .find(|document| !is_reachable(document) && !is_known(document))
+            .filter(|_| self.connecting.is_none() || self.server.is_some())
     }
 
     pub fn pass_draft(&mut self, cx: &mut Context<Self>) {
-        self.known_drafts += 1;
+        let shown = self.draft_for_elsewhere().map(|document| (document.server.clone(), document.path.clone()));
+        self.known_drafts.extend(shown);
         cx.notify();
     }
 

@@ -27,6 +27,8 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const MAX_CONTAINERS: usize = 300;
 /// Measuring takes about two seconds on its own.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// For the files of one project, which can be on a drive that doesn’t answer.
+const COMPOSE_PATIENCE: Duration = Duration::from_secs(10);
 /// Docker adds up the size of every file for this.
 const STORAGE_PATIENCE: Duration = Duration::from_secs(60);
 pub(super) const TEXT_LENGTH: usize = 400;
@@ -131,13 +133,14 @@ impl Docker {
 
     /// How the containers differ from their Compose files. Only the files are read for it.
     pub fn compare(&self, found: &Containers) -> Comparison {
-        let projects = compose::projects(found);
-        if projects.is_empty() {
-            return Comparison::default();
+        let mut comparison = Comparison::default();
+        for project in compose::projects(found) {
+            // One whose files can’t be read says nothing about the others.
+            if let Ok(output) = self.ask(&compose::script(project), COMPOSE_PATIENCE) {
+                comparison.add(found, project, &output);
+            }
         }
-        // Without it, everything else is still worth showing.
-        let output = self.ask(&compose::script(&projects), PATIENCE).unwrap_or_default();
-        compose::comparison(found, &projects, &output)
+        comparison
     }
 
     /// What takes up space. It can take long.

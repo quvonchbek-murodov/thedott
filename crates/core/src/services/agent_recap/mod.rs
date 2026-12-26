@@ -69,6 +69,8 @@ pub struct Turn {
     pub is_interrupted: bool,
     /// Whether the agent only has a summary of it, because the conversation was compacted since.
     pub is_compacted: bool,
+    /// Whether the user went back to before it, so that the agent doesn’t know of it.
+    is_undone: bool,
     /// How long the agent worked, in seconds.
     seconds: i64,
     /// Whether it is a command of the agent’s program, many of which the agent never hears of.
@@ -171,16 +173,16 @@ impl Recap {
     /// A request to another agent to go on with the work, without anything that seems to be a password or key.
     pub fn handover(&self) -> String {
         let mut text = String::from("Go on with work that another agent began in this folder.");
-        let requests: Vec<_> = self.turns.iter().filter(|turn| !turn.request.is_empty()).collect();
+        let requests: Vec<_> = self.turns.iter().filter(|turn| !turn.request.is_empty() && !turn.is_undone).collect();
         if !requests.is_empty() {
             text.push_str(" I asked it, the oldest request first:\n");
         }
         for turn in requests.iter().skip(requests.len().saturating_sub(HANDED_REQUESTS)) {
             // Writing to a string can’t fail.
-            let _ = writeln!(text, "- {}", one_line(&turn.request, HANDED_REQUEST));
+            let _ = writeln!(text, "- {}", brief(&turn.request, HANDED_REQUEST));
         }
         if let Some(answer) = self.turns.iter().rev().map(|turn| &turn.answer).find(|answer| !answer.is_empty()) {
-            let _ = write!(text, "\nThe last thing it said: {}\n", one_line(answer, HANDED_ANSWER));
+            let _ = write!(text, "\nThe last thing it said: {}\n", brief(answer, HANDED_ANSWER));
         }
         if let Some(files) = changed_files(self.turns.iter().rev()) {
             let _ = write!(text, "\nIt changed {files}.\n");
@@ -192,7 +194,7 @@ impl Recap {
     /// What the user asked and decided before the conversation was compacted, in their own words, for the agent that may
     /// have forgotten it. `None` if there is nothing like that. Leaves out what seems to be a password or key.
     pub fn reminder(&self) -> Option<String> {
-        let turns: Vec<_> = self.turns.iter().filter(|turn| turn.is_compacted).collect();
+        let turns: Vec<_> = self.turns.iter().filter(|turn| turn.is_compacted && !turn.is_undone).collect();
         let requests: Vec<_> = turns
             .iter()
             .filter(|turn| !turn.request.is_empty() && !turn.is_command)
@@ -210,13 +212,13 @@ impl Recap {
         }
         for request in requests.iter().skip(requests.len().saturating_sub(REMINDED_REQUESTS)) {
             // Writing to a string can’t fail.
-            let _ = writeln!(text, "- {}", one_line(request, REMINDED_REQUEST));
+            let _ = writeln!(text, "- {}", brief(request, REMINDED_REQUEST));
         }
         if !decisions.is_empty() {
             text.push_str("\nWhat I answered when you asked:\n");
         }
         for (question, answer) in decisions.iter().skip(decisions.len().saturating_sub(REMINDED_ANSWERS)) {
-            let _ = writeln!(text, "- {} {}", one_line(question, HANDED_REQUEST), one_line(answer, HANDED_REQUEST));
+            let _ = writeln!(text, "- {} {}", brief(question, HANDED_REQUEST), brief(answer, HANDED_REQUEST));
         }
         if let Some(files) = changed_files(turns.iter().rev().copied()) {
             let _ = write!(text, "\nYou changed {files}.\n");
@@ -224,6 +226,11 @@ impl Recap {
         text.push_str("\nKeep to this, don’t do again what is done, and go on with what you were doing.");
         Some(secrets::hide(&text))
     }
+}
+
+/// The start of a text. Passwords go first, because half of a key isn’t recognized any more.
+fn brief(text: &str, length: usize) -> String {
+    one_line(&secrets::hide(text), length)
 }
 
 /// The names of the files that were changed, those of the first turns first.
@@ -349,6 +356,11 @@ impl Builder {
         let mut requests = self.messages.iter().enumerate().rev().filter(|(_, message)| message.is_request);
         let place = requests.nth(others).map_or(0, |(place, _)| place);
         self.messages.truncate(place);
+    }
+
+    /// Marks the last turns, because the user went back to before them. What they changed may still be there.
+    fn undo(&mut self, count: usize) {
+        self.recap.turns.iter_mut().rev().take(count).for_each(|turn| turn.is_undone = true);
     }
 
     /// Forgets everything, also what was said before the first turn that was read.

@@ -14,6 +14,9 @@ pub(super) struct ClaudeReader {
     message: Option<String>,
     /// The parts of that message.
     said: HashSet<String>,
+    /// How many turns there were at each entry, by its id.
+    places: HashMap<String, usize>,
+    turns: usize,
 }
 
 impl Reader for ClaudeReader {
@@ -34,6 +37,9 @@ impl Reader for ClaudeReader {
                         turn.is_interrupted = true;
                     }
                 } else if let Some((request, turn)) = request(entry, content) {
+                    // After going back, the next request follows an earlier entry than the last one.
+                    let place = text(entry, "parentUuid").and_then(|id| self.places.get(&id).copied());
+                    recap.undo(place.map_or(0, |place| self.turns - place));
                     self.begin(recap, &request, turn, time);
                 } else {
                     // Such a note can wake Claude up long after it was done.
@@ -58,6 +64,7 @@ impl Reader for ClaudeReader {
             Some("system") if text(entry, "subtype").as_deref() == Some("compact_boundary") => recap.compact(),
             _ => {}
         }
+        self.places.extend(text(entry, "uuid").map(|id| (id, self.turns)));
     }
 }
 
@@ -65,6 +72,7 @@ impl ClaudeReader {
     fn begin(&mut self, recap: &mut Builder, request: &str, turn: Turn, time: Option<i64>) {
         self.asked.clear();
         self.message = None;
+        self.turns += 1;
         recap.begin(request, turn, time);
     }
 

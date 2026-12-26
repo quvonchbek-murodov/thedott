@@ -17,13 +17,19 @@ pub struct Help {
 
 /// Looks for what often goes wrong and is easily helped, given what the command has printed.
 pub fn help(command: &str, output: &str) -> Option<Help> {
+    let other_shell = || {
+        let shell = cluster_commands::missing_shell(command, output).filter(|shell| *shell != "sh")?;
+        let (start, _) = command.trim().split_once(" -- ")?;
+        let text = format!("This image has no {shell}, but it may have sh.");
+        Some(Help { text, label: "Use sh", command: format!("{start} -- sh") })
+    };
     let debug = || {
         let text = "This image has no shell. You can add a container with tools to the pod. It stays there until the \
                     pod is gone.";
         let command = cluster_commands::debug_instead(command, output)?;
         Some(Help { text: text.into(), label: "Add tools", command })
     };
-    debug().or_else(|| unlock(command, output))
+    other_shell().or_else(debug).or_else(|| unlock(command, output))
 }
 
 /// Terraform leaves the lock behind if it was killed or lost its connection.

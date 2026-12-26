@@ -11,7 +11,7 @@ use thedott_core::services::app_paths;
 use thedott_core::services::broken_programs::BrokenProgram;
 use thedott_core::services::cron::CronJob;
 use thedott_core::services::overview::{
-    self, Certificate, ContainerState, ListeningPort, Overview, Process, Service, Space, Timer,
+    self, Certificate, ContainerState, ListeningPort, Overview, Process, SAVE_STATE_COMMAND, Service, Space, Timer,
 };
 use thedott_core::services::plain_text::without_disguises;
 use thedott_core::services::server_checks::{self, Finding};
@@ -67,6 +67,11 @@ impl MonitorPane {
         let uptime = overview.and_then(|overview| overview.uptime).map(|uptime| format!("Up {}", duration(uptime)));
         let note = monitor.error().map(String::from).or(uptime);
         let session = self.session.clone();
+        let save = (!monitor.is_local()).then(|| {
+            let tooltip = "Puts a command at the prompt that writes processes, connections, containers and the last \
+                           messages to a file on the server. They are gone after a restart";
+            self.command_button("Save state", ("save-state", 0), SAVE_STATE_COMMAND.into(), cx).tooltip(tooltip)
+        });
         div()
             .flex_none()
             .flex()
@@ -87,6 +92,7 @@ impl MonitorPane {
                     .text_color(if monitor.error().is_some() { cx.theme().danger } else { cx.theme().muted_foreground })
                     .children(note),
             )
+            .children(save)
             .child(icon_button("close-overview", IconName::X, "Close").on_click(move |_, window, cx| {
                 session.update(cx, |session, cx| {
                     session.toggle_monitor(cx);

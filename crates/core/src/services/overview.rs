@@ -228,6 +228,10 @@ pub fn start_command(unit: &str) -> String {
     format!("sudo systemctl start -- {}", quoted(unit))
 }
 
+/// Writes down what is gone after a restart: what runs, who is connected and the last messages. Only the user can read the
+/// file, because commands may hold passwords. It runs in `sh`, since the shell at the prompt may be another one.
+pub const SAVE_STATE_COMMAND: &str = r#"sh -c 'umask 077; PATH=$PATH:/usr/sbin:/sbin; f=$HOME/state-$(date +%Y%m%d-%H%M%S).txt; t=$(command -v timeout) && t="$t 10"; for c in date uptime "free -m" "df -h" "df -i" "ps auxww" "ss -tunap" "systemctl --failed --no-pager" "docker ps -a" "docker stats --no-stream" "dmesg | tail -n 200" "journalctl -n 500 --no-pager"; do echo "== $c"; $t sh -c "$c" </dev/null; echo; done > "$f" 2>&1; echo "Saved in $f"'"#;
+
 /// A port on which a program waits for connections.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ListeningPort {

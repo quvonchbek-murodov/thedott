@@ -126,7 +126,7 @@ without_twins() {
   names < "$STORE/$1" > "$STORE/keys"
   : > "$STORE/similar"
   names | LC_ALL=C awk -v similar="$STORE/similar" '
-    function key(path) { path = tolower(path); return path ~ /[^ -~]/ ? "*" : path }
+    function key(path) { path = tolower(path); gsub(/([a-z]*[^ -~]+)+/, "*", path); return path }
     NR == FNR { keys[key($0)]; next }
     key($0) in keys { print > similar; next }
     { print }' "$STORE/keys" - | tr '\n\001' '\0\n'
@@ -199,8 +199,8 @@ keep_existing() {
     g diff-tree -r -z --name-only --diff-filter=A "$BASE" "$NEW" > "$STORE/added" || return 1
   without_twins added < "$STORE/gone" |
     xargs -0 sh -c 'for f do { [ -e "$f" ] || [ -L "$f" ]; } && printf "./%s\0" "$f"; done; :' sh |
-    xargs -0 sh -c '[ $# -eq 0 ] || find "$@" \( -type f -o -type l \) -print0' sh |
-    only_files | g update-index --add -z --stdin && NEW=$(g write-tree)
+    xargs -0 sh -c '[ $# -eq 0 ] || find "$@" \( -type f -o -type l \) -print0' sh | only_files |
+    xargs -0 sh -c 'for f do { [ -r "$f" ] || [ -L "$f" ]; } && printf "%s\0" "$f"; done; :' sh | g update-index --add -z --stdin && NEW=$(g write-tree)
 }
 "#;
 
@@ -223,6 +223,10 @@ leave 'Git was told to overlook “%s”, so it is left alone.' || exit 1
 cat "$STORE/new" "$STORE/old" |
   xargs -0 sh -c 'for f do [ -L "$f" ] || [ ! -f "$f" ] || [ -r "$f" ] || printf "%s\0" "$f"; done' sh | names > "$STORE/unseen"
 leave '“%s” can’t be read, so it is left alone.' || exit 1
+if [ -z "$left_alone" ]; then
+  first=$(g diff-tree -r "$BASE" "$NEW" -- "$@" | awk -F '\t' '/^:(160000 |[0-7]+ 160000 )/ { print $2; exit }')
+  [ -z "$first" ] || left_alone="“$first” is a repository of its own, so it is left alone."
+fi
 "#;
 
 /// Remembers in the folder `KEPT` what isn’t in the state and would be lost: how files really are if git changes them when
@@ -232,20 +236,35 @@ keep_raw() {
   cat "$STORE/new" "$STORE/old" | only_files |
     xargs -0 sh -c 'for f do [ -r "$f" ] && printf "./%s\0" "$f"; done; :' sh |
     xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune -type f -print0' sh > "$STORE/files"
-  xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune ! -perm -040 ! -perm -004 -print0' sh < "$STORE/files" > "$KEPT/private"
-  names < "$STORE/files" | LC_ALL=C grep -v "$(printf '\001')" > "$KEPT/raw"
-  g hash-object -w --no-filters --stdin-paths < "$KEPT/raw" > "$KEPT/hashes" 2>/dev/null || rm -f "$KEPT/raw"
+  xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune ! -perm -004 -print0' sh < "$STORE/files" > "$KEPT/private"
+  xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune ! -perm -040 -print0' sh < "$KEPT/private" > "$KEPT/own"
+  # Git can’t read names with a line end from a list, such as that of the icon of a folder on a Mac.
+  names < "$STORE/files" | LC_ALL=C grep -v -e "$(printf '\001')" -e "$(printf '\r')\$" > "$KEPT/raw"
+  g hash-object -w --no-filters --stdin-paths < "$KEPT/raw" > "$KEPT/hashes"
+}
+# The files of `raw` that are there now, each after the name of its contents.
+list_raw() {
+  tr '\n' '\0' < "$KEPT/raw" | only_files | xargs -0 sh -c 'for f do [ ! -f "$f" ] || printf "%s\n" "$f"; done' sh > "$STORE/there"
+  g hash-object --no-filters --stdin-paths < "$STORE/there" > "$STORE/hashes" && paste -d ' ' "$STORE/hashes" "$STORE/there"
+}
+# What git leaves out may have changed since too, although the file is the same for it.
+changed_raw() {
+  list_raw > "$STORE/now" || return 1
+  { paste -d ' ' "$KEPT/hashes" "$KEPT/raw"; cat "$KEPT/left"; } | LC_ALL=C sort -u > "$STORE/known"
+  LC_ALL=C sort "$STORE/now" | LC_ALL=C comm -23 - "$STORE/known" | sed 's/^[^ ]* \.\///' | head -n 1
 }
 bring_back_raw() {
-  [ -s "$KEPT/raw" ] && g hash-object --no-filters --stdin-paths < "$KEPT/raw" > "$STORE/hashes" 2>/dev/null || return 0
+  [ -s "$KEPT/raw" ] || return 0
+  g hash-object --no-filters --stdin-paths < "$KEPT/raw" > "$STORE/hashes" || return 1
   paste -d ' ' "$STORE/hashes" "$KEPT/hashes" "$KEPT/raw" | while IFS= read -r line; do
     now=${line%% *} line=${line#* }
-    [ "$now" = "${line%% *}" ] || g cat-file blob "${line%% *}" > "${line#* }"
+    [ "$now" = "${line%% *}" ] || g cat-file blob "${line%% *}" > "${line#* }" || exit 1
   done
 }
 # Git makes all files so that others can read them, but this may be a key.
 stay_private() {
-  only_files < "$KEPT/private" | xargs -0 sh -c 'for f do [ ! -f "$f" ] || [ -L "$f" ] || chmod go-rwx "$f"; done' sh
+  only_files < "$KEPT/private" | xargs -0 sh -c 'for f do [ ! -f "$f" ] || [ -L "$f" ] || chmod o-rwx "$f"; done' sh
+  only_files < "$KEPT/own" | xargs -0 sh -c 'for f do [ ! -f "$f" ] || [ -L "$f" ] || chmod go-rwx "$f"; done' sh
 }
 zeros=$(printf %s "$EMPTY" | sed 's/./0/g')
 # Runs something with the index of the repository, and again for a while if another git is busy with that.
@@ -257,25 +276,36 @@ staged() {
     sleep 0.1 2>/dev/null || sleep 1
   done
 }
-# Git takes long to look for thousands of paths, so what it lists is compared with them here.
-list_staged() { [ -z "$HEAD_NOW" ] || "$git" diff-index --cached -z --name-only HEAD | names; }
+# Git takes long to look for thousands of paths, so what it lists is compared with them here. In these lists, each entry
+# has a line.
+list_staged() { "$git" diff-index --cached -z --name-only "${HEAD_NOW:-$EMPTY}" | names; }
+list_committed() { "$git" ls-tree -r -z "${HEAD_NOW:-$EMPTY}" | tr '\n\0' '\001\n' | entries "$KEPT/paths" | LC_ALL=C sort; }
 entries() {
-  tr '\n\0' '\001\n' | LC_ALL=C awk -F '\t' 'NR == FNR { paths[$0]; next }
-    substr($0, index($0, "\t") + 1) in paths' "$KEPT/paths" - | tr '\n\001' '\0\n'
+  LC_ALL=C awk 'NR == FNR { paths[$0]; next } substr($0, index($0, "\t") + 1) in paths' "$1" -
 }
-no_longer_staged() { LC_ALL=C sed "s/^/0 $zeros	/" "$KEPT/paths" | tr '\n\001' '\0\n'; }
+no_longer_staged() { LC_ALL=C sed "s/^/0 $zeros	/" "$1"; }
+stage() { tr '\n\001' '\0\n' | "$git" update-index -z --index-info; }
 # What was discarded would still be in the next commit.
 unstage() {
-  [ -n "$HEAD_NOW" ] && [ ! -e "$dir/MERGE_HEAD" ] && [ -z "$("$git" ls-files -u | head -n 1)" ] || return 0
   cat "$STORE/new" "$STORE/old" "$STORE/untracked" | names > "$STORE/touched"
   list_staged | LC_ALL=C comm -12 - "$STORE/touched" > "$KEPT/paths"
   [ -s "$KEPT/paths" ] || return 0
-  "$git" ls-files -s -z | entries > "$KEPT/staged"
-  { no_longer_staged; "$git" ls-tree -r -z HEAD | entries; } | "$git" update-index -z --index-info
+  # Git wouldn’t know any more what belongs to the merge.
+  if [ -e "$dir/MERGE_HEAD" ] || [ -n "$("$git" ls-files -u | head -n 1)" ]; then
+    : > "$KEPT/paths"; : > "$KEPT/merging"
+    return 0
+  fi
+  "$git" ls-files -s -z | tr '\n\0' '\001\n' | entries "$KEPT/paths" > "$KEPT/staged"
+  list_committed > "$KEPT/committed"
+  { no_longer_staged "$KEPT/paths"; cat "$KEPT/committed"; } | stage
 }
+# Leaves out what was staged since, and what has another version in the last commit now.
 stage_again() {
-  [ -s "$KEPT/paths" ] && [ -z "$(list_staged | LC_ALL=C comm -12 - "$KEPT/paths" | head -n 1)" ] || return 0
-  { no_longer_staged; cat "$KEPT/staged"; } | "$git" update-index -z --index-info
+  [ -s "$KEPT/paths" ] || return 0
+  { list_staged; list_committed | LC_ALL=C sort - "$KEPT/committed" | LC_ALL=C uniq -u | cut -f 2-; } |
+    LC_ALL=C sort -u | LC_ALL=C comm -13 - "$KEPT/paths" > "$STORE/again"
+  [ -s "$STORE/again" ] || return 0
+  { no_longer_staged "$STORE/again"; entries "$STORE/again" < "$KEPT/staged"; } | stage
 }
 "#;
 
@@ -631,9 +661,11 @@ impl Repository {
              [ -s \"$STORE/new\" ] || [ -s \"$STORE/old\" ] || [ -s \"$STORE/untracked\" ] ||\n\
              {{ printf '%s\\n' \"${{left_alone:-There is nothing here that can be discarded.}}\" >&2; exit 1; }}\n\
              check_folders || exit 1\n\
-             KEPT=$(mktemp -d \"$STORE/kept.XXXXXX\") || exit 1\nkeep_raw\nput_back \"$BASE\"\nstay_private\n\
-             [ -n \"$problem\" ] || staged unstage ||\n\
-             problem='The files are as before, but git still has some of the changes staged.'\n\
+             KEPT=$(mktemp -d \"$STORE/kept.XXXXXX\") || exit 1\n\
+             keep_raw || {{ echo 'The files couldn’t be kept for an undo, so nothing was discarded.' >&2; exit 1; }}\n\
+             put_back \"$BASE\"\nstay_private\nlist_raw > \"$KEPT/left\"\n\
+             if [ -z \"$problem\" ] && {{ ! staged unstage || [ -e \"$KEPT/merging\" ]; }}; then\n\
+             problem='The files are as before, but git still has some of the changes staged.'; fi\n\
              [ -n \"$problem\" ] || [ ! -s \"$STORE/spared\" ] || problem=$(printf \
              '“%s” was there before, but git didn’t keep track of it. It is left alone.' \"$(head -n 1 \"$STORE/spared\")\")\n\
              printf '%s\\0%s\\0%s\\0%s' \"$NEW\" \"$AFTER\" \"$KEPT\" \"${{problem:-$left_alone}}\"",
@@ -658,22 +690,26 @@ impl Repository {
         // halfway, so some files can be as they were before already.
         let body = format!(
             "{PUT_BACK}{REMEMBER}KEPT={}\nlist_changes {before} {after} || exit 1\n\
+             cat \"$STORE/new\" \"$STORE/old\" > \"$STORE/touched\"; names < \"$STORE/touched\" > \"$STORE/all\"\n\
              # Otherwise, what was changed since in files that git is told to overlook would be lost.\n\
-             g ls-files -v -z | tr '\\n\\0' '\\001\\n' | LC_ALL=C sed -n 's/^[a-z] //p' | tr '\\n\\001' '\\0\\n' |\n\
+             g ls-files -v -z | tr '\\n\\0' '\\001\\n' | LC_ALL=C sed -n 's/^[a-z] //p' | LC_ALL=C sort |\n\
+             LC_ALL=C comm -12 - \"$STORE/all\" | tr '\\n\\001' '\\0\\n' |\n\
              g update-index --no-assume-unchanged -z --stdin || exit 1\n\
-             cat \"$STORE/new\" \"$STORE/old\" > \"$STORE/touched\"\n\
              g diff-tree -r -z --name-only --diff-filter=D {before} {after} > \"$STORE/gone\" || exit 1\n\
              names < \"$STORE/gone\" > \"$STORE/missing\"; cp \"$STORE/touched\" \"$STORE/there\"; pick there missing -23\n\
              {{ cat \"$STORE/there\"; without_twins there < \"$STORE/gone\"; }} | only_files |\n\
              g update-index --add --remove -z --stdin && NEW=$(g write-tree) || exit 1\n\
-             changed() {{ xargs -0 \"$git\" diff-tree -r -z --name-only \"$1\" \"$NEW\" -- < \"$STORE/touched\" | names; }}\n\
+             changed() {{ [ ! -s \"$STORE/touched\" ] || xargs -0 \"$git\" diff-tree -r -z --name-only \"$1\" \"$NEW\" -- < \"$STORE/touched\" | names; }}\n\
              changed {before} > \"$STORE/changed-before\"\n\
              since=$(changed {after} | LC_ALL=C comm -12 - \"$STORE/changed-before\" | head -n 1)\n\
+             [ -n \"$since\" ] || since=$(changed_raw) || exit 1\n\
              [ -z \"$since\" ] || {{ printf '“%s” has changed since then, so nothing was brought back.\\n' \
              \"$since\" >&2; exit 1; }}\n\
              check_folders || exit 1\n\
              put_back {before}\n[ -z \"$problem\" ] || {{ printf '%s\\n' \"$problem\" >&2; exit 1; }}\n\
-             bring_back_raw\nstay_private\nstaged stage_again ||\n\
+             bring_back_raw || problem=yes\nstay_private\n\
+             [ -z \"$problem\" ] || {{ echo 'Not all files could be brought back exactly.' >&2; exit 1; }}\n\
+             staged stage_again ||\n\
              {{ echo 'The files are back, but git was too busy to stage them again.' >&2; exit 1; }}",
             quoted(kept)
         );

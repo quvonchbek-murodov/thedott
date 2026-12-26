@@ -1,6 +1,6 @@
 use crate::services::plain_text::without_disguises;
 use crate::services::program_status::{self, StatusReport};
-use crate::services::shell_integration::report_key;
+use crate::services::shell_integration::after_key;
 use crate::services::split_notifications::NotificationReader;
 use crate::services::{terminal_capabilities, terminal_pictures};
 
@@ -302,8 +302,7 @@ fn parse(report: &str) -> Option<Piece> {
         "exec" | "exec-inexact" => ShellEvent::Execute { command: value, is_exact: name == "exec" },
         "cwd" => ShellEvent::Directory(value),
         "variable" => {
-            let (name, value) =
-                value.strip_prefix(report_key(scope == "server"))?.strip_prefix(';')?.split_once('=')?;
+            let (name, value) = after_key(&value, scope == "server")?.split_once('=')?;
             ShellEvent::Variable { name: name.into(), value: value.into() }
         }
         "open" => ShellEvent::Open(value),

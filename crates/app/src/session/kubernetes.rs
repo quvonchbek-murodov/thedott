@@ -46,6 +46,19 @@ impl Session {
         shell.has_changed = true;
     }
 
+    /// What the shells on this Mac and on the server have reported.
+    pub(super) fn environments(&self) -> [Environment; 2] {
+        [&self.kubernetes.local, &self.kubernetes.server].map(|shell| shell.environment.clone())
+    }
+
+    /// Goes on with what shells that were kept running have reported. They only tell what changes.
+    pub(super) fn restore_environments(&mut self, [local, server]: [Environment; 2], cx: &mut Context<Self>) {
+        self.kubernetes.local.environment = local;
+        self.kubernetes.server.environment = server;
+        self.shell_mut().has_changed = true;
+        self.update_context(cx);
+    }
+
     /// Takes over what the shell has reported before its prompt.
     pub(super) fn update_context(&mut self, cx: &mut Context<Self>) {
         let has_changed = std::mem::take(&mut self.shell_mut().has_changed);

@@ -5,6 +5,8 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::services::client_certificate::{self, ClientCertificate};
 use crate::services::cluster::{Cluster, PodPage, namespaces};
 use crate::services::cluster_checks;
@@ -59,7 +61,8 @@ ask() {
 "#;
 
 /// What decides in the user’s shell which cluster `kubectl` works with, and which settings others use.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Environment {
     /// These are empty if they aren’t set, and `None` if the shell hasn’t told.
     pub kubeconfig: Option<String>,

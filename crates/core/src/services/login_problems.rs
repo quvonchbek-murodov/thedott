@@ -113,6 +113,12 @@ pub fn explain(output: &str, host: &SshHost) -> Option<LoginProblem> {
             ),
         };
     }
+    if last == "Cannot execute command-line and remote command." {
+        let text = format!(
+            "Your SSH settings have a RemoteCommand for {title}. It only works if “Track commands” is off for this host."
+        );
+        return problem(text, Some(Fix::EditHost));
+    }
     if last.starts_with("Unable to negotiate with ") {
         return old_methods(title, last, host);
     }

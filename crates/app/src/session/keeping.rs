@@ -2,7 +2,9 @@ use std::os::fd::OwnedFd;
 
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
+use thedott_core::services::kubectl::Environment;
 use thedott_core::services::program_keeper::{self, Place};
+use thedott_core::services::shell_integration::ReportKeys;
 use thedott_core::services::{KeptLogin, SshConnection};
 
 use super::{Session, SessionKind, SessionStatus};
@@ -19,6 +21,11 @@ struct KeptSession {
     local_directory: Option<String>,
     server_directory: Option<String>,
     login: Option<KeptLogin>,
+    #[serde(default)]
+    keys: ReportKeys,
+    /// Of the shells on this Mac and on the server.
+    #[serde(default)]
+    environments: [Environment; 2],
 }
 
 /// Programs that go on while the app is closed.
@@ -45,6 +52,8 @@ impl Session {
             local_directory: self.local_directory.clone(),
             server_directory: self.server_directory.clone(),
             login,
+            keys: ReportKeys::current(),
+            environments: self.environments(),
         };
         Some((program, serde_json::to_vec(&kept).ok()?))
     }
@@ -57,9 +66,12 @@ impl Session {
         let taking = cx.background_executor().spawn(async move {
             let kept = program_keeper::take(&place)?;
             let session: KeptSession = serde_json::from_slice(&kept.state)?;
-            let KeptSession { terminal, is_local, local_directory, server_directory, login } = session;
+            let KeptSession { terminal, is_local, local_directory, server_directory, login, keys, environments } =
+                session;
+            // Before it reads what they have printed.
+            keys.accept();
             let terminal = terminal.resume(kept.terminal, &kept.output, kept.is_cut, scrollback, palette)?;
-            anyhow::Ok((terminal, is_local, local_directory, server_directory, login))
+            anyhow::Ok((terminal, is_local, local_directory, server_directory, login, environments))
         });
         self.connecting = Some(cx.spawn_in(window, async move |this, cx| {
             let taken = taking.await;
@@ -68,7 +80,7 @@ impl Session {
                 if let Some(saved) = &mut this.restoring {
                     saved.kept = None;
                 }
-                let Ok((terminal, is_local, local_directory, server_directory, login)) = taken else {
+                let Ok((terminal, is_local, local_directory, server_directory, login, environments)) = taken else {
                     return this.start(window, cx);
                 };
                 this.terminal.update(cx, |view, cx| view.take_back(terminal, cx));
@@ -95,6 +107,7 @@ impl Session {
                         }
                     }
                 }
+                this.restore_environments(environments, cx);
                 cx.notify();
             });
         }));

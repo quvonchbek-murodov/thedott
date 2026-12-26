@@ -1,9 +1,10 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::{env, fs, io};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::file_item::file_name;
@@ -15,17 +16,52 @@ use crate::services::program_resume::{TOKEN_VARIABLE, new_token};
 const SSH_FUNCTION: &str = include_str!("../../shell/ssh.sh");
 const ZSH: &str = include_str!("../../shell/zshenv");
 const BASH: &str = include_str!("../../shell/bashrc");
-static LOCAL_KEY: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().simple().to_string());
-static SERVER_KEY: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().simple().to_string());
+static KEYS: LazyLock<Mutex<ReportKeys>> = LazyLock::new(|| {
+    let new = || vec![Uuid::new_v4().simple().to_string()];
+    Mutex::new(ReportKeys { local: new(), server: new() })
+});
 
-/// Tells reports of the shell itself apart from text that only looks like one, such as a line in a log. A server gets
-/// to know its own, so it mustn’t be the one of this Mac.
-pub(crate) fn report_key(is_server: bool) -> &'static str {
-    if is_server { &SERVER_KEY } else { &LOCAL_KEY }
+/// Tell reports of the shell itself apart from text that only looks like one, such as a line in a log. A server gets
+/// to know its own, so it mustn’t be the one of this Mac. The first is for new shells. The others belong to shells that
+/// were kept running while the app was closed.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ReportKeys {
+    local: Vec<String>,
+    server: Vec<String>,
+}
+
+impl ReportKeys {
+    pub fn current() -> Self {
+        KEYS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Accepts these from now on.
+    pub fn accept(self) {
+        let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+        let ReportKeys { local, server } = &mut *keys;
+        for (known, more) in [(local, self.local), (server, self.server)] {
+            for key in more {
+                if !key.is_empty() && !known.contains(&key) {
+                    known.push(key);
+                }
+            }
+        }
+    }
+
+    fn of(&self, is_server: bool) -> &[String] {
+        if is_server { &self.server } else { &self.local }
+    }
+}
+
+/// What a report says after its key, or `None` if it isn’t from the shell.
+pub(crate) fn after_key(report: &str, is_server: bool) -> Option<&str> {
+    let (key, rest) = report.split_once(';')?;
+    let keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    keys.of(is_server).iter().any(|known| known == key).then_some(rest)
 }
 
 fn filled(script: &str, is_server: bool) -> String {
-    script.replace("{{ssh}}", SSH_FUNCTION).replace("{{key}}", report_key(is_server))
+    script.replace("{{ssh}}", SSH_FUNCTION).replace("{{key}}", &ReportKeys::current().of(is_server)[0])
 }
 
 /// What to run for a local tab.

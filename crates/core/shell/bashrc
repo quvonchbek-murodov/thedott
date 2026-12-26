@@ -9,6 +9,7 @@ elif [ -f ~/.profile ]; then . ~/.profile
 fi
 __thedott_ran=0
 __thedott_empty=
+__thedott_waits=
 __thedott_variables=
 # Only the shell on the Mac gets THEDOTT_SOCKETS.
 __thedott_scope=${THEDOTT_SOCKETS:+local}
@@ -86,8 +87,11 @@ fi
 bind -m emacs '"\e[7717~":"\C-e\C-u"' 2>/dev/null
 bind -m vi-insert '"\e[7717~":"\eS"' 2>/dev/null
 bind -m vi-command '"\e[7717~":"S"' 2>/dev/null
+# The user’s own part may show the status too.
+__thedott_restore() { return "$__thedott_status"; }
 PROMPT_COMMAND="__thedott_status=\$?
-${PROMPT_COMMAND}
+__thedott_restore
+${PROMPT_COMMAND:-}
 __thedott_precmd"
 if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)); then
   # The first part sets the flag in this shell; $(…) alone would set it in a subshell.
@@ -95,7 +99,7 @@ if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)); then
 elif [ -z "$(trap -p DEBUG)" ]; then
   # Older versions have no PS0. This runs before every command, so only the first after a prompt counts.
   __thedott_debug() {
-    [ "$__thedott_waits" = 1 ] && [ -z "$COMP_LINE" ] || return 0
+    [ "$__thedott_waits" = 1 ] && [ -z "${COMP_LINE:-}" ] || return 0
     __thedott_waits=0
     case "$1" in __thedott_*) return 0 ;; esac
     __thedott_ran=1

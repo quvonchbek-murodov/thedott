@@ -15,6 +15,9 @@ use crate::prompt;
 use crate::settings::Settings;
 use crate::terminal::{FinishedCommand, TerminalView, TerminalViewEvent};
 
+/// The status after ⌃C.
+const INTERRUPTED: i32 = 130;
+
 /// The shell reports its prompt just before it starts to read keys.
 const FIRST_KEY: Duration = Duration::from_millis(250);
 
@@ -41,10 +44,11 @@ impl Session {
                 self.look_again(window, cx);
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
-                self.offered_help = finished.exit_status.filter(|status| *status != 0).and_then(|_| {
-                    let output = self.terminal.read(cx).last_output()?;
-                    command_help::help(&finished.command, &output)
-                });
+                self.offered_help =
+                    finished.exit_status.filter(|status| ![0, INTERRUPTED].contains(status)).and_then(|_| {
+                        let output = self.terminal.read(cx).last_output()?;
+                        command_help::help(&finished.command, &output, self.host().is_some())
+                    });
                 self.docker_command_finished(&finished.command, cx);
                 if finished.command.contains("systemctl")
                     && let Some(monitor) = &self.monitor

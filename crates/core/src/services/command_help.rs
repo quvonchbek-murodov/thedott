@@ -1,10 +1,24 @@
+use std::sync::LazyLock;
 use std::time::{Duration, UNIX_EPOCH};
+
+use regex::Regex;
 
 use crate::models::file_item::file_name;
 use crate::services::plain_text::one_line;
+use crate::services::review_hints::pattern;
 use crate::services::{cluster_commands, timestamp};
 
 const LONGEST_NAME: usize = 100;
+/// More was printed long before the end.
+const LAST_LINES: usize = 60;
+
+static TAKEN_PORT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)address already in use|EADDRINUSE|port is already allocated|\bport \d+ is (already )?in use\b")
+});
+/// Times look similar, so there has to be an address or a space before the colon.
+static PORT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)(?:(?:\d+\.){3}\d+|\]|\*|::|\blocalhost|\s):(\d{2,5})\b|\bport (\d{2,5})\b|', (\d{2,5})\)")
+});
 
 /// What helps after a command has failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,8 +29,8 @@ pub struct Help {
     pub command: String,
 }
 
-/// Looks for what often goes wrong and is easily helped, given what the command has printed.
-pub fn help(command: &str, output: &str) -> Option<Help> {
+/// Looks for what often goes wrong and is easily helped, given what the command has printed on this Mac or a server.
+pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
     let other_shell = || {
         let shell = cluster_commands::missing_shell(command, output).filter(|shell| *shell != "sh")?;
         let (start, _) = command.trim().split_once(" -- ")?;
@@ -29,7 +43,48 @@ pub fn help(command: &str, output: &str) -> Option<Help> {
         let command = cluster_commands::debug_instead(command, output)?;
         Some(Help { text: text.into(), label: "Add tools", command })
     };
-    other_shell().or_else(debug).or_else(|| unlock(command, output))
+    other_shell()
+        .or_else(debug)
+        .or_else(|| unlock(command, output))
+        .or_else(|| pending(command, output))
+        .or_else(|| port(output, is_server))
+}
+
+/// Shows what has a port that the command wanted for itself.
+fn port(output: &str, is_server: bool) -> Option<Help> {
+    let mut lines = output.lines().rev().take(LAST_LINES);
+    // Some just take the next one.
+    let line = lines.find(|line| TAKEN_PORT.is_match(line) && !line.to_lowercase().contains("trying"))?;
+    let port: u16 = PORT.captures(line)?.iter().skip(1).flatten().next()?.as_str().parse().ok()?;
+    let command = match is_server {
+        true => format!("sudo ss -ltnp 'sport = :{port}'"),
+        false => format!("lsof -nP -iTCP:{port} -sTCP:LISTEN"),
+    };
+    Some(Help { text: format!("Another program already listens on port {port}."), label: "Show it", command })
+}
+
+/// Helm waits for a run that was stopped halfway, and nothing ends that by itself.
+fn pending(command: &str, output: &str) -> Option<Help> {
+    if !output.contains("another operation (install/upgrade/rollback) is in progress") {
+        return None;
+    }
+    let mut words = command.split_whitespace().skip_while(|word| file_name(word) != "helm");
+    let mut list = format!("{} list --pending --all-namespaces", words.next()?);
+    while let Some(word) = words.next() {
+        let value = match word {
+            "--kube-context" | "--kubeconfig" => words.next()?,
+            _ if word.starts_with("--kube-context=") || word.starts_with("--kubeconfig=") => "",
+            _ => continue,
+        };
+        // It would be another cluster without what the shell makes of it.
+        if [word, value].iter().any(|word| word.contains(['`', '$', '\'', '"', '\\', ';', '|', '&'])) {
+            return None;
+        }
+        list = format!("{list} {word} {value}").trim_end().into();
+    }
+    let text = "Another run of Helm still goes on or was stopped halfway. If nobody is deploying, “helm rollback” to the \
+                last version that worked frees the release.";
+    Some(Help { text: text.into(), label: "Show it", command: list })
 }
 
 /// Terraform leaves the lock behind if it was killed or lost its connection.

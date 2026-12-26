@@ -46,6 +46,10 @@ impl Session {
                 self.cluster_command_finished(&finished.command, cx);
                 self.offered_help =
                     finished.exit_status.filter(|status| ![0, INTERRUPTED].contains(status)).and_then(|_| {
+                        // Agents write about failures that others had.
+                        if coding_agents::agent_in(&finished.command).is_some() {
+                            return None;
+                        }
                         let output = self.terminal.read(cx).last_output()?;
                         command_help::help(&finished.command, &output, self.host().is_some())
                     });

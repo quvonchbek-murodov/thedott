@@ -28,6 +28,13 @@ static RUNS_ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Git says how a new branch is pushed for the first time.
+static UPSTREAM: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^\s*(git push --set-upstream [\w.][\w./-]* [\w.][\w./#+@-]*)\s*$"));
+static BROKEN_SERVICE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^Job for ([\w][\w@.:-]*) failed"));
+static PACKAGE_LOCK: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"Could not get lock /var/lib/\S+ It is held by process (\d+)(?: \(([\w.-]+)\))?"));
+
 /// What helps after a command has failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Help {
@@ -56,6 +63,11 @@ pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
         .or_else(|| unlock(command, output))
         .or_else(|| pending(command, output))
         .or_else(|| port(command, output, is_server))
+        .or_else(|| upstream(command, output))
+        .or_else(|| docker_rights(command, output))
+        .or_else(|| broken_service(command, output))
+        .or_else(|| package_lock(command, output))
+        .or_else(|| full_disk(command, output, is_server))
 }
 
 /// Shows what has a port that the command wanted for itself.
@@ -75,6 +87,61 @@ fn port(command: &str, output: &str, is_server: bool) -> Option<Help> {
         (false, true) => format!("lsof -nP -iUDP:{port}"),
     };
     Some(Help { text: format!("Another program already listens on port {port}."), label: "Show it", command })
+}
+
+/// Puts what git has suggested for a new branch at the prompt.
+fn upstream(command: &str, output: &str) -> Option<Help> {
+    // It counts for the folder that git was in.
+    let is_here = command.contains("git push") && !["cd ", "-C", "--git-dir"].iter().any(|word| command.contains(word));
+    if !is_here || !output.contains("has no upstream branch") {
+        return None;
+    }
+    let command = UPSTREAM.captures(output)?[1].to_string();
+    Some(Help { text: "This branch isn’t on the server yet.".into(), label: "Push it", command })
+}
+
+fn docker_rights(command: &str, output: &str) -> Option<Help> {
+    let is_refused = output.contains("permission denied while trying to connect to the") && output.contains("docker");
+    let command = command.trim();
+    if !is_refused || !command.starts_with("docker ") || !is_simple(command) {
+        return None;
+    }
+    let text = "Your user may not use Docker here. Only root and the members of the group docker may.";
+    Some(Help { text: text.into(), label: "Use sudo", command: format!("sudo {command}") })
+}
+
+/// Systemd only says where the reason can be read.
+fn broken_service(command: &str, output: &str) -> Option<Help> {
+    if RUNS_ELSEWHERE.is_match(command) {
+        return None;
+    }
+    let service = &BROKEN_SERVICE.captures(output)?[1];
+    let start = if command.contains("sudo ") { "sudo " } else { "" };
+    let scope = if command.contains("--user") { "--user " } else { "" };
+    let command = format!("{start}journalctl {scope}-u {service} -n 50 --no-pager");
+    Some(Help { text: format!("{service} didn’t start. Its log says why."), label: "Show log", command })
+}
+
+fn package_lock(command: &str, output: &str) -> Option<Help> {
+    let lock = PACKAGE_LOCK.captures(output).filter(|_| !RUNS_ELSEWHERE.is_match(command))?;
+    let name = lock.get(2).map_or_else(String::new, |name| format!(" ({})", name.as_str()));
+    let text = format!(
+        "Another program{name} is installing packages. Often it is the automatic update, which ends by itself. Don’t \
+         delete the lock."
+    );
+    Some(Help { text, label: "Show it", command: format!("ps -o pid,etime,args -p {}", &lock[1]) })
+}
+
+/// A disk can also be full because it has too many files.
+fn full_disk(command: &str, output: &str, is_server: bool) -> Option<Help> {
+    if !output.contains("No space left on device") || RUNS_ELSEWHERE.is_match(command) {
+        return None;
+    }
+    let text =
+        "A disk is full, or has too many files. “What Takes Up Space…” in the Terminal menu finds what is large.";
+    // On a Mac, one table has both.
+    let command = if is_server { "df -h; df -i" } else { "df -h" };
+    Some(Help { text: text.into(), label: "Show disks", command: command.into() })
 }
 
 /// Helm waits for a run that was stopped halfway, and nothing ends that by itself.

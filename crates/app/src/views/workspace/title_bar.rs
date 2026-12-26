@@ -97,6 +97,25 @@ fn aws_profile(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement +
     }))
 }
 
+/// Shows that git waits to go on with something, with a menu of the ways out.
+fn unfinished_git(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let (unfinished, session) = (session.read(cx).unfinished_git()?, session.clone());
+    let color = theme::host_color(HostColor::Orange, cx);
+    let button = Button::new("unfinished-git")
+        .xsmall()
+        .ghost()
+        .child(div().text_color(color).child(unfinished.title()))
+        .tooltip("Git hasn’t finished this here");
+    Some(button.dropdown_menu(move |menu, _, _| {
+        unfinished.commands().into_iter().fold(menu, |menu, (title, command)| {
+            let session = session.clone();
+            menu.item(PopupMenuItem::new(title).on_click(move |_, window, cx| {
+                session.update(cx, |session, cx| session.suggest(&command, window, cx));
+            }))
+        })
+    }))
+}
+
 /// Shows the limit of the plan that is used up the most, once that is worth knowing.
 fn plan_limit(limits: &[Limit], cx: &App) -> Option<impl IntoElement + use<>> {
     let most = limits.iter().max_by_key(|limit| limit.percent).filter(|limit| limit.percent >= LIMIT_SHOWN)?;
@@ -145,7 +164,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let aws_profile = aws_profile(session, cx);
+        let (aws_profile, unfinished_git) = (aws_profile(session, cx), unfinished_git(session, cx));
         let session = session.read(cx);
         let (context_size, queued) = (session.context_size(cx), session.queued().len());
         let is_working = session.program_status(cx).is_some_and(|status| status.state == ProgramState::Working);
@@ -244,6 +263,7 @@ impl Workspace {
                                     .child(div().text_color(red).child(format!("−{removed}")))
                             }))
                     }))
+                    .children(unfinished_git)
                     .children(cluster.map(|(color, label, hint)| {
                         div()
                             .id("cluster-context")

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::Context;
-use thedott_core::services::git_branch::{self, Checkout};
+use thedott_core::services::git_branch::{self, Checkout, Unfinished};
 
 use super::Session;
 
@@ -12,6 +12,11 @@ const PAUSE: Duration = Duration::from_millis(100);
 impl Session {
     pub fn branch(&self) -> Option<&str> {
         self.checkout.as_ref().map(|checkout| checkout.branch.as_str())
+    }
+
+    /// What git has begun there and waits to go on with.
+    pub fn unfinished_git(&self) -> Option<Unfinished> {
+        self.checkout.as_ref()?.unfinished
     }
 
     /// The top folder, if the shell is in an additional worktree of a repository.

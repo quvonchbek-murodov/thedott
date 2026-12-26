@@ -150,6 +150,7 @@
 <h2>Reviewing changes</h2>
 <p>Press <kbd>⇧⌘R</kbd>, or click the branch in the title bar. The folder has to be in a git repository, on your Mac or on a server.</p>
 <ul><li><b>Last turn</b> shows what changed since you sent your last message to the agent.</li><li><b>Earlier turns</b> compares with how the files were before one of the last 20 turns that changed something. <b>Discard all…</b> then goes back to that point, and Undo brings everything back, step by step if you went back more than once. Files that git ignored at that time are left alone. It works with every agent whose turns the app can tell apart, until you quit the app.</li><li><b>Last commit</b> shows everything that isn’t committed.</li><li><b>Whole branch</b> compares with the main branch.</li></ul>
+<h3>When git is in the middle of something</h3><p>After a conflict, a merge or rebase waits until somebody goes on with it, and that is easily forgotten, by people and by agents. The title bar then says <b>Rebasing</b>, <b>Merging</b>, <b>Cherry-picking</b>, <b>Reverting</b>, <b>Applying patches</b> or <b>Bisecting</b> beside the branch. Click it for the ways out. Each puts its command at the prompt, such as <code>git rebase --abort</code>.</p>
 <h3>Mark files as read</h3><p>Click the circle beside a file, or press <kbd>⇧⌘M</kbd> for the one you are at. It folds, and the next unread file is shown. The top says how many you have read. If a file changes afterwards, it says “Changed since you read it”, and the button beside that shows only what is new. The marks stay when you commit, count in all windows, and last until you quit the app.</p>
 <h3>History</h3><p><b>History</b> lists the commits of the branch you are on, with their authors, branches and tags. Click one to read its message and what it changed. A merge shows what it brought into the branch. Nothing can be changed there.</p>
 <h3>What is easily missed</h3><p>A triangle marks files with changes that are worth a second look. The words beside it say what was found:</p>
@@ -348,6 +349,16 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <section id="new">
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.9.6</h3>
+<ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>
+<li>After some failures, a button offers the next step: a port that is taken, a locked Terraform state, a Helm release that hangs, or an image without a shell.</li>
+<li>The title bar shows how full the context of an agent is, and until when a long conversation is cached. After it was compacted, you can remind the agent of what you asked before.</li>
+<li>The review marks tests that check less than before, and the title bar says when a merge or rebase isn’t finished.</li>
+<li>Docker shows containers that no longer match their Compose file, or whose service is gone from it.</li>
+<li>On a server, you learn which cron jobs never run and which services won’t come back after a restart. <b>Save state</b> keeps what explains a problem before you restart.</li>
+<li>“What has changed here” also covers the keys that may log in and the cron jobs of users.</li>
+<li>If all pods with a problem are on the same node, the cluster pane says so.</li>
+<li>Uploads that replace a file keep the old one until the new one is complete, and give nobody else access to it.</li></ul>
 <h3>0.9.5</h3>
 <ul><li>Windows open where they were and as large as they were.</li>
 <li>If you save a file that a program waits for and then don’t close the terminal after all, the program goes on.</li>

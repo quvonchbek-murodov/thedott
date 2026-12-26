@@ -360,7 +360,9 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>If all pods with a problem are on the same node, the cluster pane says so.</li>
 <li>A file that isn’t text can’t freeze the window any more if you print it, and the prompt comes back after a picture was cut off.</li>
 <li>Before several lines are pasted into a shell that would run each at once, you are asked there too, for example in a container.</li>
-<li>Uploads that replace a file keep the old one until the new one is complete, and give nobody else access to it.</li></ul>
+<li>Uploads that replace a file keep the old one until the new one is complete, and give nobody else access to it.</li>
+<li>Discarding changes also takes them out of what is staged, and leaves files alone that git was told to overlook. Undo brings back exactly the same files, and can be tried again if it stopped halfway.</li>
+<li>The search in the terminal says when nothing is found, and a program that floods the terminal can’t freeze the window any more.</li></ul>
 <h3>0.9.5</h3>
 <ul><li>Windows open where they were and as large as they were.</li>
 <li>If you save a file that a program waits for and then don’t close the terminal after all, the program goes on.</li>

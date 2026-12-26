@@ -97,14 +97,30 @@ list_changes() {
   ! g diff-tree -r --diff-filter=T "$@" | grep -Eq '^:(160000|[0-7]+ 160000)' ||
     { echo 'A file has become a repository of its own here, or the other way round. Change that by hand.' >&2; return 1; }
 }
-# To bring back a file, git deletes what stands where its folder was. That must not be more than was asked for.
+# To bring back a file, git deletes what stands in its place or where its folder was. That must not be more than was
+# asked for.
 check_folders() {
   names < "$STORE/new" > "$STORE/removed"
-  xargs -0 sh -c 'for f do while case $f in */*) ;; *) false ;; esac; do f=${f%/*}
+  xargs -0 sh -c 'for f do [ -L "$f" ] || [ ! -d "$f" ] || find "./$f" ! -type d -print0
+    while case $f in */*) ;; *) false ;; esac; do f=${f%/*}
     if [ -L "$f" ] || { [ -e "$f" ] && [ ! -d "$f" ]; }; then printf "%s\0" "$f"; fi; done; done' sh < "$STORE/old" |
-    names > "$STORE/blocking" || return 1
-  blocking=$(LC_ALL=C sort "$STORE/blocking" "$STORE/removed" "$STORE/removed" | LC_ALL=C uniq -u | head -n 1)
-  [ -z "$blocking" ] || { printf 'There was a folder where “%s” is now. Move that away first.\n' "$blocking" >&2; return 1; }
+    names | sed 's/^\.\///' > "$STORE/blocking" || return 1
+  blocking=$(LC_ALL=C sort -u "$STORE/blocking" | LC_ALL=C comm -23 - "$STORE/removed" | head -n 1)
+  [ -z "$blocking" ] || { printf '“%s” is where something else was before. Move that away first.\n' "$blocking" >&2; return 1; }
+}
+# Keeps only what is in both lists with -12, or only in the first one with -23. The second one has a line for each path.
+pick() {
+  names < "$STORE/$1" | LC_ALL=C comm "$3" - "$STORE/$2" | tr '\n\001' '\0\n' > "$STORE/left" && mv -f "$STORE/left" "$STORE/$1"
+}
+# Leaves out paths that lead to the same file as one in a list. On a Mac, `readme` and `README` do.
+without_twins() {
+  xargs -0 ls -di -- < "$STORE/$1" 2>/dev/null | awk '{ print $1 }' > "$STORE/numbers"
+  xargs -0 sh -c 'numbers=$1; shift; for f do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      number=$(ls -di -- "$f"); number=${number#"${number%%[! ]*}"}
+      ! grep -qx "${number%% *}" "$numbers" || continue
+    fi
+    printf "%s\0" "$f"; done' sh "$STORE/numbers"
 }
 # Leaves out paths where a folder is now, and those that lead through a link, because git gives up at them.
 only_files() {
@@ -112,15 +128,23 @@ only_files() {
     folder=$f; while case $folder in */*) ;; *) false ;; esac; do folder=${folder%/*}; [ ! -L "$folder" ] || continue 2; done
     printf "%s\0" "$f"; done' sh
 }
+# What went away together with the removed files, because its path led to the same file.
+find_lost() {
+  g diff-files -z --name-only --diff-filter=D --ignore-submodules=all | names | LC_ALL=C comm -23 - "$STORE/removed" |
+    tr '\n\001' '\0\n' >> "$STORE/old"
+}
 put_back() {
   use_own_path
-  problem=
-  # Without names, `checkout` would switch to another commit.
-  said=$([ ! -s "$STORE/new" ] || xargs -0 rm -f -- < "$STORE/new" 2>&1) &&
-    said=$([ ! -s "$STORE/old" ] || PATH="$own" xargs -0 "$git" -c core.fsmonitor=false checkout -q "$1" -- < "$STORE/old" 2>&1) ||
+  problem= removed=
+  # Without names, `checkout` would switch to another commit. On a Mac, git would write accents in the names in another way
+  # than they may be in the repository.
+  said=$([ ! -s "$STORE/new" ] || xargs -0 rm -f -- < "$STORE/new" 2>&1) && removed=yes && find_lost &&
+    said=$([ ! -s "$STORE/old" ] || PATH="$own" xargs -0 "$git" -c core.fsmonitor=false -c core.precomposeunicode=false checkout -q "$1" -- < "$STORE/old" 2>&1) ||
     problem=$(printf '%s\nNot all files could be changed.\n' "$said" | grep . | head -n 1)
   # If git gave up here, `AFTER` would still hold files that are gone.
-  cat "$STORE/new" "$STORE/old" | only_files | g update-index --add --remove --replace -z --stdin 2>/dev/null
+  if [ -n "$removed" ]; then g update-index --force-remove -z --stdin < "$STORE/new" 2>/dev/null
+  else only_files < "$STORE/new" | g update-index --add --remove --replace -z --stdin 2>/dev/null; fi
+  only_files < "$STORE/old" | g update-index --add --remove --replace -z --stdin 2>/dev/null
   AFTER=$(g write-tree) || exit 1
 }
 "#;
@@ -147,6 +171,70 @@ if [ -s "$STORE/skipped-$BASE" ]; then
       if (is_skipped) print > spared; else print }' "$STORE/skipped" - | tr '\n\001' '\0\n' > "$STORE/left" || exit 1
   mv -f "$STORE/left" "$STORE/new" || exit 1
 fi
+"#;
+
+/// Adds files to `NEW` that were there in the state `BASE` and still are, but that git ignores by now or that have become
+/// very large.
+const KEEP_EXISTING: &str = r#"
+keep_existing() {
+  g diff-tree -r -z --name-only --diff-filter=D "$BASE" "$NEW" -- "$@" > "$STORE/gone" &&
+    g diff-tree -r -z --name-only --diff-filter=A "$BASE" "$NEW" > "$STORE/added" || return 1
+  without_twins added < "$STORE/gone" |
+    xargs -0 sh -c 'for f do [ ! -e "$f" ] && [ ! -L "$f" ] || find "./$f" \( -type f -o -type l \) -print0; done' sh |
+    only_files | g update-index --add -z --stdin && NEW=$(g write-tree)
+}
+"#;
+
+/// Takes the files out of `new` and `old` that git was told to overlook. Nobody sees what was changed in them, and it
+/// isn’t in the state. One of these is then in `overlooked`.
+const LEAVE_OVERLOOKED: &str = r#"
+g ls-files -v -z | tr '\n\0' '\001\n' | LC_ALL=C sed -n 's/^[Sa-z] //p' | tr '\n\001' '\0\n' |
+  xargs -0 sh -c 'for f do { [ -e "$f" ] || [ -L "$f" ]; } && printf "%s\0" "$f"; done; :' sh | names > "$STORE/hidden"
+overlooked=
+if [ -s "$STORE/hidden" ]; then
+  overlooked=$(cat "$STORE/new" "$STORE/old" | names | LC_ALL=C comm -12 - "$STORE/hidden" | head -n 1)
+  pick new hidden -23 && pick old hidden -23 || exit 1
+fi
+"#;
+
+/// Remembers for the state `NEW` what isn’t in it and would be lost: how files really are if git changes them when it takes
+/// them, such as line ends, and what is staged.
+const REMEMBER: &str = r#"
+keep_raw() {
+  cat "$STORE/new" "$STORE/old" | only_files |
+    xargs -0 sh -c 'for f do [ -r "$f" ] && printf "./%s\0" "$f"; done; :' sh |
+    xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune -type f -size -16384 -print0' sh |
+    names | LC_ALL=C grep -v "$(printf '\001')" > "$STORE/raw-$NEW"
+  g hash-object -w --no-filters --stdin-paths < "$STORE/raw-$NEW" > "$STORE/hashes-$NEW" 2>/dev/null || rm -f "$STORE/raw-$NEW"
+}
+bring_back_raw() {
+  [ -s "$STORE/raw-$1" ] && g hash-object --no-filters --stdin-paths < "$STORE/raw-$1" > "$STORE/hashes" 2>/dev/null || return 0
+  paste -d ' ' "$STORE/hashes" "$STORE/hashes-$1" "$STORE/raw-$1" | while IFS= read -r line; do
+    now=${line%% *} line=${line#* }
+    [ "$now" = "${line%% *}" ] || g cat-file blob "${line%% *}" > "${line#* }"
+  done
+}
+zeros=$(printf %s "$EMPTY" | sed 's/./0/g')
+# Runs something with the index of the repository.
+staged() { ( unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; "$@" ); }
+no_longer_staged() {
+  xargs -0 sh -c 'zeros=$1; shift; for f do printf "0 %s\t%s\0" "$zeros" "$f"; done' sh "$zeros" < "$1"
+}
+# What was discarded would still be in the next commit.
+unstage() {
+  [ -n "$HEAD_NOW" ] && [ ! -e "$dir/MERGE_HEAD" ] && [ -z "$("$git" ls-files -u | head -n 1)" ] || return 0
+  cat "$STORE/new" "$STORE/old" | names > "$STORE/touched"
+  tr '\n\001' '\0\n' < "$STORE/touched" | xargs -0 "$git" diff-index --cached -z --name-only HEAD -- | names |
+    LC_ALL=C comm -12 - "$STORE/touched" | tr '\n\001' '\0\n' > "$STORE/paths-$NEW"
+  [ -s "$STORE/paths-$NEW" ] || return 0
+  xargs -0 "$git" ls-files -s -z -- < "$STORE/paths-$NEW" > "$STORE/staged-$NEW" || return 1
+  { no_longer_staged "$STORE/paths-$NEW"; xargs -0 "$git" ls-tree -r -z HEAD -- < "$STORE/paths-$NEW"; } |
+    "$git" update-index -z --index-info
+}
+stage_again() {
+  [ -s "$STORE/paths-$1" ] && xargs -0 "$git" diff-index --cached --quiet HEAD -- < "$STORE/paths-$1" || return 0
+  { no_longer_staged "$STORE/paths-$1"; cat "$STORE/staged-$1"; } | "$git" update-index -z --index-info
+}
 "#;
 
 /// Commits the files listed in the store as they are in `STATE`. This is prepared in an index of its own, so that nothing
@@ -443,8 +531,10 @@ impl Repository {
             }
             return parse(&self.read(&format!("{SHOW_CHANGES}COMMIT={name}\n{}", commit_history::SHOW))?);
         }
+        // Compared with an earlier state, a file isn’t gone only because git ignores it now.
+        let keep = if matches!(base, Base::Snapshot(_)) { "keep_existing 2>/dev/null\n" } else { "" };
         let body = format!(
-            "{SHOW_CHANGES}{}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
+            "{SHOW_CHANGES}{PUT_BACK}{KEEP_EXISTING}{}{keep}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
              show_changes \"$BASE\" \"$NEW\" g",
             set_base(base)?
         );
@@ -482,22 +572,26 @@ impl Repository {
     /// Puts files back to how they were in the base, or all of them if none are named.
     pub fn discard(&self, base: &Base, paths: &[&str]) -> Result<Discarded, FileError> {
         let paths: String = paths.iter().map(|path| format!(" {}", quoted(path))).collect();
-        // Files that git ignores or that are very large aren’t in the state yet, but would be overwritten.
+        // For git, a name also stands for everything in a folder of that name, so the lists are checked again.
         let body = format!(
-            "{}g diff-tree -r -z --name-only --diff-filter=D \"$BASE\" \"$NEW\" --{paths} > \"$STORE/gone\" || exit 1\n\
-             xargs -0 sh -c 'for f do [ ! -e \"$f\" ] && [ ! -L \"$f\" ] || \
-             find \"./$f\" \\( -type f -o -type l \\) -print0; done' sh \
-             < \"$STORE/gone\" | only_files | g update-index --add -z --stdin && NEW=$(g write-tree) || exit 1\n\
-             list_changes \"$BASE\" \"$NEW\" --{paths} || exit 1\n{SPARE_SKIPPED}\
-             [ -s \"$STORE/new\" ] || [ -s \"$STORE/old\" ] || {{ echo 'There is nothing here that can be discarded.' >&2; exit 1; }}\n\
-             check_folders || exit 1\n\
-             put_back \"$BASE\"\n\
+            "{PUT_BACK}{KEEP_EXISTING}{REMEMBER}{}set --{paths}\nkeep_existing \"$@\" || exit 1\n\
+             list_changes \"$BASE\" \"$NEW\" -- \"$@\" || exit 1\n\
+             if [ $# -gt 0 ]; then printf '%s\\0' \"$@\" | names > \"$STORE/asked\"\n\
+             pick new asked -12 && pick old asked -12 || exit 1; fi\n{SPARE_SKIPPED}{LEAVE_OVERLOOKED}\
+             [ -s \"$STORE/new\" ] || [ -s \"$STORE/old\" ] || {{ [ -z \"$overlooked\" ] ||\n\
+             printf 'Git was told to overlook “%s”, so it is left alone.\\n' \"$overlooked\" >&2\n\
+             echo 'There is nothing here that can be discarded.' >&2; exit 1; }}\n\
+             check_folders || exit 1\nkeep_raw\nput_back \"$BASE\"\n\
+             [ -n \"$problem\" ] || staged unstage 2>/dev/null ||\n\
+             problem='The files are as before, but git still has some of the changes staged.'\n\
              [ -n \"$problem\" ] || [ ! -s \"$STORE/spared\" ] || problem=$(printf \
              '“%s” was there before, but git didn’t keep track of it. It is left alone.' \"$(head -n 1 \"$STORE/spared\")\")\n\
+             [ -n \"$problem\" ] || [ -z \"$overlooked\" ] ||\n\
+             problem=$(printf 'Git was told to overlook “%s”, so it is left alone.' \"$overlooked\")\n\
              printf '%s\\0%s\\0%s' \"$NEW\" \"$AFTER\" \"$problem\"",
             set_base(base)?
         );
-        let output = String::from_utf8_lossy(&self.run(&(PUT_BACK.to_string() + &body))?).into_owned();
+        let output = String::from_utf8_lossy(&self.run(&body)?).into_owned();
         let mut parts = output.splitn(3, '\0');
         let mut state = || parts.next().filter(|name| is_name(name)).map(String::from).ok_or(FileError::Malformed);
         let (before, after) = (state()?, state()?);
@@ -511,18 +605,25 @@ impl Repository {
         if !is_name(before) || !is_name(after) {
             return Err(FileError::Malformed);
         }
-        // Where a file has given way to a folder, git takes only the files in that folder.
+        // Where a file has given way to a folder, git takes only the files in that folder. An earlier try may have stopped
+        // halfway, so some files can be as they were before already.
         let body = format!(
-            "list_changes {before} {after} || exit 1\n\
+            "{PUT_BACK}{REMEMBER}list_changes {before} {after} || exit 1\n\
              cat \"$STORE/new\" \"$STORE/old\" > \"$STORE/touched\"\n\
-             only_files < \"$STORE/touched\" | g update-index --add --remove -z --stdin && NEW=$(g write-tree) || exit 1\n\
-             since=$(xargs -0 \"$git\" -c core.quotePath=false diff-tree -r --name-only {after} \"$NEW\" -- < \"$STORE/touched\") || exit 1\n\
+             g diff-tree -r -z --name-only --diff-filter=D {before} {after} > \"$STORE/gone\" || exit 1\n\
+             names < \"$STORE/gone\" > \"$STORE/missing\"; cp \"$STORE/touched\" \"$STORE/there\"; pick there missing -23\n\
+             {{ cat \"$STORE/there\"; without_twins there < \"$STORE/gone\"; }} | only_files |\n\
+             g update-index --add --remove -z --stdin && NEW=$(g write-tree) || exit 1\n\
+             changed() {{ xargs -0 \"$git\" diff-tree -r -z --name-only \"$1\" \"$NEW\" -- < \"$STORE/touched\" | names; }}\n\
+             changed {before} > \"$STORE/changed-before\"\n\
+             since=$(changed {after} | LC_ALL=C comm -12 - \"$STORE/changed-before\" | head -n 1)\n\
              [ -z \"$since\" ] || {{ printf '“%s” has changed since then, so nothing was brought back.\\n' \
-             \"$(printf '%s\\n' \"$since\" | head -n 1)\" >&2; exit 1; }}\n\
+             \"$since\" >&2; exit 1; }}\n\
              check_folders || exit 1\n\
-             put_back {before}\n[ -z \"$problem\" ] || {{ printf '%s\\n' \"$problem\" >&2; exit 1; }}"
+             put_back {before}\n[ -z \"$problem\" ] || {{ printf '%s\\n' \"$problem\" >&2; exit 1; }}\n\
+             bring_back_raw {before}\nstaged stage_again {before} 2>/dev/null || :"
         );
-        self.run(&(PUT_BACK.to_string() + &body)).map(drop)
+        self.run(&body).map(drop)
     }
 
     /// Commits files as they were in `changes`: `gone` are the paths that no longer exist, `kept` the others. Returns the

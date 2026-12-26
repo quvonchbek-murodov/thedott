@@ -213,7 +213,12 @@ pub struct Contents {
 }
 
 pub fn contents(connection: Option<&SshConnection>, path: &str) -> Result<Contents, FileError> {
-    let script = "changes=$(git status --porcelain --untracked-files=normal) || exit 1\nbranch=$(git symbolic-ref -q --short HEAD)\n\
+    let script = "changes=$(git status --porcelain --untracked-files=normal) || exit 1\n\
+         # Git doesn’t tell about changes in files that it was told to overlook.\n\
+         [ -n \"$changes\" ] || changes=$(git ls-files -v -z | tr '\\n\\0' '\\001\\n' | LC_ALL=C sed -n 's/^[Sa-z] //p' |\n\
+         tr '\\n\\001' '\\0\\n' | xargs -0 sh -c 'for f do [ ! -f \"$f\" ] || [ -L \"$f\" ] ||\n\
+         [ \"$(git hash-object -- \"$f\")\" = \"$(git rev-parse \":$f\")\" ] || echo yes; done' sh | head -n 1)\n\
+         branch=$(git symbolic-ref -q --short HEAD)\n\
          printf '%s\\0%s\\0' \"$branch\" \"${changes:+yes}\"\n\
          git ls-files -z -o -i --exclude-standard --directory | head -c 4000";
     // The last name may be cut in the middle of a letter.

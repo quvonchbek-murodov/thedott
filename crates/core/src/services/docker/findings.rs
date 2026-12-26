@@ -1,4 +1,4 @@
-use super::{Container, Containers};
+use super::{Comparison, Container, Containers, compose};
 use crate::services::overview::ContainerState;
 use crate::services::shell_integration::quoted;
 
@@ -16,7 +16,7 @@ pub struct Finding {
 }
 
 /// What is easily missed. On a server, that also is what only matters there.
-pub fn findings(found: &Containers, is_server: bool) -> Vec<Finding> {
+pub fn findings(found: &Containers, comparison: &Comparison, is_server: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut add = |is_urgent, text, command| findings.push(Finding { text, is_urgent, command });
     for container in &found.containers {
@@ -49,6 +49,20 @@ pub fn findings(found: &Containers, is_server: bool) -> Vec<Finding> {
             let command = container.project.as_ref().filter(|project| project.has_files());
             let command = command.map(|project| ("Start anew", project.command(&container.tool, "up -d")));
             add(false, format!("{name} still runs an older {image} than the one that is here."), command);
+        }
+    }
+    for project in compose::projects(found) {
+        let own = || found.containers.iter().filter(|container| container.project.as_ref() == Some(project));
+        let changed: Vec<_> = own().filter(|container| comparison.changed.contains(&container.id)).collect();
+        if !changed.is_empty() {
+            let text = format!("The Compose file has other settings now than {} runs with.", names(&changed));
+            add(false, text, Some(("Start anew", project.command(&found.tool, "up -d"))));
+        }
+        let left: Vec<_> = own().filter(|container| comparison.left_over.contains(&container.id)).collect();
+        if !left.is_empty() {
+            let quoted: Vec<_> = left.iter().map(|container| quoted(&container.name)).collect();
+            let text = format!("Still running, but no longer in the Compose file: {}.", names(&left));
+            add(false, text, Some(("Stop", format!("{} stop {}", found.tool, quoted.join(" ")))));
         }
     }
     if is_server {

@@ -4,7 +4,9 @@ use std::ops::Deref;
 use serde::Deserialize;
 
 use super::TEXT_LENGTH;
+use super::compose::Service;
 use super::storage::{Image, bytes};
+use crate::models::file_item::parent;
 use crate::services::ci_log::without_codes;
 use crate::services::overview::{self, ContainerState};
 use crate::services::plain_text::one_line;
@@ -20,6 +22,8 @@ pub struct Container {
     /// The checksum of the image it was made from.
     pub image_id: String,
     pub project: Option<Project>,
+    /// `None` for one that was started for a single command.
+    pub service: Option<Service>,
     pub ports: Vec<Port>,
     /// The names of the volumes it uses.
     pub volumes: Vec<String>,
@@ -58,13 +62,29 @@ impl Container {
 pub struct Project {
     pub name: String,
     files: Vec<String>,
+    /// Where its paths begin, and its files with variables, if they aren’t the usual ones.
+    folder: Option<String>,
+    variables: Vec<String>,
 }
 
 impl Project {
     /// Without its files, Compose would take those of the folder that the shell is in.
     pub fn command(&self, tool: &str, action: &str) -> String {
-        let files: String = self.files.iter().map(|file| format!(" -f {}", quoted(file))).collect();
-        format!("{tool} compose -p {}{files} {action}", quoted(&self.name))
+        format!("{tool} compose {} {action}", self.options())
+    }
+
+    /// Where its paths begin.
+    pub(super) fn folder(&self) -> &str {
+        self.folder.as_deref().or(self.files.first().map(|file| parent(file))).unwrap_or("/")
+    }
+
+    pub(super) fn options(&self) -> String {
+        let usual = self.files.first().map(|file| parent(file));
+        let folder = Some(self.folder()).filter(|folder| usual.is_some_and(|usual| usual != *folder));
+        let folder = folder.map(|folder| format!(" --project-directory {}", quoted(folder))).unwrap_or_default();
+        let variables = self.variables.iter().map(|file| format!(" --env-file {}", quoted(file)));
+        let files = self.files.iter().map(|file| format!(" -f {}", quoted(file)));
+        format!("-p {}{folder}{}", quoted(&self.name), variables.chain(files).collect::<String>())
     }
 
     pub(super) fn starts_with_file(&self, path: &str) -> bool {
@@ -149,6 +169,12 @@ struct Details {
     is_removed: Option<bool>,
     project: Option<String>,
     files: Option<String>,
+    folder: Option<String>,
+    variables: Option<String>,
+    service: Option<String>,
+    settings: Option<String>,
+    version: Option<String>,
+    is_extra: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -256,6 +282,7 @@ fn container(tool: &str, line: &str, details: &mut HashMap<String, Details>) -> 
         failed_check: health.map(|_| one_line(&without_codes(last_check.unwrap_or_default()), TEXT_LENGTH)),
         image_id,
         project: details.as_ref().and_then(project),
+        service: details.as_ref().and_then(service),
         ports: details.as_ref().map(ports).unwrap_or_default(),
         restarts: details.as_ref().and_then(|details| details.restarts).unwrap_or(0),
         // Without details, nothing is claimed.
@@ -272,11 +299,32 @@ fn container(tool: &str, line: &str, details: &mut HashMap<String, Details>) -> 
 
 fn project(details: &Details) -> Option<Project> {
     let name = details.project.as_deref().filter(|name| !name.is_empty())?;
-    let files = details.files.as_deref().unwrap_or_default().split(',').filter(|file| !file.is_empty());
-    let files: Vec<_> = files.map(String::from).collect();
     // Others start in a folder that isn’t known here, or came through a pipe.
-    let are_whole = files.iter().all(|file| file.starts_with('/') && !file.contains(char::is_control));
-    Some(Project { name: one_line(name, TEXT_LENGTH), files: if are_whole { files } else { Vec::new() } })
+    let is_whole = |path: &str| path.starts_with('/') && !path.contains(char::is_control);
+    let list = |paths: &Option<String>| -> Vec<String> {
+        let paths = paths.as_deref().unwrap_or_default().split(',').filter(|path| !path.is_empty());
+        paths.map(String::from).collect()
+    };
+    let (mut files, variables) = (list(&details.files), list(&details.variables));
+    if !files.iter().chain(&variables).all(|path| is_whole(path)) {
+        files.clear();
+    }
+    let folder = details.folder.clone().filter(|folder| is_whole(folder));
+    Some(Project {
+        name: one_line(name, TEXT_LENGTH),
+        variables: if files.is_empty() { Vec::new() } else { variables },
+        files,
+        folder,
+    })
+}
+
+fn service(details: &Details) -> Option<Service> {
+    let is_extra = details.is_extra.as_deref().is_some_and(|text| text.eq_ignore_ascii_case("true"));
+    Some(Service {
+        name: details.service.clone().filter(|name| !name.is_empty() && !is_extra)?,
+        settings: details.settings.clone()?,
+        version: details.version.clone().unwrap_or_default(),
+    })
 }
 
 fn ports(details: &Details) -> Vec<Port> {

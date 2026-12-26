@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use thedott_core::services::docker::{Containers, Docker, Storage, Usage};
+use thedott_core::services::docker::{Comparison, Containers, Docker, Storage, Usage};
 use thedott_core::services::kubectl::Environment;
 use thedott_core::services::user_tool::Problem;
 
@@ -22,6 +22,8 @@ pub struct DockerMonitor {
     docker: Docker,
     found: Option<Containers>,
     usage: HashMap<String, Usage>,
+    /// `None` until it is found out again.
+    comparison: Option<Comparison>,
     storage: Option<Storage>,
     problem: Option<Problem>,
     is_looking: bool,
@@ -38,6 +40,7 @@ impl DockerMonitor {
             docker,
             found: None,
             usage: HashMap::new(),
+            comparison: None,
             storage: None,
             problem: None,
             is_looking: false,
@@ -55,6 +58,7 @@ impl DockerMonitor {
         self.docker.is_cancelled.store(true, Ordering::Relaxed);
         self.docker.is_cancelled = Arc::default();
         (self.is_looking, self.is_measuring) = (true, true);
+        self.comparison = None;
         self.start_looking(cx);
         let docker = self.docker.clone();
         self._measuring = cx.spawn(async move |this, cx| {
@@ -94,6 +98,17 @@ impl DockerMonitor {
                     cx.notify();
                     this.found.as_ref().is_some_and(|found| found.containers.iter().any(|container| container.is_up()))
                 })?;
+                // Files hardly change while nothing is done here.
+                let uncompared =
+                    this.read_with(cx, |this, _| this.found.clone().filter(|_| this.comparison.is_none()))?;
+                if let Some(found) = uncompared {
+                    let docker = docker.clone();
+                    let comparison = cx.background_executor().spawn(async move { docker.compare(&found) }).await;
+                    this.update(cx, |this, cx| {
+                        this.comparison = Some(comparison);
+                        cx.notify();
+                    })?;
+                }
                 if is_running {
                     let usage = cx.background_executor().spawn(async move { docker.usage() }).await;
                     this.update(cx, |this, cx| {
@@ -110,6 +125,10 @@ impl DockerMonitor {
 
     pub fn found(&self) -> Option<&Containers> {
         self.found.as_ref()
+    }
+
+    pub fn comparison(&self) -> Option<&Comparison> {
+        self.comparison.as_ref()
     }
 
     pub fn usage(&self, id: &str) -> Option<&Usage> {

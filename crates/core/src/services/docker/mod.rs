@@ -10,10 +10,12 @@ use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 use crate::services::user_tool::{self, Failure, Problem, Question};
 
+mod compose;
 mod containers;
 mod findings;
 mod storage;
 
+pub use compose::Comparison;
 pub use containers::{Container, Port, Project, Usage};
 pub use findings::{Finding, findings};
 pub use storage::{Image, Kind, Space, Storage, Volume};
@@ -36,7 +38,13 @@ const DETAILS: &str = concat!(
     r#""ports":{{json .NetworkSettings.Ports}},"mounts":{{json .Mounts}},"policy":{{json .HostConfig.RestartPolicy}},"#,
     r#""log":{{json .HostConfig.LogConfig}},"is_removed":{{json .HostConfig.AutoRemove}},"#,
     r#""project":{{json (index .Config.Labels "com.docker.compose.project")}},"#,
-    r#""files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}"#
+    r#""files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"#,
+    r#""folder":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"#,
+    r#""variables":{{json (index .Config.Labels "com.docker.compose.project.environment_file")}},"#,
+    r#""service":{{json (index .Config.Labels "com.docker.compose.service")}},"#,
+    r#""settings":{{json (index .Config.Labels "com.docker.compose.config-hash")}},"#,
+    r#""version":{{json (index .Config.Labels "com.docker.compose.version")}},"#,
+    r#""is_extra":{{json (index .Config.Labels "com.docker.compose.oneoff")}}}"#
 );
 
 /// Takes Podman if only that answers, like the overview, but not in place of a Docker that the user has chosen. If neither
@@ -119,6 +127,17 @@ impl Docker {
             r#""$tool" stats --no-stream --no-trunc --format '{{.ID}}	{{.CPUPerc}}	{{.MemUsage}}	{{.MemPerc}}'"#;
         // Without it, everything else is still worth showing.
         self.ask(script, PATIENCE).map(|output| containers::usage(&output)).unwrap_or_default()
+    }
+
+    /// How the containers differ from their Compose files. Only the files are read for it.
+    pub fn compare(&self, found: &Containers) -> Comparison {
+        let projects = compose::projects(found);
+        if projects.is_empty() {
+            return Comparison::default();
+        }
+        // Without it, everything else is still worth showing.
+        let output = self.ask(&compose::script(&projects), PATIENCE).unwrap_or_default();
+        compose::comparison(found, &projects, &output)
     }
 
     /// What takes up space. It can take long.

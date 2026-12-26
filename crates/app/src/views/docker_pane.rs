@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::HostColor;
 use thedott_core::services::broken_programs::BrokenProgram;
-use thedott_core::services::docker::{Container, Containers, Project, Storage, Usage, findings};
+use thedott_core::services::docker::{Comparison, Container, Containers, Project, Storage, Usage, findings};
 use thedott_core::services::overview::ContainerState;
 use thedott_core::services::shell_integration::quoted;
 
@@ -222,7 +222,8 @@ impl DockerPane {
     }
 
     fn findings(&self, found: &Containers, cx: &App) -> Option<impl IntoElement + use<>> {
-        let findings = findings(found, self.monitor.read(cx).is_on_server());
+        let monitor = self.monitor.read(cx);
+        let findings = findings(found, monitor.comparison().unwrap_or(&Comparison::default()), monitor.is_on_server());
         if findings.is_empty() {
             return None;
         }

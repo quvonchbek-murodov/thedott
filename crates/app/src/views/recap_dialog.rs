@@ -39,8 +39,12 @@ pub struct RecapDialog {
 /// Another agent is to go on with the work, and gets this request.
 pub struct HandOver(pub String);
 
+/// The agent in this terminal is to be told again what it may have forgotten.
+pub struct Remind(pub String);
+
 impl EventEmitter<DismissEvent> for RecapDialog {}
 impl EventEmitter<HandOver> for RecapDialog {}
+impl EventEmitter<Remind> for RecapDialog {}
 
 impl RecapDialog {
     pub fn new(agent: Option<RunningAgent>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -128,6 +132,27 @@ impl RecapDialog {
             .into_any_element()
     }
 
+    /// Stands between what the agent still knows in full and what it only has a summary of.
+    fn compaction(&self, reminder: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let note = "Compacted here. The agent only has a summary of what is below.";
+        let remind = reminder.map(|reminder| {
+            Button::new("remind")
+                .small()
+                .label("Remind the agent…")
+                .tooltip("Writes what you asked and decided into the agent’s input, and you send it")
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Remind(reminder.clone()))))
+        });
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(div().min_w_0().text_size(theme::SMALL_TEXT).text_color(cx.theme().muted_foreground).child(note))
+            .children(remind)
+            .into_any_element()
+    }
+
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let Some(recap) = &self.recap else {
@@ -137,8 +162,14 @@ impl RecapDialog {
             let detail = "Start Claude Code, Codex, Gemini CLI, OpenCode or Qwen Code in this terminal on this Mac, and send it a request first.";
             return ui::empty_state(IconName::Bot, "Nothing to recap", detail, cx).into_any_element();
         }
-        let turns: Vec<_> =
-            recap.turns.iter().enumerate().rev().map(|(index, turn)| self.turn(index, turn, cx)).collect();
+        let last_compacted = recap.turns.iter().rposition(|turn| turn.is_compacted);
+        let mut turns = Vec::new();
+        for (index, turn) in recap.turns.iter().enumerate().rev() {
+            if last_compacted == Some(index) {
+                turns.push(self.compaction(recap.reminder(), cx));
+            }
+            turns.push(self.turn(index, turn, cx));
+        }
         div()
             .id("turns")
             .size_full()

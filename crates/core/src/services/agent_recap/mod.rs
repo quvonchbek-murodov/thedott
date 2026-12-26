@@ -37,6 +37,10 @@ const HANDED_REQUESTS: usize = 8;
 const HANDED_FILES: usize = 30;
 const HANDED_REQUEST: usize = 400;
 const HANDED_ANSWER: usize = 1500;
+/// What the agent itself is reminded of. These are the words of the user, so more of them are kept.
+const REMINDED_REQUESTS: usize = 15;
+const REMINDED_REQUEST: usize = 800;
+const REMINDED_ANSWERS: usize = 20;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// What was asked and done in a conversation with an agent, the oldest first.
@@ -63,6 +67,8 @@ pub struct Turn {
     pub commands: Vec<AgentCommand>,
     pub questions: Vec<Question>,
     pub is_interrupted: bool,
+    /// Whether the agent only has a summary of it, because the conversation was compacted since.
+    pub is_compacted: bool,
     /// How long the agent worked, in seconds.
     seconds: i64,
     /// Whether it is a command of the agent’s program, many of which the agent never hears of.
@@ -176,20 +182,61 @@ impl Recap {
         if let Some(answer) = self.turns.iter().rev().map(|turn| &turn.answer).find(|answer| !answer.is_empty()) {
             let _ = write!(text, "\nThe last thing it said: {}\n", one_line(answer, HANDED_ANSWER));
         }
-        let mut files: Vec<&str> = Vec::new();
-        for file in self.turns.iter().rev().flat_map(|turn| &turn.files) {
-            if !files.contains(&file.as_str()) {
-                files.push(file);
-            }
-        }
-        if !files.is_empty() {
-            let more = if files.len() > HANDED_FILES { " and others" } else { "" };
-            files.truncate(HANDED_FILES);
-            let _ = write!(text, "\nIt changed {}{more}.\n", files.join(", "));
+        if let Some(files) = changed_files(self.turns.iter().rev()) {
+            let _ = write!(text, "\nIt changed {files}.\n");
         }
         text.push_str("\nLook at the current state of the files first, then finish what is missing.");
         secrets::hide(&text)
     }
+
+    /// What the user asked and decided before the conversation was compacted, in their own words, for the agent that may
+    /// have forgotten it. `None` if there is nothing like that. Leaves out what seems to be a password or key.
+    pub fn reminder(&self) -> Option<String> {
+        let turns: Vec<_> = self.turns.iter().filter(|turn| turn.is_compacted).collect();
+        let requests: Vec<_> = turns
+            .iter()
+            .filter(|turn| !turn.request.is_empty() && !turn.is_command)
+            .map(|turn| &turn.request)
+            .collect();
+        let questions = turns.iter().flat_map(|turn| &turn.questions);
+        let decisions: Vec<_> =
+            questions.filter_map(|question| Some((&question.text, question.answer.as_ref()?))).collect();
+        if requests.is_empty() && decisions.is_empty() {
+            return None;
+        }
+        let mut text = String::from("This conversation was compacted, so you may have lost details of it.");
+        if !requests.is_empty() {
+            text.push_str(" This is what I asked before, the oldest first. Where two differ, the later one counts:\n");
+        }
+        for request in requests.iter().skip(requests.len().saturating_sub(REMINDED_REQUESTS)) {
+            // Writing to a string can’t fail.
+            let _ = writeln!(text, "- {}", one_line(request, REMINDED_REQUEST));
+        }
+        if !decisions.is_empty() {
+            text.push_str("\nWhat I answered when you asked:\n");
+        }
+        for (question, answer) in decisions.iter().skip(decisions.len().saturating_sub(REMINDED_ANSWERS)) {
+            let _ = writeln!(text, "- {} {}", one_line(question, HANDED_REQUEST), one_line(answer, HANDED_REQUEST));
+        }
+        if let Some(files) = changed_files(turns.iter().rev().copied()) {
+            let _ = write!(text, "\nYou changed {files}.\n");
+        }
+        text.push_str("\nKeep to this, don’t do again what is done, and go on with what you were doing.");
+        Some(secrets::hide(&text))
+    }
+}
+
+/// The names of the files that were changed, those of the first turns first.
+fn changed_files<'a>(turns: impl Iterator<Item = &'a Turn>) -> Option<String> {
+    let mut files: Vec<&str> = Vec::new();
+    for file in turns.flat_map(|turn| &turn.files) {
+        if !files.contains(&file.as_str()) {
+            files.push(file);
+        }
+    }
+    let more = if files.len() > HANDED_FILES { " and others" } else { "" };
+    files.truncate(HANDED_FILES);
+    (!files.is_empty()).then(|| format!("{}{more}", files.join(", ")))
 }
 
 /// What was said and done in an agent. Blocks until done, and has no turns if nothing was said yet or that isn’t known.
@@ -308,6 +355,11 @@ impl Builder {
     fn forget(&mut self) {
         self.recap.turns.clear();
         self.messages.clear();
+    }
+
+    /// From here on, the agent only has a summary of what was before.
+    fn compact(&mut self) {
+        self.recap.turns.iter_mut().for_each(|turn| turn.is_compacted = true);
     }
 
     fn turn(&mut self) -> Option<&mut Turn> {

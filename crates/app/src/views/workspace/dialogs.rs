@@ -29,7 +29,7 @@ use crate::views::host_editor::{HostEditor, HostEditorEvent};
 use crate::views::name_dialog::{NameDialog, NameQuestion};
 use crate::views::permissions_dialog::PermissionsDialog;
 use crate::views::quick_open::{Choice, QuickOpen, QuickOpenEvent};
-use crate::views::recap_dialog::{HandOver, RecapDialog};
+use crate::views::recap_dialog::{HandOver, RecapDialog, Remind};
 use crate::views::session_search::{SessionSearch, SessionSearchEvent};
 use crate::views::settings_view::SettingsView;
 use crate::views::shortcuts_view::ShortcutsView;
@@ -344,8 +344,16 @@ impl Workspace {
         if !self.may_open::<RecapDialog>(window, cx) {
             return;
         }
-        let agent = self.session().and_then(|session| session.read(cx).local_agent(cx));
+        let session = self.session().cloned();
+        let agent = session.as_ref().and_then(|session| session.read(cx).local_agent(cx));
         let recap = cx.new(|cx| RecapDialog::new(agent, window, cx));
+        cx.subscribe_in(&recap, window, move |this, _, Remind(text): &Remind, window, cx| {
+            this.dismiss(window, cx);
+            if let Some(session) = &session {
+                this.send_to_agent(session, text.clone(), None, window, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&recap, window, |this, _, HandOver(request): &HandOver, window, cx| {
             this.dismiss(window, cx);
             this.ask_agent(Purpose::HandOver(request.clone()), window, cx);

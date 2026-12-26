@@ -9,6 +9,9 @@ pub(super) struct CodexReader;
 
 impl Reader for CodexReader {
     fn add(&mut self, recap: &mut Builder, entry: &Value, time: Option<i64>) {
+        if is_type(entry, "compacted") {
+            return recap.compact();
+        }
         let Some(event) = entry.get("payload") else { return };
         if is_type(entry, "response_item") {
             // Older versions of Codex write down commands only as the model asked for them.

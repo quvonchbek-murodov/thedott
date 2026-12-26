@@ -55,6 +55,7 @@ impl Reader for ClaudeReader {
                     self.answer(recap, message, time);
                 }
             }
+            Some("system") if text(entry, "subtype").as_deref() == Some("compact_boundary") => recap.compact(),
             _ => {}
         }
     }

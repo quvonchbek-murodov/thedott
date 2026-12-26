@@ -58,8 +58,6 @@ pub struct Workspace {
     layout: Entity<ResizableState>,
     dialog: Option<AnyView>,
     shown_question: Option<ShownQuestion>,
-    /// The keyboard was in the file being edited when the dialog appeared. What is typed next must not run in a shell.
-    returns_to_editor: bool,
     is_close_confirmed: bool,
     /// Stays as it was saved until the window is shown.
     frame: Option<WindowFrame>,
@@ -136,7 +134,6 @@ impl Workspace {
             layout: cx.new(Self::layout),
             dialog: None,
             shown_question: None,
-            returns_to_editor: false,
             is_close_confirmed: false,
             frame: saved.as_ref().and_then(|saved| saved.frame.clone()),
             focus: cx.focus_handle(),
@@ -321,7 +318,6 @@ impl Workspace {
         // Clicking the other one of two terminals makes it the active one.
         let (terminal, clicked) = (session.read(cx).terminal.focus_handle(cx), session.downgrade());
         cx.on_focus_in(&terminal, window, move |this, window, cx| {
-            this.returns_to_editor = false;
             let index = this.sessions.iter().position(|open| clicked == open.downgrade());
             if let Some(index) = index.filter(|index| *index != this.active) {
                 this.bring_forward(index, window, cx);

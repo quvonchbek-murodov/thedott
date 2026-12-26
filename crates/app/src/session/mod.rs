@@ -119,6 +119,8 @@ pub struct Session {
     files_error: Option<&'static str>,
     documents: Vec<Entity<Document>>,
     active_document: Option<Entity<Document>>,
+    /// Whether the user last typed in the editor and not in the shell.
+    was_in_editor: bool,
     /// A host the user connected to by typing `ssh`, offered for saving.
     suggested_host: Option<SshHost>,
     /// Work that was left on the server, offered at the first prompt after the login.
@@ -216,6 +218,7 @@ impl Session {
         // These also tell when another window or app comes to the front.
         let focus = terminal.focus_handle(cx);
         cx.on_focus_in(&focus, window, |this, _, cx| {
+            this.was_in_editor = false;
             this.terminal.update(cx, |terminal, _| terminal.report_focus(true))
         })
         .detach();
@@ -235,6 +238,7 @@ impl Session {
             files_error: None,
             documents: Vec::new(),
             active_document: None,
+            was_in_editor: false,
             suggested_host: None,
             offered_tmux: None,
             stores,

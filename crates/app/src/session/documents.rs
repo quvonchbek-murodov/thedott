@@ -178,6 +178,8 @@ impl Session {
                                     document.update(cx, |document, cx| document.restore(draft, window, cx));
                                 }
                                 cx.observe(&document, |_, _, cx| cx.notify()).detach();
+                                let editor = document.read(cx).editor.focus_handle(cx);
+                                cx.on_focus_in(&editor, window, |this, _, _| this.was_in_editor = true).detach();
                                 this.documents.push(document.clone());
                                 document
                             }
@@ -283,6 +285,15 @@ impl Session {
             }
             let editor = document.read(cx).editor.clone();
             editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+    }
+
+    /// After a dialog. What is typed next must not run in a shell if it was meant for a file.
+    pub fn take_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.was_in_editor && self.active_document.is_some() {
+            self.focus_editor(window, cx);
+        } else {
+            self.focus_terminal(window, cx);
         }
     }
 

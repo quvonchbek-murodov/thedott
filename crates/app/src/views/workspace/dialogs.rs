@@ -46,19 +46,7 @@ impl Workspace {
         if shown == Some(TypeId::of::<T>()) {
             self.dismiss(window, cx);
         }
-        if shown.is_none() {
-            self.note_focus(window, cx);
-        }
         shown.is_none()
-    }
-
-    /// Remembers whether the keyboard goes back to the editor after a dialog that is about to open.
-    fn note_focus(&mut self, window: &Window, cx: &App) {
-        if self.dialog.is_none() {
-            let document = self.session().and_then(|session| session.read(cx).active_document());
-            let editor = document.map(|document| document.read(cx).editor.focus_handle(cx));
-            self.returns_to_editor = editor.is_some_and(|editor| editor.contains_focused(window, cx));
-        }
     }
 
     /// Shows something over the window until it is dismissed.
@@ -79,7 +67,6 @@ impl Workspace {
     }
 
     pub fn edit_host(&mut self, host: SshHost, window: &mut Window, cx: &mut Context<Self>) {
-        self.note_focus(window, cx);
         let host_store = self.stores.hosts.clone();
         let editor = cx.new(|cx| HostEditor::new(host, host_store, window, cx));
         cx.subscribe_in(&editor, window, |this, _, event: &HostEditorEvent, window, cx| {
@@ -142,7 +129,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.note_focus(window, cx);
         let dialog = cx.new(|cx| NameDialog::new(question, Box::new(commit), window, cx));
         self.show_closing_dialog(dialog, window, cx);
     }
@@ -157,7 +143,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.note_focus(window, cx);
         let commit = Box::new(commit);
         let dialog = cx.new(|cx| PermissionsDialog::new(title, is_directory, permissions, commit, window, cx));
         self.show_closing_dialog(dialog, window, cx);
@@ -172,7 +157,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.note_focus(window, cx);
         let dialog = cx.new(|cx| CompareDialog::new(path, here, there, window, cx));
         self.show_closing_dialog(dialog, window, cx);
     }
@@ -501,15 +485,8 @@ impl Workspace {
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
-        let returns_to_editor = std::mem::take(&mut self.returns_to_editor);
         if let Some(session) = self.session().cloned() {
-            session.update(cx, |session, cx| {
-                if returns_to_editor && session.active_document().is_some() {
-                    session.focus_editor(window, cx);
-                } else {
-                    session.focus_terminal(window, cx);
-                }
-            });
+            session.update(cx, |session, cx| session.take_focus_back(window, cx));
         }
         cx.notify();
     }

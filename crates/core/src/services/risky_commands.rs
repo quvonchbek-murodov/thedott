@@ -72,6 +72,14 @@ pub struct AimedRisk {
     pub target: Target,
 }
 
+/// Whether a command is there to type others into it, such as `docker exec -it web sh` or `sudo -i`.
+pub fn opens_shell(command: &str) -> bool {
+    let words: Vec<_> = command.split_whitespace().map(file_name).collect();
+    let (first, last) = (words.first().copied().unwrap_or_default(), words.last().copied().unwrap_or_default());
+    let is_shell = |word: &str| SHELLS.contains(&word) || word == "ash" || word == "su";
+    ["ssh", "su"].contains(&first) || is_shell(last) || first == "sudo" && ["-i", "-s", "-"].contains(&last)
+}
+
 /// Whether one of these would work with one of the logins, or could.
 pub fn may_reach(risks: &[AimedRisk], names: &BTreeSet<String>) -> bool {
     !names.is_empty()

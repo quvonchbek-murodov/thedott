@@ -53,11 +53,14 @@ const LEAVE_PROGRAM: &[u8] =
     b"\x1b[?1049l\x1b[<99u\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b[?25h\
       \x1b7\x1b[r\x1b[?6l\x1b8\x1b[?6l\x0f\x1b(B\x1b[0m\x1b]8;;\x07\r\n";
 
-/// Nobody tells how a program ended that isn’t a child of the app. For `ssh`, this makes the app look whether the
-/// connection is still there.
 /// Says which terminal this is, also to programs on a server, which don’t get `TERM_PROGRAM`.
 const NAME_REPLY: &str = concat!("\x1bP>|thedott.dev ", env!("CARGO_PKG_VERSION"), "\x1b\\");
+/// Nobody tells how a program ended that isn’t a child of the app. For `ssh`, this makes the app look whether the
+/// connection is still there.
 const UNKNOWN_STATUS: u32 = 255;
+/// A file that isn’t text can ring the bell or name the window a million times. The program has to wait then, or the
+/// events would fill the memory.
+const MOST_WAITING: usize = 1000;
 
 pub enum EmulatorEvent {
     /// What the program calls its window.
@@ -485,6 +488,11 @@ impl OutputReader {
                     Next::Output(count) => {
                         self.process(&buffer[..count]);
                         last = count;
+                        while self.events.len() > MOST_WAITING && !self.events.is_closed() {
+                            if Pty::is_stopped(&stopped, Duration::from_millis(1)) {
+                                break;
+                            }
+                        }
                     }
                     Next::Late => self.finish_late_update(),
                     Next::Stopped => {
@@ -510,26 +518,30 @@ impl OutputReader {
     /// Programs can ask to have several changes shown at once. If the end of such an update doesn't come in time, this
     /// shows what has arrived.
     fn finish_late_update(&mut self) {
-        let mut term = self.term.lock();
-        self.processor.stop_sync(&mut *term);
+        let term = self.term.clone();
+        let mut term = term.lock();
+        self.draw(&mut term, |processor, term| processor.stop_sync(term));
         self.reply(&term);
         drop(term);
         self.wake();
     }
 
+    /// Some nonsense, such as thousands of requests to report keys, makes the library panic. That must not end the terminal.
+    fn draw(&mut self, term: &mut Term<Listener>, change: impl FnOnce(&mut Processor, &mut Term<Listener>)) {
+        if panic::catch_unwind(AssertUnwindSafe(|| change(&mut self.processor, term))).is_err() {
+            self.processor = Processor::new();
+            self.processor.advance(term, FORGET_KEY_REPORTS);
+        }
+    }
+
     fn process(&mut self, bytes: &[u8]) {
         let pieces = self.scanner.scan(bytes);
-        let mut term = self.term.lock();
+        let shared = self.term.clone();
+        let mut term = shared.lock();
         for piece in pieces {
             match piece {
                 Piece::Output(bytes) => {
-                    // Some nonsense, such as thousands of requests to report keys, makes the library panic. That must
-                    // not end the terminal.
-                    let advance = AssertUnwindSafe(|| self.processor.advance(&mut *term, &bytes));
-                    if panic::catch_unwind(advance).is_err() {
-                        self.processor = Processor::new();
-                        self.processor.advance(&mut *term, FORGET_KEY_REPORTS);
-                    }
+                    self.draw(&mut term, |processor, term| processor.advance(term, &bytes));
                     self.reply(&term);
                 }
                 Piece::PromptStart => term.set_hyperlink(Some(self.prompt_link(""))),
@@ -548,7 +560,7 @@ impl OutputReader {
                     // time, because a few bytes can become a very large picture.
                     drop(term);
                     let events = self.picture_reader.read(&report);
-                    term = self.term.lock();
+                    term = shared.lock();
                     for event in events {
                         self.handle_picture(event, &mut term);
                     }

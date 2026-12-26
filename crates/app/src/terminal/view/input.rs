@@ -248,7 +248,7 @@ impl TerminalView {
         // Without control characters, pasted text can't press keys or pretend that the paste has ended.
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
-        if !is_bracketed && text.contains('\n') && self.running_command().is_none() {
+        if !is_bracketed && text.contains('\n') && self.running_command().is_none_or(risky_commands::opens_shell) {
             return self.confirm_paste(text, window, cx);
         }
         let text = if is_bracketed { bracketed(&text) } else { text.replace('\n', "\r") };
@@ -267,7 +267,7 @@ impl TerminalView {
         let detail = format!("This shell runs each line as soon as it is pasted.\n\n{preview}");
         let answers = [PromptButton::ok("Paste"), PromptButton::cancel("Cancel")];
         let answer = window.prompt(PromptLevel::Info, &question, Some(&detail), &answers, cx);
-        let place = (self.is_at_prompt(), self.is_prompt_on_server);
+        let place = (self.is_at_prompt(), self.is_prompt_on_server, self.running_command().map(String::from));
         cx.spawn_in(window, async move |this, cx| {
             if answer.await != Ok(0) {
                 return;
@@ -275,8 +275,8 @@ impl TerminalView {
             // Fails only if the terminal has closed.
             let _ = this.update_in(cx, |this, window, cx| {
                 // Something else may have started since the question, or the shell may be another one.
-                let is_same = (this.is_at_prompt(), this.is_prompt_on_server) == place;
-                if is_same && this.running_command().is_none() && !this.takes_pastes() {
+                let now = (this.is_at_prompt(), this.is_prompt_on_server, this.running_command().map(String::from));
+                if now == place && !this.takes_pastes() {
                     this.write(text.replace('\n', "\r"), cx);
                 } else {
                     let detail = "Something else is in the terminal now. Paste again to send it there.";

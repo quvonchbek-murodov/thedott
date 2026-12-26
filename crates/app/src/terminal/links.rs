@@ -1,5 +1,5 @@
 use alacritty_terminal::Term;
-use alacritty_terminal::index::Point;
+use alacritty_terminal::index::{Boundary, Point};
 use alacritty_terminal::term::cell::Flags;
 
 use super::emulator::{Listener, is_prompt_link};
@@ -20,6 +20,8 @@ pub enum Target {
 }
 
 const DELIMITERS: &str = " \t\"'`<>()[]{}|,;│";
+/// On each side of the pointer. A file without line breaks is one line of a million characters.
+const REACH: usize = 4096;
 const SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
 
 pub fn at(term: &Term<Listener>, point: Point) -> Option<Link> {
@@ -35,6 +37,8 @@ pub fn at(term: &Term<Listener>, point: Point) -> Option<Link> {
 
     let mut text = Vec::new();
     let (start, end) = (term.line_search_left(point), term.line_search_right(point));
+    let start = start.max(point.sub(term, Boundary::Grid, REACH));
+    let end = end.min(point.add(term, Boundary::Grid, REACH));
     for cell in grid.iter_from(start).take_while(|cell| cell.point <= end) {
         text.push((cell.point, cell.c));
     }

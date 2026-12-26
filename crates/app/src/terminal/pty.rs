@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, ErrorKind, PipeReader, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
 
@@ -68,6 +68,13 @@ impl Pty {
                 Err(_) => return Next::Ended,
             }
         }
+    }
+
+    /// Waits a little, and tells whether something was written to `stopped`.
+    pub fn is_stopped(stopped: &PipeReader, patience: Duration) -> bool {
+        let mut waiting = libc::pollfd { fd: stopped.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: there is one entry for the length of the call.
+        unsafe { libc::poll(&raw mut waiting, 1, patience.as_millis() as i32) > 0 }
     }
 
     /// The number of the process in front, which is the shell while it waits.

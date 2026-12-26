@@ -228,6 +228,9 @@ impl ShellScanner {
             State::Complete(held.len() - 1)
         } else if held.len() > START.len() && held.ends_with(b"\x1b\\") {
             State::Complete(held.len() - 2)
+        } else if held.len() > START.len() + 1 && held[held.len() - 2] == START[0] {
+            // Such as after Control-C while a picture was sent. What follows has to show.
+            State::Broken
         } else {
             State::Partial
         }

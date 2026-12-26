@@ -9,11 +9,11 @@ mod suggestion;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use alacritty_terminal::index::Point as GridPoint;
-use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use futures::{FutureExt, StreamExt};
 use gpui_kit::base::input::{Copy, Paste, Search, SelectAll};
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
@@ -32,6 +32,9 @@ use super::find_bar::FindBar;
 use super::links::Link;
 use super::palette::Palette;
 use crate::settings::Settings;
+
+/// The window has to be able to draw and to take keys between many events.
+const TURN: Duration = Duration::from_millis(8);
 
 pub enum TerminalViewEvent {
     Shell {
@@ -196,8 +199,17 @@ impl TerminalView {
     fn follow(&mut self, mut events: UnboundedReceiver<EmulatorEvent>, cx: &mut Context<Self>) {
         self._reader = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
-                if this.update(cx, |this, cx| this.handle(event, cx)).is_err() {
-                    break;
+                let start = Instant::now();
+                let mut next = Some(event);
+                while let Some(event) = next {
+                    if this.update(cx, |this, cx| this.handle(event, cx)).is_err() {
+                        return;
+                    }
+                    if start.elapsed() > TURN {
+                        cx.background_executor().timer(Duration::from_millis(1)).await;
+                        break;
+                    }
+                    next = events.next().now_or_never().flatten();
                 }
             }
         }));

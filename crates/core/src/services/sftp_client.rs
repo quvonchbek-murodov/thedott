@@ -299,6 +299,11 @@ impl SftpClient {
         self.can_copy
     }
 
+    /// Whether the user may change the contents of a file.
+    pub fn can_write(&self, path: &str) -> bool {
+        self.open(path, OpenFlags::WRITE, None).and_then(|file| self.closing(&file, || Ok(()))).is_ok()
+    }
+
     /// Overwrites a file in place with the `size` bytes of another one on the server. Both steps are sent together, so the
     /// server goes on with them if the connection is lost.
     pub fn overwrite(&self, path: &str, source: &str, size: u64) -> Result<()> {

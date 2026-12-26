@@ -286,6 +286,33 @@ impl RemoteFileService {
         Some(result)
     }
 
+    /// Gives a new file the owner, group and permissions of the one it replaces. If that can’t be done, the old file is
+    /// overwritten instead, and what came of it is returned.
+    fn take_place(&self, temporary: &str, target: &str, existing: Attributes) -> Result<Option<Result<()>>> {
+        let new = self.client.attributes(temporary)?;
+        let give = |owner| new.owner == Some(owner) || self.client.set_owner(temporary, owner).is_ok();
+        let mut permissions = existing.permissions & PERMISSION_BITS;
+        // Only root may give a file to somebody else.
+        if !existing.owner.is_none_or(give) {
+            if self.client.can_copy() && self.client.can_write(target) {
+                return Ok(Some(self.client.overwrite(target, temporary, new.size)));
+            }
+            // A program must not run with the rights of another user than before.
+            permissions &= 0o1777;
+            // Others may still give it to a group of theirs.
+            let owners = new.owner.zip(existing.owner);
+            if !owners.is_some_and(|((user, _), (_, group))| give((user, group))) {
+                // It has another group now, and those of the old one count as everybody else.
+                permissions = permissions & 0o1700 | permissions >> 3 & permissions & 0o7;
+            }
+        }
+        match self.client.set_permissions(temporary, permissions) {
+            // Some servers have no permissions, or don’t let anybody change them.
+            Ok(()) | Err(FileError::Status { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// SFTP reports an existing file only as "Failure", so look for one and say so.
     fn explaining_conflict(&self, path: &str, result: Result<()>) -> Result<()> {
         match result {
@@ -373,31 +400,26 @@ impl FileService for RemoteFileService {
         // Until it has the owner and the permissions of the file it replaces, its group may be another one.
         let first = existing.map_or(permissions, |existing| existing.permissions & 0o707);
         let sent = self.client.write(&temporary, contents, flags, Some(first));
-        let kept = sent.and_then(|()| {
-            let Some(existing) = existing else { return Ok(false) };
-            let new = self.client.attributes(&temporary)?;
-            // Only root may give a file to somebody else, but others may still give it to a group of theirs.
-            let is_kept = |owner| new.owner == Some(owner) || self.client.set_owner(&temporary, owner).is_ok();
-            let keeps_owner = existing.owner.is_none_or(is_kept);
-            if !keeps_owner {
-                // Whoever could read the old file may not be able to read a new one, so it stays the same file if possible.
-                if self.client.can_copy() && self.client.overwrite(&target, &temporary, new.size).is_ok() {
-                    return Ok(true);
-                }
-                let group = new.owner.zip(existing.owner).map(|((user, _), (_, group))| (user, group));
-                group.map(|owner| self.client.set_owner(&temporary, owner));
-            }
-            // A program must not run with the rights of another user than before.
-            let bits = if keeps_owner { PERMISSION_BITS } else { PERMISSION_BITS & 0o1777 };
-            match self.client.set_permissions(&temporary, existing.permissions & bits) {
-                // Some servers have no permissions, or don’t let anybody change them.
-                Err(FileError::Status { .. }) => Ok(false),
-                result => result.map(|()| false),
-            }
+        let copied = sent.and_then(|()| match existing {
+            Some(existing) => self.take_place(&temporary, &target, existing),
+            None => Ok(None),
         });
-        let result = kept.and_then(|is_done| {
-            if is_done { self.client.remove_file(&temporary) } else { self.client.replace(&temporary, &target) }
-        });
+        let result = match copied {
+            Ok(None) => self.client.replace(&temporary, &target),
+            Ok(Some(Err(error))) => {
+                // The old file may be half overwritten, so the new one stays.
+                let name = file_name(&target);
+                return Err(FileError::Message(format!(
+                    "“{name}” may be incomplete now. The new file is beside it as “{}”. {error}",
+                    file_name(&temporary)
+                )));
+            }
+            Ok(Some(Ok(()))) => {
+                let _ = self.client.remove_file(&temporary);
+                return Ok(());
+            }
+            Err(error) => Err(error),
+        };
         if result.is_err() {
             // What went wrong first is the error worth reporting.
             let _ = self.client.remove_file(&temporary);

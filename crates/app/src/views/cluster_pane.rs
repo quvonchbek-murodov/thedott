@@ -278,14 +278,15 @@ impl ClusterPane {
         });
         let note = cut_note(problems.len(), MAX_PROBLEMS, cx);
         let shared = cluster.suspicious_node().map(|(node, count)| {
-            let text = format!("All {count} of these pods are on {node}, so look at the node first.");
-            row("shared-node", text.clone(), cx).child(div().flex_1().min_w_0().whitespace_normal().child(text)).child(
-                self.command_button(
+            let text = format!("All {count} pods are on {node}. Look there first.");
+            row("shared-node", text.clone(), cx)
+                .pb_2()
+                .child(div().flex_1().min_w_0().whitespace_normal().child(text))
+                .child(self.command_button(
                     "Describe node",
                     ("shared-node-describe", 0),
                     cluster_commands::describe_node(context, node),
-                ),
-            )
+                ))
         });
         section("Wrong right now", note, cx).children(shared).children(rows)
     }

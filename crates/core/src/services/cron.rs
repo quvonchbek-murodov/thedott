@@ -1,7 +1,11 @@
+use crate::services::server_checks::Finding;
+use crate::services::shell_integration::quoted;
 use crate::services::{plain_text, secrets};
 
 const MAX_JOBS: usize = 200;
 const LONGEST_COMMAND: usize = 400;
+/// More isn’t needed to find it.
+const SHOWN_COMMAND: usize = 80;
 /// What `LOOK` cuts off after, in bytes, with some less in case letters were cut.
 const MOST_READ: usize = 60_000 - 4;
 /// What systems come with, which only hides the jobs that somebody has set up.
@@ -16,6 +20,26 @@ part "system jobs"; for file in /etc/crontab /etc/cron.d/*; do
   case ${file##*/} in *.*|*~) continue ;; esac
   [ -f "$file" ] && [ -r "$file" ] && { head -c 20000 -- "$file"; echo; }
 done | head -c 60000
+part "skipped jobs"
+was_put_aside() {
+  case ${1##*/} in *~|*.bak|*.old|*.orig|*.save|*.disabled|*.off|*.tmp|*.swp|*.example|*.sample|*.[0-9]*) return 0 ;;
+    *.dpkg-*|*.ucf-*|*.rpm*) return 0 ;; esac
+  return 1
+}
+# The one of Debian is strict about names and rights. Others have other rules.
+is_strict=; [ -e /etc/debian_version ] && [ -x /usr/sbin/cron ] && is_strict=yes
+for file in /etc/cron.d/*; do
+  [ -n "$is_strict" ] && [ -f "$file" ] && ! was_put_aside "$file" || continue
+  grep -q '^[[:space:]]*[0-9*@]' "$file" 2>/dev/null || continue
+  case ${file##*/} in *[!A-Za-z0-9_-]*) printf 'name %s\n' "$file" ;;
+    *) [ -z "$(find -L "$file" \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || printf 'rights %s\n' "$file" ;;
+  esac
+done | head -n 20
+for file in /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/* /etc/cron.monthly/*; do
+  [ -f "$file" ] && ! was_put_aside "$file" && head -c 2 "$file" 2>/dev/null | grep -q '^#!' || continue
+  if [ ! -x "$file" ] && [ -z "$(find -L "$file" -perm -100 2>/dev/null)" ]; then printf 'executable %s\n' "$file"
+  elif [ -n "$is_strict" ]; then case ${file##*/} in *[!A-Za-z0-9_-]*) printf 'name %s\n' "$file" ;; esac; fi
+done | head -n 20
 "#;
 
 /// A command that cron runs at certain times.
@@ -30,6 +54,8 @@ pub struct CronJob {
     /// To be run now. Missing if it isn’t the user’s own, if there is a
     /// password in it, or if cron would do more than run it.
     pub run_command: Option<String>,
+    /// Whether cron ends the command where a date is meant to be put in.
+    pub is_cut: bool,
 }
 
 /// The user’s own jobs come first.
@@ -40,6 +66,42 @@ pub(super) fn jobs(own: &str, system: &str) -> Vec<CronJob> {
     let (own, system) = (whole(own), whole(system));
     let own = own.lines().filter_map(|line| job(line, false));
     own.chain(system.lines().filter_map(|line| job(line, true))).take(MAX_JOBS).collect()
+}
+
+/// Jobs that never run, or not as they are written, given what `LOOK` has printed about those that are skipped.
+pub(super) fn findings(skipped: &str, jobs: &[CronJob]) -> Vec<Finding> {
+    let skipped = skipped.lines().filter_map(|line| {
+        let (reason, path) = line.split_once(' ')?;
+        if !path.starts_with("/etc/cron.") || path.contains(plain_text::is_hidden) {
+            return None;
+        }
+        let (folder, name) = path.rsplit_once('/')?;
+        let file = quoted(path);
+        let (why, label, command) = match reason {
+            "name" => {
+                let is_allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+                let name: String = name.chars().map(|c| if is_allowed(c) { c } else { '-' }).collect();
+                let command = format!("sudo mv -n {file} {}", quoted(&format!("{folder}/{name}")));
+                ("Names there may only have letters, digits, - and _.", "Rename", command)
+            }
+            "rights" => {
+                let command = format!("sudo chown root:root {file} && sudo chmod go-w {file}");
+                ("Nobody but root may be able to change it.", "Correct", command)
+            }
+            "executable" => ("It isn’t executable.", "Allow", format!("sudo chmod +x {file}")),
+            _ => return None,
+        };
+        let text = format!("Cron never runs {}. {why}", plain_text::one_line(path, LONGEST_COMMAND));
+        // That is also how a job is switched off.
+        Some(Finding { text, is_urgent: reason != "executable", command: Some((label, command)) })
+    });
+    let cut = jobs.iter().filter(|job| job.is_cut).map(|job| {
+        let command = plain_text::one_line(&job.command, SHOWN_COMMAND);
+        let text = format!("Cron ends this command at its first %: {command}. Write \\% instead.");
+        let edit = job.user.is_none().then(|| ("Edit", "crontab -e".into()));
+        Finding { text, is_urgent: true, command: edit }
+    });
+    skipped.chain(cut).collect()
 }
 
 fn job(line: &str, names_user: bool) -> Option<CronJob> {
@@ -65,12 +127,21 @@ fn job(line: &str, names_user: bool) -> Option<CronJob> {
     };
     // What comes after a percent sign goes to the command as its input.
     let has_input = command.replace("\\%", "").contains('%');
+    // Others may mean it, but nobody wants half a date.
+    let before = command.match_indices('%').map(|(at, _)| &command[..at]).find(|before| !before.ends_with('\\'));
+    let is_cut = before.is_some_and(|before| before.rsplit([' ', '\t']).next().is_some_and(|word| word.contains('+')));
     let shown = secrets::hide_in_command(command);
     let is_secret = shown != command;
     let is_plain = !has_input && !is_secret && !command.contains(plain_text::is_hidden) && !command.contains('\t');
     let run_command = (user.is_none() && is_plain).then(|| command.replace("\\%", "%"));
     let command = plain_text::one_line(&shown, LONGEST_COMMAND);
-    Some(CronJob { schedule: plain_text::one_line(&schedule(&times), LONGEST_COMMAND), user, command, run_command })
+    Some(CronJob {
+        schedule: plain_text::one_line(&schedule(&times), LONGEST_COMMAND),
+        user,
+        command,
+        run_command,
+        is_cut,
+    })
 }
 
 /// The first words of a line, and what comes after them.

@@ -419,7 +419,7 @@ impl Observer {
         if let (Some(own), Some(system)) = (parts.get("own jobs"), parts.get("system jobs")) {
             self.cron_jobs = cron::jobs(own, system);
         }
-        for name in ["to restart", "updates", "clock", "service starts"] {
+        for name in ["to restart", "updates", "clock", "service starts", "skipped jobs"] {
             if let Some(text) = parts.get(name) {
                 self.rare_checks.insert(name.into(), (*text).into());
             }
@@ -432,6 +432,7 @@ impl Observer {
         self.uptime = up.or(self.uptime);
         let check = |name: &str| self.rare_checks.get(name).map_or_else(|| part(name), String::as_str);
         let mut findings = server_checks::findings(check);
+        findings.extend(cron::findings(check("skipped jobs"), &self.cron_jobs));
         findings.sort_by_key(|finding| !finding.is_urgent);
         let processors = part("processors").trim().parse().unwrap_or(1).max(1);
         let mut overview = Overview {

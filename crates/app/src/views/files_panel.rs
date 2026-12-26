@@ -58,6 +58,39 @@ impl Render for DraggedFile {
     }
 }
 
+/// Where files are changed, which stays the same if the user goes to another terminal before they answer a question.
+#[derive(Clone)]
+struct Place {
+    session: Entity<Session>,
+    files: Arc<dyn FileService>,
+}
+
+impl Place {
+    /// Changes files in the background, then shows the result in the list.
+    fn change(
+        self,
+        failure_title: String,
+        action: impl FnOnce(&dyn FileService) -> Result<(), FileError> + Send + 'static,
+        then: impl FnOnce(&mut Session, &mut Window, &mut Context<Session>) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Self { session, files } = self;
+        let changing = window.spawn(cx, async move |cx| {
+            let result = cx.background_executor().spawn(async move { action(&*files) }).await;
+            // Fails only if the window has closed.
+            let _ = session.update_in(cx, |session, window, cx| {
+                match result {
+                    Ok(()) => then(session, window, cx),
+                    Err(error) => prompt::show_error(&failure_title, &error.to_string(), window, cx),
+                }
+                session.tree.update(cx, |tree, cx| tree.refresh(cx));
+            });
+        });
+        changing.detach();
+    }
+}
+
 impl FilesPanel {
     pub fn new(workspace: WeakEntity<Workspace>, stores: Stores) -> Self {
         Self {
@@ -429,50 +462,52 @@ impl FilesPanel {
         title: String,
         button: &'static str,
         name: String,
-        commit: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+        commit: impl Fn(String, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = cx.weak_entity();
         // Fails only if the window has closed.
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.ask_name(
-                NameQuestion { title, button, name, check: wrong_name },
-                move |name, window, cx| drop(panel.update(cx, |this, cx| commit(this, name, window, cx))),
-                window,
-                cx,
-            );
+            workspace.ask_name(NameQuestion { title, button, name, check: wrong_name }, commit, window, cx);
         });
+    }
+
+    fn place(&self, cx: &App) -> Option<Place> {
+        let session = self.session.clone()?;
+        let files = session.read(cx).files().cloned()?;
+        Some(Place { session, files })
     }
 
     fn create(&mut self, directory: String, is_folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         let title = if is_folder { "New folder" } else { "New file" };
-        let commit = move |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
-            let path = join(&directory, &name);
+        let Some(place) = self.place(cx) else { return };
+        let commit = move |name: String, window: &mut Window, cx: &mut App| {
+            let (place, path) = (place.clone(), join(&directory, &name));
             let created = path.clone();
             if is_folder {
                 let create = move |files: &dyn FileService| files.create_directory(&created);
-                this.perform("The folder couldn’t be created".into(), create, |_, _, _| {}, window, cx);
+                place.change("The folder couldn’t be created".into(), create, |_, _, _| {}, window, cx);
             } else {
                 let create = move |files: &dyn FileService| files.create_file(&created);
                 let open = move |session: &mut Session, window: &mut Window, cx: &mut Context<Session>| {
                     session.open(path, None, window, cx);
                 };
-                this.perform("The file couldn’t be created".into(), create, open, window, cx);
+                place.change("The file couldn’t be created".into(), create, open, window, cx);
             }
         };
         self.ask_name(title.into(), "Create", String::new(), commit, window, cx);
     }
 
     fn rename(&mut self, item: FileItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = self.place(cx) else { return };
         let name = item.name().to_string();
-        let commit = move |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
+        let commit = move |name: String, window: &mut Window, cx: &mut App| {
             if name == item.name() {
                 return;
             }
             let (path, destination) = (item.path.clone(), join(parent(&item.path), &name));
             let (from, to) = (path.clone(), destination.clone());
-            this.perform(
+            place.clone().change(
                 format!("“{}” couldn’t be renamed", item.name()),
                 move |files| files.rename(&from, &to),
                 move |session, _, cx| session.moved(&path, &destination, cx),
@@ -485,11 +520,10 @@ impl FilesPanel {
 
     /// Moves a file or folder after asking, since a drag is easily let go in the wrong place.
     fn move_file(&mut self, dragged: &DraggedFile, folder: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().map(|session| session.read(cx)) else { return };
-        let Some(files) = session.files().cloned() else { return };
+        let Some(place) = self.place(cx) else { return };
         let path = dragged.path.clone();
         let is_inside_itself = folder == path || folder.starts_with(&format!("{path}/"));
-        if !dragged.is_on(session.host()) || parent(&path) == folder || is_inside_itself {
+        if !dragged.is_on(place.session.read(cx).host()) || parent(&path) == folder || is_inside_itself {
             return;
         }
         let name = file_name(&path).to_string();
@@ -500,16 +534,15 @@ impl FilesPanel {
             &[PromptButton::ok("Move"), PromptButton::cancel("Cancel")],
             cx,
         );
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |_, cx| {
             if answer.await != Ok(0) {
                 return;
             }
             let destination = join(&folder, &name);
             let (from, to) = (path.clone(), destination.clone());
             // Fails only if the window has closed.
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.perform_with(
-                    files,
+            let _ = cx.update(|window, cx| {
+                place.change(
                     format!("“{name}” couldn’t be moved"),
                     move |files| files.rename(&from, &to),
                     move |session, _, cx| session.moved(&path, &destination, cx),
@@ -522,9 +555,9 @@ impl FilesPanel {
     }
 
     fn change_permissions(&mut self, item: FileItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(files) = self.session.as_ref().and_then(|session| session.read(cx).files().cloned()) else { return };
+        let Some(place) = self.place(cx) else { return };
         let current = cx.background_executor().spawn({
-            let (files, path) = (files.clone(), item.path.clone());
+            let (files, path) = (place.files.clone(), item.path.clone());
             async move { files.permissions(&path) }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -537,14 +570,10 @@ impl FilesPanel {
                     Err(error) => return prompt::show_error(&failure, &error.to_string(), window, cx),
                 };
                 let (title, is_directory) = (format!("Permissions of “{}”", item.name()), item.is_directory);
-                let panel = cx.weak_entity();
                 let commit = move |permissions: u32, window: &mut Window, cx: &mut App| {
-                    let (files, path) = (files.clone(), item.path.clone());
+                    let path = item.path.clone();
                     let change = move |files: &dyn FileService| files.set_permissions(&path, permissions);
-                    // Fails only if the window has closed.
-                    let _ = panel.update(cx, |this, cx| {
-                        this.perform_with(files, failure.clone(), change, |_, _, _| {}, window, cx);
-                    });
+                    place.clone().change(failure.clone(), change, |_, _, _| {}, window, cx);
                 };
                 let _ = this.workspace.update(cx, |workspace, cx| {
                     workspace.ask_permissions(title, is_directory, current, commit, window, cx);
@@ -555,8 +584,8 @@ impl FilesPanel {
     }
 
     fn delete(&mut self, item: FileItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(files) = self.session.as_ref().and_then(|session| session.read(cx).files().cloned()) else { return };
-        let detail = if files.is_local() {
+        let Some(place) = self.place(cx) else { return };
+        let detail = if place.files.is_local() {
             "It will be moved to the Trash."
         } else {
             "It will be deleted from the server. You can’t undo this."
@@ -568,52 +597,14 @@ impl FilesPanel {
             &[PromptButton::new("Delete"), PromptButton::cancel("Cancel")],
             cx,
         );
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |_, cx| {
             if answer.await != Ok(0) {
                 return;
             }
             // Fails only if the window has closed.
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = cx.update(|window, cx| {
                 let title = format!("“{}” couldn’t be deleted", item.name());
-                this.perform_with(files, title, move |files| files.delete(&item), |_, _, _| {}, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn perform(
-        &mut self,
-        failure_title: String,
-        action: impl FnOnce(&dyn FileService) -> Result<(), FileError> + Send + 'static,
-        then: impl FnOnce(&mut Session, &mut Window, &mut Context<Session>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(files) = self.session.as_ref().and_then(|session| session.read(cx).files().cloned()) {
-            self.perform_with(files, failure_title, action, then, window, cx);
-        }
-    }
-
-    /// Changes files in the background, then shows the result in the list.
-    fn perform_with(
-        &mut self,
-        files: Arc<dyn FileService>,
-        failure_title: String,
-        action: impl FnOnce(&dyn FileService) -> Result<(), FileError> + Send + 'static,
-        then: impl FnOnce(&mut Session, &mut Window, &mut Context<Session>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session) = self.session.clone() else { return };
-        cx.spawn_in(window, async move |_, cx| {
-            let result = cx.background_executor().spawn(async move { action(&*files) }).await;
-            // Fails only if the window has closed.
-            let _ = session.update_in(cx, |session, window, cx| {
-                match result {
-                    Ok(()) => then(session, window, cx),
-                    Err(error) => prompt::show_error(&failure_title, &error.to_string(), window, cx),
-                }
-                session.tree.update(cx, |tree, cx| tree.refresh(cx));
+                place.change(title, move |files| files.delete(&item), |_, _, _| {}, window, cx);
             });
         })
         .detach();

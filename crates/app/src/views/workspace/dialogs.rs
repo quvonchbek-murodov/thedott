@@ -47,11 +47,18 @@ impl Workspace {
             self.dismiss(window, cx);
         }
         if shown.is_none() {
+            self.note_focus(window, cx);
+        }
+        shown.is_none()
+    }
+
+    /// Remembers whether the keyboard goes back to the editor after a dialog that is about to open.
+    fn note_focus(&mut self, window: &Window, cx: &App) {
+        if self.dialog.is_none() {
             let document = self.session().and_then(|session| session.read(cx).active_document());
             let editor = document.map(|document| document.read(cx).editor.focus_handle(cx));
             self.returns_to_editor = editor.is_some_and(|editor| editor.contains_focused(window, cx));
         }
-        shown.is_none()
     }
 
     /// Shows something over the window until it is dismissed.
@@ -72,6 +79,7 @@ impl Workspace {
     }
 
     pub fn edit_host(&mut self, host: SshHost, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_focus(window, cx);
         let host_store = self.stores.hosts.clone();
         let editor = cx.new(|cx| HostEditor::new(host, host_store, window, cx));
         cx.subscribe_in(&editor, window, |this, _, event: &HostEditorEvent, window, cx| {
@@ -134,6 +142,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.note_focus(window, cx);
         let dialog = cx.new(|cx| NameDialog::new(question, Box::new(commit), window, cx));
         self.show_closing_dialog(dialog, window, cx);
     }
@@ -148,6 +157,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.note_focus(window, cx);
         let commit = Box::new(commit);
         let dialog = cx.new(|cx| PermissionsDialog::new(title, is_directory, permissions, commit, window, cx));
         self.show_closing_dialog(dialog, window, cx);
@@ -162,6 +172,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.note_focus(window, cx);
         let dialog = cx.new(|cx| CompareDialog::new(path, here, there, window, cx));
         self.show_closing_dialog(dialog, window, cx);
     }
@@ -215,9 +226,16 @@ impl Workspace {
         {
             quick_open.update(cx, |quick_open, cx| quick_open.find_project_commands(files, directory, cx));
         }
-        cx.subscribe_in(&quick_open, window, |this, _, event: &QuickOpenEvent, window, cx| {
+        // The user may go to another terminal before choosing.
+        let searched = self.session().cloned();
+        cx.subscribe_in(&quick_open, window, move |this, _, event: &QuickOpenEvent, window, cx| {
             this.dismiss(window, cx);
             let QuickOpenEvent::Choose(choice) = event else { return };
+            if matches!(&**choice, Choice::File(_) | Choice::ProjectCommand(_)) && this.session() != searched.as_ref() {
+                let index = this.sessions.iter().position(|open| Some(open) == searched.as_ref());
+                let Some(index) = index else { return };
+                this.show(index, window, cx);
+            }
             match &**choice {
                 Choice::Terminal(session) => {
                     if let Some(index) = this.sessions.iter().position(|open| open == session) {

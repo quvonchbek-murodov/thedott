@@ -2,16 +2,18 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use gpui_kit::SharedString;
 use serde::{Deserialize, Serialize};
 use thedott_core::models::SshHost;
-use thedott_core::services::app_paths;
+use thedott_core::models::file_item::FileInfo;
 use thedott_core::services::program_keeper::Place;
+use thedott_core::services::{app_paths, secrets};
 
 use crate::session::Attempt;
 use crate::window_frame::WindowFrame;
 
 /// What was open when the app quit, kept in `~/Library/Application Support/thedott.dev/windows.json`.
-/// It holds paths, hosts and messages for agents, never passwords or the contents of files.
+/// It holds paths, hosts, messages for agents and text that isn’t saved yet, never what seems to be a password.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SavedWindow {
@@ -41,13 +43,36 @@ pub struct SavedTerminal {
     pub kept: Option<Place>,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SavedDocument {
     pub path: String,
     pub is_on_server: bool,
     /// Where the cursor was, counted from 1.
     pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
+}
+
+/// Text in the editor that isn’t in its file yet, which would be lost in a crash or when the Mac restarts.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Draft {
+    pub text: SharedString,
+    /// The file that was changed, so that a newer one isn’t replaced without a question.
+    pub info: FileInfo,
+}
+
+impl SavedWindow {
+    /// For when the user says what becomes of them.
+    pub fn without_drafts(mut self) -> Self {
+        self.documents().for_each(|document| document.draft = None);
+        self
+    }
+
+    fn documents(&mut self) -> impl Iterator<Item = &mut SavedDocument> {
+        self.terminals.iter_mut().flat_map(|terminal| &mut terminal.documents)
+    }
 }
 
 /// The windows to open again. None if there are none, or they can't be read.
@@ -64,7 +89,11 @@ pub fn save(windows: &[SavedWindow], number: u64) -> io::Result<()> {
         return Ok(());
     }
     *written = number;
-    app_paths::replace_file(&file(), &serde_json::to_vec_pretty(windows)?)
+    let mut windows = windows.to_vec();
+    for document in windows.iter_mut().flat_map(SavedWindow::documents) {
+        document.draft.take_if(|draft| !secrets::find(&draft.text).is_empty());
+    }
+    app_paths::replace_file(&file(), &serde_json::to_vec_pretty(&windows)?)
 }
 
 fn file() -> PathBuf {

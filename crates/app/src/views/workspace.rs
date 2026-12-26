@@ -435,6 +435,9 @@ impl Workspace {
 
     fn remove(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.sessions.iter().position(|open| open == session) else { return };
+        if self.sessions.len() == 1 {
+            self.forget_drafts(cx);
+        }
         let partner = self.partner(session).cloned();
         let was_active = index == self.active;
         self.sessions.remove(index);
@@ -478,8 +481,6 @@ impl Workspace {
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
                 {
-                    // Fails only if the window has closed.
-                    let _ = this.update(cx, |this, cx| this.stay_open(cx));
                     return false;
                 }
             }
@@ -487,16 +488,14 @@ impl Workspace {
         })
     }
 
-    pub fn stay_open(&self, cx: &mut Context<Self>) {
-        for session in &self.sessions {
-            session.update(cx, |session, _| session.stay_open());
-        }
+    /// The last window comes back at the next launch, but not with text that the user didn’t want to save.
+    fn forget_drafts(&self, cx: &mut Context<Self>) {
+        app::save_last_window(self.saved(cx).without_drafts(), cx);
     }
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // The questions close files, so this comes first.
         if !self.is_close_confirmed {
-            app::save_last_window(self.saved(cx), cx);
+            self.forget_drafts(cx);
         }
         if self.is_close_confirmed || !self.sessions.iter().any(|session| session.read(cx).needs_confirmation(cx)) {
             return true;
@@ -505,8 +504,9 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             if confirming.await {
                 // Fails only if the window has closed.
-                let _ = this.update_in(cx, |this, window, _| {
+                let _ = this.update_in(cx, |this, window, cx| {
                     this.is_close_confirmed = true;
+                    this.forget_drafts(cx);
                     window.remove_window();
                 });
             }
@@ -536,10 +536,13 @@ impl Workspace {
             return session.update(cx, |session, cx| session.focus_terminal(window, cx));
         }
         let document = session.read(cx).active_document().cloned();
-        let document =
-            document.filter(|document| document.read(cx).editor.focus_handle(cx).contains_focused(window, cx));
+        // A picture never has the keyboard.
+        let document = document.filter(|document| {
+            let document = document.read(cx);
+            document.picture.is_some() || document.editor.focus_handle(cx).contains_focused(window, cx)
+        });
         match document {
-            Some(document) => session.update(cx, |session, cx| session.close(document, window, cx)).detach(),
+            Some(document) => session.update(cx, |session, cx| session.close(document, window, cx)),
             None => self.close(session, window, cx),
         }
     }

@@ -485,16 +485,18 @@ async fn wait_for_programs(windows: &[OpenWindow], cx: &mut AsyncApp) {
 }
 
 fn quit(cx: &mut App) {
-    let windows = cx.global::<Windows>().open.clone();
+    let mut windows = cx.global::<Windows>().open.clone();
+    // Those that have closed can’t show a question.
+    windows.retain(|(_, workspace)| workspace.is_upgradable());
     cx.spawn(async move |cx| {
         wait_for_programs(&windows, cx).await;
         let Some(keeps_programs) = asks_to_keep(&windows, cx).await else { return };
-        // Answering the questions below closes files.
         let mut open: Vec<_> = cx.update(|cx| {
             let workspaces = windows.iter().filter_map(|(_, workspace)| workspace.upgrade());
             let open = workspaces.map(|workspace| {
                 let workspace = workspace.read(cx);
-                (workspace.sessions().to_vec(), workspace.saved(cx))
+                // The questions below are about them.
+                (workspace.sessions().to_vec(), workspace.saved(cx).without_drafts())
             });
             open.filter(|(sessions, _)| !sessions.is_empty()).collect()
         });
@@ -506,14 +508,13 @@ fn quit(cx: &mut App) {
             if let Ok(Some(confirming)) = confirming
                 && !confirming.await
             {
-                return cx.update(stay_open);
+                return;
             }
         }
         if keeps_programs {
             match cx.background_executor().spawn(async { Keeper::start() }).await {
                 Ok(keeper) => cx.update(|cx| keep_programs(&keeper, &mut open, cx)),
                 Err(error) => {
-                    cx.update(stay_open);
                     let Some((window, _)) = windows.first() else { return };
                     // Fails only if the window has closed.
                     let _ = window.update(cx, |_, window, cx| {
@@ -532,12 +533,6 @@ fn quit(cx: &mut App) {
         });
     })
     .detach();
-}
-
-fn stay_open(cx: &mut App) {
-    for (session, _) in sessions(cx) {
-        session.update(cx, |session, _| session.stay_open());
-    }
 }
 
 /// Writes down which commands end with the app, and leaves those alone that go on.

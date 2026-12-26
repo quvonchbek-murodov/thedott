@@ -77,7 +77,7 @@ impl EditorPane {
                         move |_, window, cx| {
                             cx.stop_propagation();
                             let document = document.clone();
-                            session.update(cx, |session, cx| session.close(document, window, cx)).detach();
+                            session.update(cx, |session, cx| session.close(document, window, cx));
                         }
                     }),
             )

@@ -40,8 +40,7 @@ use thedott_core::services::git_branch::Checkout;
 use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
-    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths,
-    file_to_edit::{self, FileToEdit},
+    FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, file_to_edit,
     secrets, shell_integration, timeline, worktree_ports,
 };
 
@@ -130,8 +129,6 @@ pub struct Session {
     shared_connection: Option<Arc<SshConnection>>,
     connecting: Option<Task<()>>,
     requests: VecDeque<OpenRequest>,
-    /// While the terminal is being closed, the files that programs still wait for, and whether they were saved.
-    unfinished: Option<Vec<(FileToEdit, bool)>>,
     opening: Option<Task<()>>,
     local_directory: Option<String>,
     server_directory: Option<String>,
@@ -245,7 +242,6 @@ impl Session {
             shared_connection: None,
             connecting: None,
             requests: VecDeque::new(),
-            unfinished: None,
             opening: None,
             local_directory: None,
             server_directory: None,
@@ -354,6 +350,7 @@ impl Session {
                 path: document.path.clone(),
                 is_on_server: document.server.is_some(),
                 line: document.line(cx),
+                draft: document.draft(cx),
             }
         });
         let active = self.documents.iter().position(|document| self.active_document.as_ref() == Some(document));

@@ -65,14 +65,15 @@ impl QueueDialog {
         }
     }
 
-    fn take(&mut self, index: usize, cx: &mut Context<Self>) -> Option<String> {
-        self.session.update(cx, |session, cx| session.take_queued(index, cx))
+    fn take(&mut self, index: usize, message: &str, cx: &mut Context<Self>) -> Option<String> {
+        self.session.update(cx, |session, cx| session.take_queued(index, message, cx))
     }
 
     fn row(&self, index: usize, message: &str, has_agent: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let line = message.lines().next().unwrap_or_default().to_string();
         let more = message.lines().count().saturating_sub(1);
         let highlight = cx.theme().list_active;
+        let (typed, removed) = (message.to_string(), message.to_string());
         div()
             .id(("queued", index))
             .h_8()
@@ -93,7 +94,7 @@ impl QueueDialog {
             .child(
                 Button::new(("type-queued", index)).small().ghost().label("Type it now").disabled(!has_agent).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        if let Some(message) = this.take(index, cx) {
+                        if let Some(message) = this.take(index, &typed, cx) {
                             cx.emit(QueueDialogEvent::Type { index, message });
                         }
                     }),
@@ -101,7 +102,7 @@ impl QueueDialog {
             )
             .child(ui::icon_button(("drop-queued", index), IconName::X, "Remove").on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.take(index, cx);
+                    this.take(index, &removed, cx);
                 },
             )))
     }

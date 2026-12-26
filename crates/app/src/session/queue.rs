@@ -48,15 +48,16 @@ impl Session {
         cx.notify();
     }
 
-    pub fn take_queued(&mut self, index: usize, cx: &mut Context<Self>) -> Option<String> {
+    /// Takes a message out, unless it has been sent in the meantime.
+    pub fn take_queued(&mut self, index: usize, message: &str, cx: &mut Context<Self>) -> Option<String> {
         cx.notify();
+        self.queue.messages.get(index).filter(|queued| *queued == message)?;
         self.queue.messages.remove(index)
     }
 
     /// Puts a message in the place of another one, unless it has been sent in the meantime.
     pub fn move_queued(&mut self, message: &str, from: usize, to: usize, cx: &mut Context<Self>) {
-        if self.queue.messages.get(from).is_some_and(|queued| queued == message) {
-            let message = self.queue.messages.remove(from).unwrap_or_default();
+        if let Some(message) = self.take_queued(from, message, cx) {
             self.put_back(to, message, cx);
         }
     }

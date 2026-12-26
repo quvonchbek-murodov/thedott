@@ -6,7 +6,7 @@ use gpui_kit::*;
 use crate::ui;
 
 /// Draws questions such as “Do you want to save the changes?” inside the window.
-/// Return gives the first answer. With `PromptLevel::Critical` it can’t be undone, so that takes the Command key too.
+/// Return gives the first answer, or the one that the user went to with Tab. With `PromptLevel::Critical` it can’t be undone, so that takes the Command key too.
 pub fn init(cx: &mut App) {
     cx.set_prompt_builder(|level, message, detail, answers, handle, window, cx| {
         let view = cx.new(|cx| PromptView {
@@ -53,8 +53,10 @@ impl Focusable for PromptView {
 }
 
 impl PromptView {
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
+            // The button presses itself.
+            "enter" | "space" if !self.focus.is_focused(window) => return,
             "enter" if self.is_critical && !event.keystroke.modifiers.platform => {}
             "enter" => cx.emit(PromptResponse(0)),
             "escape" => {

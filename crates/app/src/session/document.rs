@@ -13,12 +13,15 @@ use thedott_core::services::service_settings::{self, NextStep};
 use thedott_core::services::{FileError, FileService, runbook, shell_integration, unsaved_changes};
 
 use super::language;
+use crate::saved_state::Draft;
 use crate::{prompt, ui};
 
 /// How many lines to keep in sight above and below the cursor.
 const LINES_AROUND: usize = 5;
 /// Longer texts take too long to lay out for reading.
 const MAX_READABLE: usize = 256 * 1024;
+/// Longer unsaved text isn’t kept for the next start, because it is written every few seconds while it changes.
+const LONGEST_DRAFT: usize = 1024 * 1024;
 
 /// An open file: text with the editor that changes it, or a picture.
 pub struct Document {
@@ -42,6 +45,8 @@ pub struct Document {
     checking: Option<Task<()>>,
     /// The text as it is in the file.
     saved_text: SharedString,
+    /// The text was typed before a newer version of the file was opened.
+    is_outdated: bool,
     is_latin1: bool,
     /// One save at a time, or the second would take the file that the first has just written for a newer version.
     pub saving: Arc<Mutex<()>>,
@@ -60,8 +65,8 @@ pub struct Reading {
 /// The contents to write to a file.
 pub struct Unsaved {
     pub contents: Vec<u8>,
-    /// What the file held when it was opened or last saved.
-    opened: Vec<u8>,
+    /// What the file held when it was opened or last saved. `None` if that isn’t what the text was made from.
+    opened: Option<Vec<u8>>,
     text: SharedString,
     revision: usize,
 }
@@ -70,7 +75,7 @@ impl Unsaved {
     /// Whether nobody else has changed a file with these contents. Its time also changes when a save was cut off after
     /// the last byte, or when a branch is switched there and back.
     pub fn is_unchanged(&self, current: &[u8]) -> bool {
-        current == self.opened || current == self.contents
+        self.opened.as_deref() == Some(current) || current == self.contents
     }
 }
 
@@ -130,6 +135,7 @@ impl Document {
                 reading: None,
                 checking: None,
                 saved_text: text,
+                is_outdated: false,
                 is_latin1,
                 saving: Arc::default(),
                 revision: 0,
@@ -153,9 +159,29 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// What the user has typed and not saved, to have it again after a crash or a restart of the Mac.
+    pub fn draft(&self, cx: &App) -> Option<Draft> {
+        let editor = self.editor.read(cx);
+        let is_kept = self.is_dirty() && editor.text().len() <= LONGEST_DRAFT;
+        is_kept.then(|| Draft { text: editor.value(), info: self.info })
+    }
+
+    pub fn restore(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picture.is_some() || draft.text == self.saved_text {
+            return;
+        }
+        // Saving asks first then.
+        self.is_outdated = self.info != draft.info;
+        self.info = draft.info;
+        self.editor.update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
+        self.revision += 1;
+        cx.notify();
+    }
+
     pub fn unsaved(&self, cx: &App) -> Result<Unsaved, FileError> {
         let text = self.editor.read(cx).value();
-        let (contents, opened) = (self.encoded(&text)?, self.encoded(&self.saved_text)?);
+        let contents = self.encoded(&text)?;
+        let opened = if self.is_outdated { None } else { Some(self.encoded(&self.saved_text)?) };
         Ok(Unsaved { contents, opened, text, revision: self.revision })
     }
 
@@ -180,6 +206,7 @@ impl Document {
         self.info = info;
         self.next_step = None;
         self.saved_text = saved.text;
+        self.is_outdated = false;
         self.saved_revision = saved.revision;
         self.hide_changes(window, cx);
         cx.notify();
@@ -292,6 +319,7 @@ impl Document {
             let text = SharedString::from(text);
             self.is_latin1 = is_latin1;
             self.saved_text = text.clone();
+            self.is_outdated = false;
             self.changes = None;
             if self.reading.is_none() || text.len() > MAX_READABLE {
                 self.stop_reading();

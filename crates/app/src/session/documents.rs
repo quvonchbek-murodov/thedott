@@ -8,7 +8,7 @@ use thedott_core::services::{FileError, FileService, LocalFileService};
 
 use super::{Document, Session, SessionEvent, SessionStatus};
 use crate::prompt;
-use crate::saved_state::SavedTerminal;
+use crate::saved_state::{Draft, SavedDocument, SavedTerminal};
 use crate::settings::Settings;
 
 pub(super) struct OpenRequest {
@@ -18,6 +18,8 @@ pub(super) struct OpenRequest {
     server: Option<String>,
     /// Part of what was open last time, so it opens without complaining.
     is_restored: bool,
+    /// What was typed last time and never saved.
+    draft: Option<Draft>,
     takes_keyboard: bool,
     /// The program that asked for it.
     waiting: Option<FileToEdit>,
@@ -36,6 +38,7 @@ impl Session {
             files,
             server: self.server.clone(),
             is_restored: false,
+            draft: None,
             takes_keyboard: true,
             waiting: None,
         });
@@ -54,6 +57,7 @@ impl Session {
             files: Arc::new(LocalFileService),
             server: None,
             is_restored: false,
+            draft: None,
             // The user may be typing in another terminal by now.
             takes_keyboard: self.terminal.focus_handle(cx).is_focused(window),
             waiting: Some(file),
@@ -61,20 +65,9 @@ impl Session {
         self.open_requested(window, cx);
     }
 
-    /// The user doesn’t want to close the terminal after all, or another one that was to be closed with it.
-    pub fn stay_open(&mut self) {
-        for (file, is_saved) in self.unfinished.take().unwrap_or_default() {
-            if is_saved {
-                file.finish();
-            }
-        }
-    }
-
     /// Lets programs that wait for files go on doing so when the app is opened again.
     pub fn leave_waiting(&mut self, cx: &mut App) {
-        let unfinished = self.unfinished.take().unwrap_or_default();
-        let mut waiting: Vec<_> = unfinished.into_iter().map(|(file, _)| file).collect();
-        waiting.extend(self.requests.iter_mut().filter_map(|request| request.waiting.take()));
+        let mut waiting: Vec<_> = self.requests.iter_mut().filter_map(|request| request.waiting.take()).collect();
         for document in &self.documents {
             waiting.append(&mut document.update(cx, |document, _| std::mem::take(&mut document.waiting)));
         }
@@ -113,6 +106,7 @@ impl Session {
     /// Opens the files that were open when the app quit. One that has been deleted since is left out.
     pub(super) fn reopen(&mut self, saved: SavedTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let active = saved.documents.get(saved.active_document).cloned();
+        let active = active.map(|active| SavedDocument { draft: None, ..active });
         // Asking for the active file again shows it once all of them are open.
         for document in saved.documents.into_iter().chain(active) {
             let (files, server): (Arc<dyn FileService>, _) = match &self.files {
@@ -127,6 +121,7 @@ impl Session {
                 files,
                 server,
                 is_restored: true,
+                draft: document.draft,
                 takes_keyboard: false,
                 waiting: None,
             });
@@ -152,9 +147,18 @@ impl Session {
                     .background_executor()
                     .spawn(async move {
                         let info = files.info(&path)?;
+                        if info.is_special {
+                            let message = "This is a pipe, a socket or a device, so there is no text to open.";
+                            return Err(FileError::Message(message.into()));
+                        }
                         Ok((info, if info.is_directory { Vec::new() } else { files.read(&path)? }))
                     })
                     .await;
+                // The text that was never saved is worth more than a file that can’t be read any more.
+                let loaded = match &request.draft {
+                    Some(draft) => loaded.or_else(|_| Ok((draft.info, Vec::new()))),
+                    None => loaded,
+                };
                 let shown = this.update_in(cx, |this, window, cx| {
                     let title = format!("“{}” couldn’t be opened", file_name(&request.path));
                     let result = loaded.and_then(|(info, contents)| {
@@ -170,6 +174,9 @@ impl Session {
                             Some(document) => document,
                             None => {
                                 let document = Document::new(request.path, request.server, contents, info, window, cx)?;
+                                if let Some(draft) = request.draft {
+                                    document.update(cx, |document, cx| document.restore(draft, window, cx));
+                                }
                                 cx.observe(&document, |_, _, cx| cx.notify()).detach();
                                 this.documents.push(document.clone());
                                 document
@@ -412,10 +419,21 @@ impl Session {
         })
     }
 
-    /// Resolves to false if the user cancelled.
-    pub fn close(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+    pub fn close(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) {
+        let confirming = self.confirm_loss(document.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if confirming.await {
+                // Fails only if the window has closed.
+                let _ = this.update_in(cx, |this, window, cx| this.remove(&document, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Asks what becomes of unsaved changes, and saves them if the user wants that. Resolves to false if the file has to
+    /// stay open.
+    fn confirm_loss(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         if !document.read(cx).is_dirty() {
-            self.remove(&document, window, cx);
             return Task::ready(true);
         }
         let name = document.read(cx).name().to_string();
@@ -433,14 +451,11 @@ impl Session {
                         return false;
                     };
                     // What was typed during a slow save isn’t in the file, so it stays open.
-                    if !saving.await || document.read_with(cx, |document, _| document.is_dirty()) {
-                        return false;
-                    }
+                    saving.await && !document.read_with(cx, |document, _| document.is_dirty())
                 }
-                Ok(2) => {}
-                _ => return false,
+                Ok(2) => true,
+                _ => false,
             }
-            this.update_in(cx, |this, window, cx| this.remove(&document, window, cx)).is_ok()
         })
     }
 
@@ -448,11 +463,8 @@ impl Session {
         let Some(index) = self.documents.iter().position(|open| open == document) else { return };
         self.documents.remove(index);
         let waiting = document.update(cx, |document, _| std::mem::take(&mut document.waiting));
-        let (was_awaited, is_saved) = (!waiting.is_empty(), !document.read(cx).is_dirty());
-        match &mut self.unfinished {
-            Some(unfinished) => unfinished.extend(waiting.into_iter().map(|file| (file, is_saved))),
-            None => waiting.into_iter().for_each(FileToEdit::finish),
-        }
+        let was_awaited = !waiting.is_empty();
+        waiting.into_iter().for_each(FileToEdit::finish);
         // The decoded picture would stay in memory otherwise.
         if let Some(picture) = document.read(cx).picture.clone() {
             picture.remove_asset(cx);
@@ -478,42 +490,25 @@ impl Session {
     }
 
     /// Asks about unsaved files and, unless the user has said already what becomes of it, a running command. Resolves to
-    /// false if the user cancelled.
+    /// false if the user cancelled. Files stay open until the terminal closes, because the user can still cancel.
     pub fn confirm_close(
         &mut self,
         asks_about_command: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        // Git would go on with a list of commits that the user didn’t want to save, before its terminal is closed.
-        self.unfinished = Some(Vec::new());
-        let closing = self.confirm_each(asks_about_command, window, cx);
-        cx.spawn(async move |this, cx| {
-            let is_closing = closing.await;
-            if !is_closing {
-                // Fails only if the terminal has closed.
-                let _ = this.update(cx, |this, _| this.stay_open());
-            }
-            is_closing
-        })
-    }
-
-    fn confirm_each(&mut self, asks_about_command: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        let unsaved = self.documents.iter().filter(|document| document.read(cx).is_dirty()).cloned();
+        let unsaved: Vec<_> = unsaved.collect();
         cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let closing = this.update_in(cx, |this, window, cx| {
-                    let document = this.documents.iter().find(|document| document.read(cx).is_dirty())?.clone();
+            for document in unsaved {
+                let confirming = this.update_in(cx, |this, window, cx| {
                     this.activate(document.clone(), None, window, cx);
-                    Some(this.close(document, window, cx))
+                    this.confirm_loss(document, window, cx)
                 });
-                match closing {
-                    Ok(Some(closing)) => {
-                        if !closing.await {
-                            return false;
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(_) => return true,
+                // An error means that the window has closed.
+                let Ok(confirming) = confirming else { return true };
+                if !confirming.await {
+                    return false;
                 }
             }
             if this.update(cx, |this, _| this.is_transferring()).unwrap_or(false) {

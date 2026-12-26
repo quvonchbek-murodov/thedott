@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::services::overview::disk;
+use crate::services::overview::{disk, is_unit, start_command};
 use crate::services::plain_text::one_line;
+use crate::services::shell_integration::quoted;
 
 /// Runs each time with the script of the overview, and needs no special rights.
 pub(super) const LOOK: &str = r#"
@@ -30,6 +31,10 @@ if [ -r /proc/stat ]; then
   # It takes a while after the start.
   part clock; read -r seconds rest < /proc/uptime
   [ "${seconds%.*}" -gt 600 ] 2>/dev/null && $wait timedatectl show -p NTPSynchronized 2>/dev/null
+  part "service starts"
+  $wait systemctl show '*.service' --no-pager -p Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy \
+    -p WantedBy,RequiredBy,UpheldBy,BoundBy,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic \
+    2>/dev/null | head -n 9000
 fi
 "#;
 
@@ -40,6 +45,10 @@ const WRITABLE: [&str; 10] = ["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "j
 /// How many packages are named.
 const SHOWN_PACKAGES: usize = 4;
 const LONGEST_NAME: usize = 100;
+/// How many services of each kind are named.
+const SHOWN_SERVICES: usize = 5;
+/// In microseconds. One that ended earlier may only have had something short to do.
+const RAN_LONG: u64 = 10 * 60 * 1_000_000;
 
 /// Something about a server that nobody notices until it hurts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +75,8 @@ pub(super) fn findings<'a>(part: impl Fn(&str) -> &'a str) -> Vec<Finding> {
     let read_only = read_only(part("mounts"), part("wanted mounts"));
     let all = read_only.into_iter().chain(files(part("inodes"))).chain(connections(part("connections")));
     let all = all.chain(out_of_memory(part("out of memory"))).chain(restart(part("to restart")));
-    all.chain(updates(part("updates"))).chain(clock(part("clock"))).collect()
+    let all = all.chain(updates(part("updates"))).chain(clock(part("clock")));
+    all.chain(service_starts(part("service starts"))).collect()
 }
 
 fn finding(text: String, is_urgent: bool, label: &'static str, command: &str) -> Finding {
@@ -154,6 +164,49 @@ fn updates(text: &str) -> Option<Finding> {
 fn clock(text: &str) -> Option<Finding> {
     let is_off = text.trim() == "NTPSynchronized=no";
     is_off.then(|| finding("The clock isn’t synchronized.".into(), false, "Show", "timedatectl"))
+}
+
+/// Services that run but won’t after a restart of the server, and those that should run but were stopped.
+fn service_starts(text: &str) -> Vec<Finding> {
+    let services = || text.split("\n\n").filter_map(service_start);
+    let forgotten = services().filter(|(_, runs)| *runs).take(SHOWN_SERVICES).map(|(unit, _)| {
+        let text = format!(
+            "{} runs, but won’t start again when the server restarts.",
+            shown(unit.trim_end_matches(".service"))
+        );
+        finding(text, false, "Enable", &format!("sudo systemctl enable -- {}", quoted(unit)))
+    });
+    let stopped = services().filter(|(_, runs)| !runs).take(SHOWN_SERVICES).map(|(unit, _)| {
+        let text = format!("{} starts with the server, but was stopped.", shown(unit.trim_end_matches(".service")));
+        finding(text, false, "Start", &start_command(unit))
+    });
+    forgotten.chain(stopped).collect()
+}
+
+/// The unit and whether it runs, if that is the opposite of what happens at the start of the server.
+fn service_start(about: &str) -> Option<(&str, bool)> {
+    let value = |name: &str| {
+        let value = about.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+        value.unwrap_or_default()
+    };
+    let unit = value("Id");
+    // Something else starts these when they are needed.
+    let is_on_demand = value("Type") == "dbus"
+        || ["TriggeredBy", "WantedBy", "RequiredBy", "UpheldBy", "BoundBy"].iter().any(|name| !value(name).is_empty());
+    if !is_unit(unit) || unit.starts_with("systemd-") {
+        return None;
+    }
+    if value("SubState") == "running" {
+        return (value("UnitFileState") == "disabled" && !is_on_demand).then_some((unit, true));
+    }
+    let time = |name: &str| value(name).parse::<u64>().ok();
+    let ran = time("ActiveExitTimestampMonotonic")?.checked_sub(time("ActiveEnterTimestampMonotonic")?)?;
+    let is_stopped = value("ActiveState") == "inactive"
+        && value("UnitFileState") == "enabled"
+        && !matches!(value("Type"), "oneshot" | "dbus")
+        && value("TriggeredBy").is_empty()
+        && ran >= RAN_LONG;
+    is_stopped.then_some((unit, false))
 }
 
 fn shown(name: &str) -> String {

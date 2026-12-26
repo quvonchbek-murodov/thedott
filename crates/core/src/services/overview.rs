@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::services::cron::{self, CronJob};
@@ -11,6 +12,7 @@ use crate::services::tmux::{self, TmuxSession};
 use crate::services::{FileError, SshConnection, script, timestamp};
 
 const LIMIT: usize = 8 * 1024 * 1024;
+const PATIENCE: Duration = Duration::from_secs(60);
 /// Starts a part of what the script prints.
 const PART: char = '\u{1}';
 /// Certificates last for weeks, and the jobs of cron hardly change, so there is no need to read them each time.
@@ -388,7 +390,10 @@ impl Observer {
             tmux::LOOK,
             server_checks::LOOK
         );
-        let output = script::run(self.connection.as_deref(), &script, LIMIT)?;
+        // A network drive whose server is gone never answers.
+        let is_cancelled = AtomicBool::new(false);
+        let output = script::run_within(self.connection.as_deref(), &script, LIMIT, PATIENCE, &is_cancelled)?
+            .ok_or_else(|| FileError::Message("The computer took too long to answer.".into()))?;
         if is_due {
             self.rare_read = Some(Instant::now());
         }
@@ -405,7 +410,7 @@ impl Observer {
         if let (Some(own), Some(system)) = (parts.get("own jobs"), parts.get("system jobs")) {
             self.cron_jobs = cron::jobs(own, system);
         }
-        for name in ["to restart", "updates", "clock"] {
+        for name in ["to restart", "updates", "clock", "service starts"] {
             if let Some(text) = parts.get(name) {
                 self.rare_checks.insert(name.into(), (*text).into());
             }
@@ -636,7 +641,7 @@ fn listening_port(address: &str, program: Option<String>) -> Option<ListeningPor
 }
 
 /// Whether this can be the name of a unit. A dash at the start would be an option in a command.
-fn is_unit(name: &str) -> bool {
+pub(super) fn is_unit(name: &str) -> bool {
     let is_allowed = |c: char| c.is_ascii_alphanumeric() || ":-_.\\@".contains(c);
     !name.starts_with('-') && name.chars().all(is_allowed)
 }

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -273,22 +274,29 @@ impl MonitorPane {
 
     fn containers(&self, overview: &Overview, cx: &App) -> impl IntoElement + use<> {
         let containers = &overview.containers;
-        let rows =
-            containers.iter().take(MAX_CONTAINERS).enumerate().map(|(index, container)| {
-                let (start, start_command) = container.start_command();
-                row(("container", index), format!("{}, {}: {}", container.name, container.image, container.status), cx)
-                    .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
-                    .child(container_name(&container.name))
-                    .child(small(container.status.clone(), cx).flex_1().min_w_0().truncate().text_right())
-                    .child(self.command_button("Log", ("container-log", index), container.log_command(), cx))
-                    .children(container.is_up().then(|| {
-                        self.command_button("Shell", ("container-shell", index), container.shell_command(), cx)
-                    }))
-                    .child(self.command_button(start, ("container-start", index), start_command, cx))
-                    .children((container.state() == ContainerState::Failing).then(|| {
+        let rows = containers.iter().take(MAX_CONTAINERS).enumerate().map(|(index, container)| {
+            let (start, start_command) = container.start_command();
+            row(("container", index), format!("{}, {}: {}", container.name, container.image, container.status), cx)
+                .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
+                .child(container_name(&container.name))
+                .child(small(container.status.clone(), cx).flex_1().min_w_0().truncate().text_right())
+                .child(self.command_button("Log", ("container-log", index), container.log_command(), cx))
+                .child(if container.is_up() {
+                    self.command_button("Shell", ("container-shell", index), container.shell_command(), cx)
+                } else {
+                    self.command_button(start, ("container-start", index), start_command.clone(), cx)
+                })
+                .children(
+                    (container.state() == ContainerState::Failing).then(|| {
                         self.send_button(("container-send", index), BrokenProgram::Container(container.clone()))
-                    }))
-            });
+                    }),
+                )
+                .children(container.is_up().then(|| {
+                    let commands = [(start, start_command), ("Stop", container.command("stop"))];
+                    let commands = commands.map(|(label, command)| (label, self.session.read(cx).for_user(command)));
+                    more_button(&self.session, ("container-more", index), commands.into())
+                }))
+        });
         let more = action("Images, volumes and more", "show-docker")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowDocker), cx));
         let is_cut = containers.len() > MAX_CONTAINERS;
@@ -422,7 +430,7 @@ impl MonitorPane {
 
     fn send_button(&self, id: (&'static str, usize), program: BrokenProgram) -> Button {
         let (session, monitor) = (self.session.clone(), self.monitor.clone());
-        action("Send to agent", id).tooltip("Sends its state and the end of its log").on_click(move |_, _, cx| {
+        send_icon(id).on_click(move |_, _, cx| {
             let environment = monitor.read(cx).environment().clone();
             session.update(cx, |session, cx| session.send_broken(program.clone(), environment, cx));
         })
@@ -600,6 +608,29 @@ pub(super) fn level_color(part: f32, cx: &App) -> Hsla {
 }
 
 /// Gives way only when there is no room left for its buttons.
+/// What is needed less often. All of it goes to the prompt too.
+pub(super) fn more_button(
+    session: &Entity<Session>,
+    id: impl Into<ElementId>,
+    commands: Vec<(&'static str, String)>,
+) -> impl IntoElement {
+    let session = session.clone();
+    let button = Button::new(id.into()).xsmall().ghost().icon(IconName::Ellipsis).tooltip("More commands");
+    button.dropdown_menu(move |menu, _, _| {
+        commands.iter().cloned().fold(menu, |menu, (label, command)| {
+            let session = session.clone();
+            menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                session.update(cx, |session, cx| session.suggest(&command, window, cx));
+            }))
+        })
+    })
+}
+
+/// As an icon, so that there is room to say what is wrong.
+pub(super) fn send_icon(id: impl Into<ElementId>) -> Button {
+    icon_button(id, IconName::Bot, "Send its state and the end of its log to an agent").xsmall()
+}
+
 pub(super) fn container_name(name: &str) -> Div {
     div().flex_shrink(1.0).min_w_0().max_w(CONTAINER_NAME_WIDTH).truncate().child(name.to_string())
 }

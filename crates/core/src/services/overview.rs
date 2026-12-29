@@ -338,7 +338,11 @@ impl Container {
         } else {
             ("Start", "start")
         };
-        (label, format!("{} {action} {}", self.tool, quoted(&self.name)))
+        (label, self.command(action))
+    }
+
+    pub fn command(&self, action: &str) -> String {
+        format!("{} {action} {}", self.tool, quoted(&self.name))
     }
 
     pub fn log_command(&self) -> String {

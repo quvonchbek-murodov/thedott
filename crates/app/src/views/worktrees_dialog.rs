@@ -209,7 +209,7 @@ impl Render for WorktreesDialog {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .py_6()
+                    .my_auto()
                     .child(ui::empty_state(IconName::GitBranch, "No worktrees", detail, cx))
                     .child(start);
                 vec![state.into_any_element()]
@@ -235,11 +235,13 @@ impl Render for WorktreesDialog {
                 total.map(|(shown, total)| ui::small(cx).child(format!("{shown} of {total} worktrees are shown."))),
             )
             .children(overview.and_then(|overview| self.comparison(overview)).map(|text| ui::small(cx).child(text)))
-            .child(ui::small(cx).child(
-                "A branch counts as merged if merging it would change nothing, so squashed commits count too. For \
+            .children(overview.is_none_or(|overview| !overview.worktrees.is_empty()).then(|| {
+                ui::small(cx).child(
+                    "A branch counts as merged if merging it would change nothing, so squashed commits count too. For \
                  conflicts, merges are only tried out, also with changes that aren’t committed. Deleting a worktree \
                  leaves its branch.",
-            ));
+                )
+            }));
         ui::dialog(px(680.0), content, cx)
     }
 }

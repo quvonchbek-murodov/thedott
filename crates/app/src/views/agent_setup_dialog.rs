@@ -2,6 +2,7 @@ mod exposed;
 
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -489,15 +490,18 @@ impl Render for AgentSetupDialog {
                 Some(rights.iter().enumerate().map(|(index, found)| self.rights(index, found, cx)).collect())
             }
         };
+        let exposed = self.found.as_ref().and_then(|found| self.exposed(&found.exposed, cx));
         let list = sections.map(|sections| {
             let without: Vec<_> = sections.iter().filter_map(|section| section.as_ref().err().copied()).collect();
-            let rest = (!without.is_empty()).then(|| {
-                ui::small(cx).flex_none().px_2().child(format!("{} {}.", self.shown.nothing(), without.join(", ")))
-            });
+            let nothing = format!("{} {}.", self.shown.nothing(), without.join(", "));
+            if without.len() == sections.len() && exposed.is_none() {
+                let state = ui::empty_state(IconName::Bot, "Nothing here yet", nothing, cx);
+                return vec![div().size_full().child(state)];
+            }
+            let rest = (!without.is_empty()).then(|| ui::small(cx).flex_none().px_2().child(nothing));
             sections.into_iter().flatten().chain(rest).collect()
         });
         let list = list.unwrap_or_else(|| vec![ui::small(cx).px_2().child("Looking…")]);
-        let exposed = self.found.as_ref().and_then(|found| self.exposed(&found.exposed, cx));
         let tabs = Part::ALL.map(|part| {
             ui::segment(part.label(), self.shown == part, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {

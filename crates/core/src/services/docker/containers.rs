@@ -48,10 +48,6 @@ impl Deref for Container {
 }
 
 impl Container {
-    pub fn command(&self, action: &str) -> String {
-        format!("{} {action} {}", self.tool, quoted(&self.name))
-    }
-
     pub fn uses(&self, image: &Image) -> bool {
         checksum(&self.image_id) == checksum(&image.id)
     }

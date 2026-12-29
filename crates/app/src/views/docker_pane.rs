@@ -1,6 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -11,7 +10,8 @@ use thedott_core::services::overview::ContainerState;
 use thedott_core::services::shell_integration::quoted;
 
 use super::monitor_pane::{
-    action, container_color, container_name, finding_row, level_color, row, section, size, small,
+    action, container_color, container_name, finding_row, level_color, more_button, row, section, send_icon, size,
+    small,
 };
 use crate::session::{DockerMonitor, Session};
 use crate::theme;
@@ -200,8 +200,7 @@ impl DockerPane {
             })
             .when(!container.is_up(), |row| row.child(self.command_button(start, id("start"), start_command)))
             .when(is_failing, |row| {
-                let send = action("Send to agent", id("send")).tooltip("Sends its state and the end of its log");
-                row.child(send.on_click(move |_, _, cx| {
+                row.child(send_icon(id("send")).on_click(move |_, _, cx| {
                     session.update(cx, |session, cx| session.send_broken(program.clone(), environment.clone(), cx));
                 }))
             })
@@ -319,19 +318,8 @@ impl DockerPane {
         })
     }
 
-    /// What is needed less often. All of it goes to the prompt too.
     fn more_button(&self, id: impl Into<ElementId>, commands: Vec<(&'static str, String)>) -> impl IntoElement {
-        let session = self.session.clone();
-        Button::new(id).xsmall().ghost().icon(IconName::Ellipsis).tooltip("More commands").dropdown_menu(
-            move |menu, _, _| {
-                commands.iter().cloned().fold(menu, |menu, (label, command)| {
-                    let session = session.clone();
-                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        session.update(cx, |session, cx| session.suggest(&command, window, cx));
-                    }))
-                })
-            },
-        )
+        more_button(&self.session, id, commands)
     }
 
     fn problem(&self, cx: &App) -> Option<impl IntoElement + use<>> {

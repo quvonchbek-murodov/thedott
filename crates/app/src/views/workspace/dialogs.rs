@@ -482,8 +482,10 @@ impl Workspace {
             (session.connection().cloned(), root.filter(|_| session.files().is_some()))
         };
         let Some(root) = root else { return };
-        let search = cx.new(|cx| FileSearch::new(connection, root, window, cx));
-        cx.subscribe_in(&search, window, move |this, _, event: &FileSearchEvent, window, cx| {
+        let last = self.last_file_search.clone();
+        let search = cx.new(|cx| FileSearch::new(connection, root, last, window, cx));
+        cx.subscribe_in(&search, window, move |this, search, event: &FileSearchEvent, window, cx| {
+            this.last_file_search = search.read(cx).last(cx);
             this.dismiss(window, cx);
             if let FileSearchEvent::Open(path, line) = event {
                 session.update(cx, |session, cx| session.open(path.clone(), Some(*line), window, cx));

@@ -26,6 +26,13 @@ pub enum FileSearchEvent {
     Dismiss,
 }
 
+/// What was looked for, and which match was chosen, to go on with the next one.
+#[derive(Clone, Default)]
+pub struct LastSearch {
+    query: String,
+    selected: usize,
+}
+
 /// Finds text inside the files of the folder that is shown.
 pub struct FileSearch {
     connection: Option<Arc<SshConnection>>,
@@ -34,6 +41,8 @@ pub struct FileSearch {
     matches: Vec<FoundLine>,
     problem: Option<String>,
     selected: usize,
+    /// The match that was chosen the last time, until it is found again.
+    last_selected: Option<usize>,
     scroll: ScrollHandle,
     searching: Option<Task<()>>,
 }
@@ -45,6 +54,7 @@ impl FileSearch {
     pub fn new(
         connection: Option<Arc<SshConnection>>,
         root: String,
+        last: LastSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,24 +62,38 @@ impl FileSearch {
             "" => "Find text in all files".to_string(),
             folder => format!("Find text in the files of “{folder}”"),
         };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(last.query));
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => this.search(cx),
+            InputEvent::Change => {
+                this.last_selected = None;
+                this.search(cx);
+            }
             InputEvent::PressEnter { .. } => this.choose(this.selected, cx),
             _ => {}
         })
         .detach();
-        input.update(cx, |input, cx| input.focus(window, cx));
-        Self {
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            // Typing replaces it.
+            input.select_all(window, cx);
+        });
+        let mut this = Self {
             connection,
             root,
             input,
             matches: Vec::new(),
             problem: None,
             selected: 0,
+            last_selected: Some(last.selected),
             scroll: ScrollHandle::new(),
             searching: None,
-        }
+        };
+        this.search(cx);
+        this
+    }
+
+    pub fn last(&self, cx: &App) -> LastSearch {
+        LastSearch { query: self.query(cx), selected: self.selected }
     }
 
     fn query(&self, cx: &App) -> String {
@@ -109,6 +133,9 @@ impl FileSearch {
                         let added = this.update(cx, |this, cx| {
                             let room = SHOWN - this.matches.len();
                             this.matches.extend(lines.into_iter().take(room));
+                            if let Some(last) = this.last_selected.take_if(|last| *last < this.matches.len()) {
+                                this.select(last, cx);
+                            }
                             cx.notify();
                             this.matches.len() == SHOWN
                         });
@@ -149,6 +176,9 @@ impl FileSearch {
 
     fn row(&self, index: usize, found: &FoundLine, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let highlight = HighlightStyle { color: Some(theme.link), ..HighlightStyle::default() };
+        let text = StyledText::new(found.text.clone())
+            .with_highlights(found.matched.clone().map(|matched| (matched, highlight)));
         let relative = found.path.strip_prefix(&self.root).unwrap_or(&found.path).trim_start_matches('/');
         palette::row(index, index == self.selected, cx)
             .child(
@@ -158,7 +188,7 @@ impl FileSearch {
                     .truncate()
                     .font_family(theme.mono_font_family.clone())
                     .text_size(theme::SMALL_TEXT)
-                    .child(found.text.clone()),
+                    .child(text),
             )
             .child(
                 div()
@@ -196,8 +226,12 @@ impl Render for FileSearch {
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(FileSearchEvent::Dismiss)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select(this.selected.saturating_sub(1), cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                this.last_selected = None;
+                this.select(this.selected.saturating_sub(1), cx);
+            }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.last_selected = None;
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
             .child(palette::panel(&self.input, &self.scroll, rows, &hint, cx))

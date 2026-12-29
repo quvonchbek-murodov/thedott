@@ -24,6 +24,7 @@ use thedott_core::services::SshConnection;
 use thedott_core::services::command_history::is_private;
 
 use self::notice::ShownQuestion;
+use super::file_search::LastSearch;
 use super::files_panel::FilesPanel;
 use super::sidebar;
 use crate::actions::*;
@@ -60,6 +61,7 @@ pub struct Workspace {
     files_panel: Entity<FilesPanel>,
     layout: Entity<ResizableState>,
     dialog: Option<AnyView>,
+    last_file_search: LastSearch,
     shown_question: Option<ShownQuestion>,
     is_close_confirmed: bool,
     /// Stays as it was saved until the window is shown.
@@ -137,6 +139,7 @@ impl Workspace {
             files_panel,
             layout: cx.new(Self::layout),
             dialog: None,
+            last_file_search: LastSearch::default(),
             shown_question: None,
             is_close_confirmed: false,
             frame: saved.as_ref().and_then(|saved| saved.frame.clone()),

@@ -10,5 +10,7 @@ edition = "2024"
 opt-level = 2
 
 [profile.release]
-lto = "thin"
+# Takes minutes longer to build, but the app is a tenth smaller.
+lto = "fat"
+codegen-units = 1
 strip = true

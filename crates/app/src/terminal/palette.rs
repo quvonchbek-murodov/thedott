@@ -7,6 +7,8 @@ use gpui_kit::{App, Hsla, Rgba, rgb};
 const READABLE: f32 = 3.0;
 /// What they ask for normal text.
 const WELL_READABLE: f32 = 4.5;
+/// For lines, which are often meant to be faint.
+pub const VISIBLE: f32 = 1.4;
 const STEPS: usize = 10;
 
 pub struct Palette {
@@ -109,8 +111,7 @@ impl Palette {
 /// The color of text, made lighter or darker if it could hardly be read. Programs choose their colors for a dark
 /// background or a light one, and can’t know which it is.
 pub fn readable(text: Hsla, background: Hsla, needed: f32) -> Hsla {
-    // Some hide text this way.
-    if text == background || contrast(text, background) >= needed {
+    if contrast(text, background) >= needed {
         return text;
     }
     let is_better_light = contrast(gpui_kit::white(), background) > contrast(gpui_kit::black(), background);

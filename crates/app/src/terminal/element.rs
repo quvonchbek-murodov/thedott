@@ -6,15 +6,17 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
+use thedott_core::models::HostColor;
 
 use super::box_drawing;
 use super::emulator::{GridSize, Listener, prompt_at};
-use super::palette::{Palette, readable};
+use super::palette::{Palette, VISIBLE, readable};
 use super::pictures::joined;
 use super::view::{CommandRecord, TerminalView};
+use crate::theme::host_color;
 
 /// Space on the left for the marks beside each command.
 pub const GUTTER: Pixels = px(22.0);
@@ -292,10 +294,12 @@ fn draw(
     let term = emulator.term.lock();
     let pictures = emulator.pictures.lock().unwrap_or_else(PoisonError::into_inner);
     let mut slices = Vec::new();
+    let matches = view.finding.as_mut().map(|finding| finding.on_screen(&term)).unwrap_or_default();
+    let mut matches = matches.into_iter().peekable();
     let content = term.renderable_content();
     let display_offset = content.display_offset;
     let mode = content.mode;
-    let selection_color = cx.theme().selection;
+    let (selection_color, match_color) = (cx.theme().selection, host_color(HostColor::Orange, cx).opacity(0.35));
 
     let mut drawing = Drawing { row_height: cell.height, ..Drawing::default() };
     let mut runs: Vec<Run> = Vec::new();
@@ -307,7 +311,7 @@ fn draw(
     // The fill being extended along its row.
     let mut fill_run: Option<(Bounds<Pixels>, Hsla)> = None;
     // Cells beside each other mostly have the same colors.
-    let mut last_colors = (palette.foreground, palette.background, palette.foreground);
+    let mut last_colors = ((palette.foreground, palette.background, 0.0), palette.foreground);
 
     for indexed in content.display_iter {
         let (at, content_cell) = (indexed.point, indexed.cell);
@@ -335,8 +339,15 @@ fn draw(
         let origin = position(at);
 
         let is_selected = content.selection.is_some_and(|selection| selection.contains(at));
-        let fill_color =
-            if is_selected { Some(selection_color) } else { (background != palette.background).then_some(background) };
+        while matches.next_if(|found| *found.end() < at).is_some() {}
+        let is_match = matches.peek().is_some_and(|found| found.contains(&at));
+        let fill_color = if is_selected {
+            Some(selection_color)
+        } else if is_match {
+            Some(match_color)
+        } else {
+            (background != palette.background).then_some(background)
+        };
         fill_run = match (fill_run.take(), fill_color) {
             (Some((area, color)), Some(next)) if color == next && area.origin.y == origin.y => {
                 Some((Bounds::from_corners(area.origin, origin + gpui_kit::point(cell.width, cell.height)), color))
@@ -352,15 +363,17 @@ fn draw(
         {
             continue;
         }
-        if !is_shape(content_cell.c) && !content_cell.c.is_whitespace() && !flags.contains(Flags::DIM) {
-            if (last_colors.0, last_colors.1) != (foreground, background) {
-                last_colors = (
-                    foreground,
-                    background,
-                    readable(foreground, background, Palette::needed_contrast(content_cell.bg)),
-                );
+        // Some hide text this way. A color of the 256 is only the same as the usual background by chance.
+        let is_hidden = foreground == background
+            && !matches!((content_cell.fg, content_cell.bg), (Color::Indexed(_), Color::Named(NamedColor::Background)));
+        let has_text = !is_solid(content_cell.c) && !content_cell.c.is_whitespace();
+        if has_text && !is_hidden && !flags.contains(Flags::DIM) {
+            let needed = if is_shape(content_cell.c) { VISIBLE } else { Palette::needed_contrast(content_cell.bg) };
+            let colors = (foreground, background, needed);
+            if last_colors.0 != colors {
+                last_colors = (colors, readable(foreground, background, needed));
             }
-            foreground = last_colors.2;
+            foreground = last_colors.1;
         }
         let is_link = view.hovered_link.as_ref().is_some_and(|link| link.start <= at && at <= link.end);
         let underline = (flags.intersects(Flags::ALL_UNDERLINES) || is_link)
@@ -613,7 +626,14 @@ fn visible_blocks(
     let mut shows_first_prompt = true;
     if starts.first().is_none_or(|(_, line)| *line > first) || prompt_at(term, Line(first)).is_some() {
         // The command at the top may have started above the screen.
-        let above = (term.topmost_line().0..first).rev().find_map(|line| prompt_at(term, Line(line)));
+        let mut lines_above = (term.topmost_line().0..first).rev().map(Line);
+        let above = match starts.first() {
+            Some((next, _)) if lines_above.next().and_then(|line| prompt_at(term, line)) == Some(*next) => Some(*next),
+            // Looking through long output for its prompt takes too long to do it each time.
+            Some((next, _)) => records.range(..next).next_back().map(|(prompt, _)| *prompt),
+            None if display_offset == 0 => records.keys().next_back().copied(),
+            None => lines_above.find_map(|line| prompt_at(term, line)),
+        };
         match (above, starts.first()) {
             (Some(prompt), Some((next, _))) if prompt == *next => shows_first_prompt = false,
             (Some(prompt), next) if next.is_none_or(|(_, line)| *line > first) => {

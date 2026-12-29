@@ -70,6 +70,7 @@
 <h3>Marks beside commands</h3><p>In zsh and bash, a line beside the output shows where a command begins and whether it failed. <kbd>⇧⌘↑</kbd> and <kbd>⇧⌘↓</kbd> go from one to the next. <kbd>⇧⌘C</kbd> copies the last output.</p>
 <h3>Change the order</h3><p>Drag terminals, hosts, folders of hosts, file tabs, waiting messages and saved commands to the place you want. The order is kept.</p>
 <h3>Saved commands and messages</h3><p>Save a command, or a message you often send to agents, under a name. Write a blank as <code>{{name}}</code>, as in <code>kubectl logs -f {{pod}}</code>, and you are asked for it each time. Commands go to the prompt and messages to the agent, and you press Return yourself. If one seems to hold a password or key, you are warned before you save it.</p>
+<h3>Find text</h3><p><kbd>⌘F</kbd> searches everything the terminal still has. All matches on screen are marked, and you see which of how many you are at. <kbd>↩</kbd> goes to the one above, <kbd>⇧↩</kbd> to the one below.</p>
 <h3>Timeline</h3><p><b>Terminal › Timeline…</b> lists what was run in all your terminals in the last 30 days, with the computer, the folder, the time, how long it took and how it ended, also if it was cut off with its connection. What agents ran on your servers through this app is there too. Choose how far back it goes and search for a server or a command. <b>Copy as Markdown</b> writes down everything that is found in order, for example for the report about an incident. Commands that seem to hold a password or key are left out, and so are those of shells that don’t report their commands.</p>
 <h3>Open a folder</h3><p>Drop a folder on the app’s icon in the Dock to open a terminal there, or run <code>open -a thedott.dev .</code> in another terminal.</p>
 <h3>Project commands</h3><p>Press <kbd>⌘P</kbd> and type the name of a script from <code>package.json</code>, a target from the <code>Makefile</code>, a recipe from the <code>justfile</code>, a task from the <code>Taskfile</code> or a service from the Compose file. In a folder with Terraform files, a Helm chart or a kustomization, you also find <code>terraform plan</code>, <code>helm template</code> or <code>kubectl diff</code>. The command is put at the prompt, and Return runs it. If an agent keeps this terminal busy, the command goes to one beside it.</p>
@@ -349,6 +350,10 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <section id="new">
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.9.7</h3>
+<ul><li>Searching in the terminal marks all matches on screen and says how many there are, also in very long output, without holding up the window.</li>
+<li>In the light look, text that programs print in white can be read.</li>
+<li>Less memory and less work: the app needs about a quarter less memory after it starts, and long output takes less of the processor.</li></ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>
 <li>After some failures, a button offers the next step: a port that is taken, a service that doesn’t start, a branch that isn’t on the server yet or is open in another worktree, Docker that isn’t running, an expired sign-in at a cloud, a full disk, a locked Terraform state, a Helm release that hangs, or an image without a shell.</li>

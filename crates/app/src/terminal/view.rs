@@ -26,6 +26,7 @@ pub use commands::{CommandRecord, FinishedCommand};
 use picking::Picking;
 
 use self::blinking::Blinking;
+use self::find::Finding;
 use super::element::{Frame, TerminalElement};
 use super::emulator::{Emulator, EmulatorEvent, Process};
 use super::find_bar::FindBar;
@@ -91,6 +92,7 @@ pub struct TerminalView {
     reported_cell: Option<GridPoint>,
     scroll_remainder: Pixels,
     find_bar: Option<Entity<FindBar>>,
+    pub(super) finding: Option<Finding>,
     picking: Option<Picking>,
     history: Entity<CommandHistory>,
     statuses: ProgramStatuses,
@@ -163,6 +165,7 @@ impl TerminalView {
             reported_cell: None,
             scroll_remainder: px(0.0),
             find_bar: None,
+            finding: None,
             picking: None,
             history,
             statuses: ProgramStatuses::default(),
@@ -234,6 +237,7 @@ impl TerminalView {
                 emulator.acknowledge_wakeup();
                 self.awaits_echo = false;
                 self.update_picks();
+                self.update_matches(cx);
                 cx.notify();
             }
             EmulatorEvent::Status(report) => self.update_statuses(|statuses| statuses.apply(report), cx),

@@ -11,14 +11,15 @@ use crate::ui::icon_button;
 pub enum FindEvent {
     /// The text changed, so the search starts over from the newest output.
     Start(String),
-    Continue(String, Direction),
+    Continue(Direction),
     Close,
 }
 
 /// Looks for text in the terminal's output, newest first.
 pub struct FindBar {
     input: Entity<InputState>,
-    is_missing: bool,
+    /// Which match is selected and how many there are.
+    result: Option<SharedString>,
 }
 
 impl EventEmitter<FindEvent> for FindBar {}
@@ -34,7 +35,7 @@ impl FindBar {
             _ => {}
         })
         .detach();
-        Self { input, is_missing: false }
+        Self { input, result: None }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -44,18 +45,17 @@ impl FindBar {
         });
     }
 
-    /// Says whether the text isn’t in the output.
-    pub fn show_missing(&mut self, is_missing: bool, cx: &mut Context<Self>) {
-        self.is_missing = is_missing;
+    pub fn show_result(&mut self, result: Option<String>, cx: &mut Context<Self>) {
+        self.result = result.map(SharedString::from);
         cx.notify();
     }
 
-    pub fn text(&self, cx: &App) -> String {
+    fn text(&self, cx: &App) -> String {
         self.input.read(cx).value().into()
     }
 
     fn find(&self, direction: Direction, cx: &mut Context<Self>) {
-        cx.emit(FindEvent::Continue(self.text(cx), direction));
+        cx.emit(FindEvent::Continue(direction));
     }
 }
 
@@ -83,10 +83,10 @@ impl Render for FindBar {
                 }
             }))
             .child(Input::new(&self.input).small().appearance(false))
-            .when(self.is_missing, |bar| {
+            .children(self.result.clone().map(|result| {
                 let color = cx.theme().muted_foreground;
-                bar.child(div().flex_none().px_1().text_size(theme::SMALL_TEXT).text_color(color).child("Not found"))
-            })
+                div().flex_none().px_1().text_size(theme::SMALL_TEXT).text_color(color).child(result)
+            }))
             .child(
                 icon_button("find-previous", IconName::ChevronUp, "Previous")
                     .on_click(cx.listener(|this, _, _, cx| this.find(Direction::Left, cx))),

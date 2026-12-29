@@ -859,6 +859,9 @@ impl Review {
             let discarded = repository.discard(&base, &paths)?;
             let label = match &discarded.problem {
                 Some(problem) => format!("Discarded only some of the changes: {problem}"),
+                None if discarded.is_unstaged => {
+                    format!("{label}. Nothing in these files is staged any more, which Undo brings back.")
+                }
                 None => label,
             };
             Ok(Some((discarded, label)))

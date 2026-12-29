@@ -349,9 +349,20 @@ impl Builder {
         }
     }
 
-    /// Forgets the last turns, which the user has undone.
+    /// Adds the error that ended the turn, such as a usage limit, to what the agent said before.
+    fn stop(&mut self, error: &str, time: Option<i64>) {
+        let error = format!("Stopped: {error}");
+        if self.turn().is_some_and(|turn| !turn.answer.is_empty()) {
+            self.say_more(&error);
+        } else {
+            self.say(&error, None, time);
+        }
+    }
+
+    /// Forgets what was said in the last turns, which the user has undone. What they changed may still be there.
     fn take_back(&mut self, count: usize) {
-        self.recap.turns.truncate(self.recap.turns.len().saturating_sub(count));
+        let turns = self.recap.turns.iter_mut().rev().filter(|turn| !turn.is_undone);
+        turns.take(count).for_each(|turn| turn.is_undone = true);
         let Some(others) = count.checked_sub(1) else { return };
         let mut requests = self.messages.iter().enumerate().rev().filter(|(_, message)| message.is_request);
         let place = requests.nth(others).map_or(0, |(place, _)| place);

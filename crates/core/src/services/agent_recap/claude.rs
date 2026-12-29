@@ -58,6 +58,11 @@ impl Reader for ClaudeReader {
             }
             Some("assistant") => {
                 if let Some(message) = entry.get("message") {
+                    if is_set(entry, "isApiErrorMessage") {
+                        let error = message.get("content").map(texts).unwrap_or_default().join("\n");
+                        recap.stop(&error, time);
+                        self.message = None;
+                    }
                     self.answer(recap, message, time);
                 }
             }

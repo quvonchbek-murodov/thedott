@@ -364,11 +364,18 @@ fn claude(place: &Place) -> AgentServers {
     let settings: Vec<_> = folders
         .iter()
         .flat_map(|folder| [".claude/settings.local.json", ".claude/settings.json"].map(|name| join(folder, name)))
+        .chain([join(&place.claude, "settings.json")])
         .map(|path| finder.settings(&path))
         .collect();
     let is_refused = |name: &str| {
-        let all = projects.iter().copied().chain(&settings);
-        all.into_iter().any(|settings| lists(&settings["disabledMcpjsonServers"], name)).then_some("Refused")
+        let all = || projects.iter().copied().chain(&settings);
+        if all().any(|settings| lists(&settings["disabledMcpjsonServers"], name)) {
+            return Some("Refused");
+        }
+        let is_approved = all().any(|settings| {
+            settings["enableAllProjectMcpServers"] == true || lists(&settings["enabledMcpjsonServers"], name)
+        });
+        (!is_approved).then_some("Not approved yet")
     };
     for folder in &folders {
         let path = join(folder, ".mcp.json");

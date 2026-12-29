@@ -120,14 +120,19 @@ fn codex(place: &Place) -> AgentHooks {
     let own = place.codex.clone();
     let project = place.project_folders().iter().rev().map(|folder| join(folder, ".codex"));
     let mut folders: Vec<_> = project.filter(|folder| *folder != own).map(|folder| (folder, false)).collect();
-    folders.extend([(own, true), ("/etc/codex".into(), true)]);
+    folders.extend([(own.clone(), true), ("/etc/codex".into(), true)]);
     let (mut hooks, mut is_off) = (Vec::new(), None);
+    // What is wrong with this file is noted below.
+    let trust = place.settings(&join(&own, "config.toml"), &mut Vec::new());
+    let is_trusted = place.project_folders().iter().any(|folder| trust["projects"][folder]["trust_level"] == "trusted");
     for (folder, is_general) in folders {
+        let is_ignored = !is_general && !is_trusted;
         for path in ["config.toml", "hooks.json"].map(|name| join(&folder, name)) {
             let settings = place.settings(&path, &mut notes);
-            is_off = is_off.or(settings["features"]["hooks"].as_bool().map(|is_on| !is_on));
+            let switch = settings["features"]["hooks"].as_bool().filter(|_| !is_ignored);
+            is_off = is_off.or(switch.map(|is_on| !is_on));
             // It passes over the other kinds.
-            let is_skipped = |hook: &Value| hook["type"] == "prompt" || hook["type"] == "agent";
+            let is_skipped = |hook: &Value| is_ignored || hook["type"] == "prompt" || hook["type"] == "agent";
             hooks.extend(read(&settings, &path, is_general, is_skipped));
         }
     }

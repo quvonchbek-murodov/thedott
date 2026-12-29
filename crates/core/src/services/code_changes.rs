@@ -519,6 +519,8 @@ pub struct Discarded {
     after: String,
     /// The folder with what isn’t in these states.
     kept: String,
+    /// Whether something was staged in these files that may be older than the changes. It is staged again by `restore`.
+    pub is_unstaged: bool,
     /// Why some of the changes are still there.
     pub problem: Option<String>,
 }
@@ -690,18 +692,20 @@ impl Repository {
              put_back \"$BASE\"\nstay_private\nlist_raw > \"$KEPT/left\"\n\
              if [ -z \"$problem\" ] && {{ ! staged unstage || [ -e \"$KEPT/merging\" ]; }}; then\n\
              problem='The files are as before, but git still has some of the changes staged.'; fi\n\
+             unstaged=; [ \"$BASE\" = \"$HEAD_NOW\" ] || [ ! -s \"$KEPT/paths\" ] || unstaged=yes\n\
              [ -n \"$problem\" ] || [ ! -s \"$STORE/spared\" ] || problem=$(printf \
              '“%s” was there before, but git didn’t keep track of it. It is left alone.' \"$(head -n 1 \"$STORE/spared\")\")\n\
-             printf '%s\\0%s\\0%s\\0%s' \"$NEW\" \"$AFTER\" \"$KEPT\" \"${{problem:-$left_alone}}\"",
+             printf '%s\\0%s\\0%s\\0%s\\0%s' \"$NEW\" \"$AFTER\" \"$KEPT\" \"$unstaged\" \"${{problem:-$left_alone}}\"",
             set_base(base)?
         );
         let output = String::from_utf8_lossy(&self.run(&body)?).into_owned();
-        let mut parts = output.splitn(4, '\0');
+        let mut parts = output.splitn(5, '\0');
         let mut state = || parts.next().filter(|name| is_name(name)).map(String::from).ok_or(FileError::Malformed);
         let (before, after) = (state()?, state()?);
         let kept = parts.next().filter(|kept| kept.starts_with('/')).ok_or(FileError::Malformed)?.into();
+        let is_unstaged = parts.next().is_some_and(|mark| !mark.is_empty());
         let problem = parts.next().map(str::trim).filter(|problem| !problem.is_empty()).map(String::from);
-        Ok(Discarded { before, after, kept, problem })
+        Ok(Discarded { before, after, kept, is_unstaged, problem })
     }
 
     /// Brings back what was discarded. Refuses if one of these files has changed since, and leaves all others alone.

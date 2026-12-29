@@ -49,7 +49,7 @@ impl Reader for QwenReader {
             let place = text(entry, "parentUuid").and_then(|id| self.places.get(&id).copied());
             match place {
                 Some(place) => recap.take_back(self.turns - place),
-                None => recap.forget(),
+                None => recap.take_back(self.turns),
             }
             self.turns = place.unwrap_or(0);
         }

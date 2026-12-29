@@ -121,9 +121,19 @@ impl SessionSearch {
             return;
         }
         let selected = self.session(self.selected).cloned();
+        let said = self.matches.iter().filter_map(|found| Some((found.index, found.said.clone()?)));
+        let said: Vec<_> =
+            said.filter_map(|(index, said)| Some((self.sessions.as_ref()?.get(index)?.clone(), said))).collect();
         let sessions = self.sessions.take().unwrap_or_default();
         let conversations = sessions.iter().filter_map(ListedSession::conversation).cloned().collect();
         self.list(background::listed(conversations, background), cx);
+        // Finding these again takes a while.
+        for (session, said) in said {
+            let place = self.sessions.iter().flatten().position(|listed| listed.is_same(&session));
+            if let Some(index) = place.filter(|index| !self.is_listed(*index)) {
+                self.matches.push(Match { index, said: Some(said) });
+            }
+        }
         let is_selected = |session: &ListedSession| selected.as_ref().is_some_and(|selected| selected.is_same(session));
         let place = (0..self.matches.len()).find(|index| self.session(*index).is_some_and(is_selected));
         self.select(place.unwrap_or(0), cx);
@@ -148,6 +158,10 @@ impl SessionSearch {
         self.read(&query, cx);
     }
 
+    fn is_listed(&self, index: usize) -> bool {
+        self.matches.iter().any(|listed| listed.index == index)
+    }
+
     /// Adds the conversations in which this was said, the latest first.
     fn read(&mut self, query: &str, cx: &mut Context<Self>) {
         self.reading = None;
@@ -155,9 +169,8 @@ impl SessionSearch {
             return;
         }
         let words: Vec<_> = query.split_whitespace().map(String::from).collect();
-        let is_listed = |index: usize| self.matches.iter().any(|listed| listed.index == index);
         let sessions = self.sessions.iter().flatten().enumerate();
-        let unlisted = sessions.filter(|(index, _)| !is_listed(*index));
+        let unlisted = sessions.filter(|(index, _)| !self.is_listed(*index));
         let sessions: Vec<_> =
             unlisted.filter_map(|(index, session)| Some((index, session.conversation()?.clone()))).collect();
         self.reading = Some(cx.spawn(async move |this, cx| {
@@ -167,7 +180,9 @@ impl SessionSearch {
                 let said = cx.background_executor().spawn(async move { session.find_said(&words) }).await;
                 let Some(said) = said else { continue };
                 let added = this.update(cx, |this, cx| {
-                    this.matches.push(Match { index, said: Some(said) });
+                    if !this.is_listed(index) {
+                        this.matches.push(Match { index, said: Some(said) });
+                    }
                     cx.notify();
                     this.matches.len() < SHOWN
                 });

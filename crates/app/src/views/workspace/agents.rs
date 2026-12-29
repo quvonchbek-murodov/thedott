@@ -282,6 +282,7 @@ impl Workspace {
         let Some(files) = current.files().cloned() else {
             return prompt::show_disconnected(window, cx);
         };
+        let place = current.bookmark(directory.clone());
         let dialog = cx.new(|cx| AgentSetupDialog::new(files, connection, directory, environment, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &AgentSetupDialogEvent, window, cx| {
             this.dismiss(window, cx);
@@ -290,7 +291,9 @@ impl Workspace {
                 AgentSetupDialogEvent::Open(path, line) => {
                     session.update(cx, |session, cx| session.open(path.clone(), *line, window, cx));
                 }
-                AgentSetupDialogEvent::Propose(command) => this.propose_command(command.clone(), window, cx),
+                AgentSetupDialogEvent::Propose(command) => {
+                    this.propose_in(&session, &place, command.clone(), window, cx);
+                }
             }
         })
         .detach();

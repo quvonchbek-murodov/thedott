@@ -83,7 +83,7 @@ impl Workspace {
 
     /// Another terminal may be in front by now, or this one somewhere else, where the command would be about something
     /// else.
-    fn propose_in(
+    pub(super) fn propose_in(
         &mut self,
         origin: &Entity<Session>,
         place: &Bookmark,

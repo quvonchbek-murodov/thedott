@@ -114,6 +114,8 @@ fn read(source: &'static Source, path: PathBuf, used: SystemTime) -> Option<Agen
             break;
         }
     }
+    // A picture in the first request can take up all of the start.
+    let mut later_directory = None;
     let (mut own_title, mut title, mut last_request, mut branch) = (None, None, None, None);
     for entry in entries(&end) {
         own_title = text(&entry, "customTitle").or(own_title);
@@ -121,10 +123,11 @@ fn read(source: &'static Source, path: PathBuf, used: SystemTime) -> Option<Agen
         last_request = text(&entry, "lastPrompt").or(last_request);
         branch = text(&entry, "gitBranch").or(branch);
         directory = text(&entry, "relocatedCwd").or(directory);
+        later_directory = later_directory.or_else(|| text(&entry, "cwd"));
     }
     let title = own_title.or(title).or(request).or(last_request)?;
     let title = title_of(&title)?;
-    let directory = directory.filter(|directory| Path::new(directory).is_dir())?;
+    let directory = directory.or(later_directory).filter(|directory| Path::new(directory).is_dir())?;
     Some(AgentSession { source, path, id, title, directory, branch, used })
 }
 

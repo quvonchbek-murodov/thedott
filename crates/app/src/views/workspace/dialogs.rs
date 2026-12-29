@@ -376,6 +376,7 @@ impl Workspace {
             return;
         }
         let session = self.session().cloned();
+        let origin = session.clone();
         let agent = session.as_ref().and_then(|session| session.read(cx).local_agent(cx));
         let recap = cx.new(|cx| RecapDialog::new(agent, window, cx));
         cx.subscribe_in(&recap, window, move |this, _, Remind(text): &Remind, window, cx| {
@@ -385,8 +386,12 @@ impl Workspace {
             }
         })
         .detach();
-        cx.subscribe_in(&recap, window, |this, _, HandOver(request): &HandOver, window, cx| {
+        cx.subscribe_in(&recap, window, move |this, _, HandOver(request): &HandOver, window, cx| {
             this.dismiss(window, cx);
+            // Another terminal may be in front by now.
+            if let Some(index) = this.sessions.iter().position(|open| Some(open) == origin.as_ref()) {
+                this.show(index, window, cx);
+            }
             this.ask_agent(Purpose::HandOver(request.clone()), window, cx);
         })
         .detach();

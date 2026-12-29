@@ -172,7 +172,12 @@ impl Workspace {
             session.update(cx, |session, cx| session.rename(Some(name), cx));
         };
         let title = "Name this terminal".into();
-        self.ask_name(NameQuestion { title, button: "Rename", name, check: |_| None }, commit, window, cx);
+        self.ask_name(
+            NameQuestion { title, button: "Rename", hint: "Name", name, check: |_| None },
+            commit,
+            window,
+            cx,
+        );
     }
 
     pub(super) fn show_settings(&mut self, _: &ShowSettings, window: &mut Window, cx: &mut Context<Self>) {
@@ -432,7 +437,12 @@ impl Workspace {
                 let check = |command: &str| {
                     is_private(command).then_some("This seems to hold a password or key, and it would be saved.")
                 };
-                this.ask_name(NameQuestion { title, button: "Run", name, check }, commit, window, cx);
+                this.ask_name(
+                    NameQuestion { title, button: "Run", hint: "Such as “npm test”", name, check },
+                    commit,
+                    window,
+                    cx,
+                );
             });
         })
         .detach();
@@ -488,7 +498,7 @@ impl Workspace {
             stores.change_hosts("The folder couldn’t be added", add, window, cx);
         };
         let title = "New folder for hosts".into();
-        let question = NameQuestion { title, button: "Create", name: String::new(), check: |_| None };
+        let question = NameQuestion { title, button: "Create", hint: "Name", name: String::new(), check: |_| None };
         self.ask_name(question, commit, window, cx);
     }
 
@@ -499,7 +509,12 @@ impl Workspace {
             stores.change_hosts("The folder couldn’t be renamed", rename, window, cx);
         };
         let title = format!("Rename “{name}”");
-        self.ask_name(NameQuestion { title, button: "Rename", name, check: |_| None }, commit, window, cx);
+        self.ask_name(
+            NameQuestion { title, button: "Rename", hint: "Name", name, check: |_| None },
+            commit,
+            window,
+            cx,
+        );
     }
 
     pub fn change_hosts(

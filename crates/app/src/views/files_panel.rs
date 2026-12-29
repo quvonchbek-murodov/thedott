@@ -468,7 +468,12 @@ impl FilesPanel {
     ) {
         // Fails only if the window has closed.
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.ask_name(NameQuestion { title, button, name, check: wrong_name }, commit, window, cx);
+            workspace.ask_name(
+                NameQuestion { title, button, hint: "Name", name, check: wrong_name },
+                commit,
+                window,
+                cx,
+            );
         });
     }
 

@@ -12,6 +12,8 @@ type Commit = Box<dyn Fn(String, &mut Window, &mut App)>;
 pub struct NameQuestion {
     pub title: String,
     pub button: &'static str,
+    /// Shown as long as nothing is typed.
+    pub hint: &'static str,
     /// The name to start from.
     pub name: String,
     /// Says what is wrong with a name.
@@ -31,7 +33,7 @@ impl EventEmitter<DismissEvent> for NameDialog {}
 impl NameDialog {
     pub fn new(question: NameQuestion, commit: Commit, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = question.name.clone();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Name").default_value(name));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(question.hint).default_value(name));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.submit(window, cx),
             InputEvent::Change => {

@@ -1,21 +1,24 @@
 // The dot of the logo takes the color of the state an agent is in, as the dots in the app do.
-const hero = document.querySelector('.hero');
+const states = [...document.querySelectorAll('.states button')];
 
-if (hero) {
-  const buttons = [...hero.querySelectorAll('.states button')];
+if (states.length) {
   const show = (state) => {
-    hero.dataset.state = state;
-    buttons.forEach((button) => button.setAttribute('aria-pressed', button.dataset.state === state));
+    document.documentElement.dataset.state = state;
+    states.forEach((button) => button.setAttribute('aria-pressed', button.dataset.state === state));
   };
-  let timers = [];
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    timers = [setTimeout(show, 1800, 'waiting')];
-  }
-  buttons.forEach((button) => button.addEventListener('click', () => {
-    timers.forEach(clearTimeout);
+  const timer = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : setTimeout(show, 1800, 'waiting');
+  states.forEach((button) => button.addEventListener('click', () => {
+    clearTimeout(timer);
     show(button.dataset.state);
   }));
 }
+
+// Beside the list there is always a picture, so the open part only closes when another one opens.
+document.querySelectorAll('.shelf summary').forEach((summary) => summary.addEventListener('click', (event) => {
+  if (summary.parentElement.open && matchMedia('(min-width: 861px)').matches) {
+    event.preventDefault();
+  }
+}));
 
 // Marks the part of the documentation that is being read.
 const links = new Map([...document.querySelectorAll('.contents a')].map((link) => [link.hash.slice(1), link]));

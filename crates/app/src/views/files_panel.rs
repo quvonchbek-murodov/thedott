@@ -477,22 +477,13 @@ impl FilesPanel {
 
     fn ask_name(
         &self,
-        title: String,
-        button: &'static str,
-        name: String,
+        question: NameQuestion,
         commit: impl Fn(String, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Fails only if the window has closed.
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.ask_name(
-                NameQuestion { title, button, hint: "Name", name, check: wrong_name },
-                commit,
-                window,
-                cx,
-            );
-        });
+        let _ = self.workspace.update(cx, |workspace, cx| workspace.ask_name(question, commit, window, cx));
     }
 
     fn place(&self, cx: &App) -> Option<Place> {
@@ -508,18 +499,27 @@ impl FilesPanel {
         let commit = move |name: String, window: &mut Window, cx: &mut App| {
             let (place, path) = (place.clone(), join(&directory, &name));
             let created = path.clone();
-            if is_folder {
-                let create = move |files: &dyn FileService| files.create_directory(&created);
-                place.change("The folder couldn’t be created".into(), create, |_, _, _| {}, window, cx);
-            } else {
-                let create = move |files: &dyn FileService| files.create_file(&created);
-                let open = move |session: &mut Session, window: &mut Window, cx: &mut Context<Session>| {
+            let create = move |files: &dyn FileService| {
+                files.create_directories_above(&created)?;
+                if is_folder { files.create_directory(&created) } else { files.create_file(&created) }
+            };
+            let show = move |session: &mut Session, window: &mut Window, cx: &mut Context<Session>| {
+                session.tree.update(cx, |tree, _| tree.open_above(&path));
+                if !is_folder {
                     session.open(path, None, window, cx);
-                };
-                place.change("The file couldn’t be created".into(), create, open, window, cx);
-            }
+                }
+            };
+            let failure = if is_folder { "The folder couldn’t be created" } else { "The file couldn’t be created" };
+            place.change(failure.into(), create, show, window, cx);
         };
-        self.ask_name(title.into(), "Create", String::new(), commit, window, cx);
+        let question = NameQuestion {
+            title: title.into(),
+            button: "Create",
+            hint: "Name",
+            name: String::new(),
+            check: wrong_path,
+        };
+        self.ask_name(question, commit, window, cx);
     }
 
     fn rename(&mut self, item: FileItem, window: &mut Window, cx: &mut Context<Self>) {
@@ -540,7 +540,13 @@ impl FilesPanel {
                 cx,
             );
         };
-        self.ask_name(format!("Rename “{name}”"), "Rename", name, commit, window, cx);
+        let title = format!("Rename “{name}”");
+        self.ask_name(
+            NameQuestion { title, button: "Rename", hint: "Name", name, check: wrong_name },
+            commit,
+            window,
+            cx,
+        );
     }
 
     /// Moves a file or folder after asking, since a drag is easily let go in the wrong place.
@@ -744,6 +750,14 @@ pub(super) fn transfer_row(session: &Entity<Session>, transfer: &Transfer, cx: &
             }),
         )
         .children(show.map(|show| div().flex().child(show)))
+}
+
+/// Folders may go before the name of something new. Those that are missing are created too.
+fn wrong_path(path: &str) -> Option<&'static str> {
+    path.split('/').find_map(|name| match name {
+        "" => Some("A name is missing before or after “/”."),
+        name => wrong_name(name),
+    })
 }
 
 fn wrong_name(name: &str) -> Option<&'static str> {

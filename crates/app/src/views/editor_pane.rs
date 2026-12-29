@@ -239,7 +239,7 @@ impl RenderOnce for EditorPane {
                     .border_color(theme.border)
                     .text_size(theme::SMALL_TEXT)
                     .text_color(theme.muted_foreground)
-                    .child(div().flex_1().min_w_0().truncate().child(document.location()))
+                    .child(div().flex_1().min_w_0().truncate().text_ellipsis_start().child(document.location()))
                     .child(position)
                     .child(document.language_name),
             )

@@ -45,6 +45,16 @@ impl FileTree {
         cx.notify();
     }
 
+    /// Opens the folders above a path that is about to be shown.
+    pub fn open_above(&mut self, path: &str) {
+        let Some(root) = self.root.clone() else { return };
+        let mut directory = parent(path);
+        while directory.len() > root.len() && directory.starts_with(&root) {
+            self.expanded.insert(directory.into());
+            directory = parent(directory);
+        }
+    }
+
     /// Shows what other programs have changed. A slow server isn’t asked again before it has answered.
     pub fn look_again(&mut self, cx: &mut Context<Self>) {
         if self.loading == 0 {

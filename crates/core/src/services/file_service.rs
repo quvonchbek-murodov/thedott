@@ -105,6 +105,21 @@ pub trait FileService: Send + Sync {
     /// Fails if something already exists at `path`.
     fn create_file(&self, path: &str) -> Result<()>;
     fn create_directory(&self, path: &str) -> Result<()>;
+    /// Creates the folders above `path` that are missing.
+    fn create_directories_above(&self, path: &str) -> Result<()> {
+        let directory = parent(path);
+        match self.info(directory) {
+            Err(error) if error.is_missing() && directory != path => {
+                self.create_directories_above(directory)?;
+                self.create_directory(directory)
+            }
+            Ok(info) if !info.is_directory => {
+                Err(FileError::Message(format!("“{}” is a file, so nothing can be put into it.", file_name(directory))))
+            }
+            // Whatever else is wrong stops the creation too.
+            _ => Ok(()),
+        }
+    }
     /// Fails if something already exists at `destination`.
     fn rename(&self, path: &str, destination: &str) -> Result<()>;
     /// Who may do what, as `chmod` takes it.

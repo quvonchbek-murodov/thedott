@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
@@ -22,7 +24,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// A text field over a list of what it finds.
-pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyElement>, hint: &str, cx: &App) -> Div {
+pub fn panel(input: &Entity<InputState>, list: impl IntoElement, hint: &str, cx: &App) -> Div {
     let theme = cx.theme();
     ui::popup(cx)
         .w(px(600.0))
@@ -38,18 +40,7 @@ pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyEle
                 .border_color(theme.border)
                 .child(Input::new(input).appearance(false)),
         )
-        .child(
-            div()
-                .id("matches")
-                .flex_1()
-                .min_h_0()
-                .p_1p5()
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .children(rows),
-        )
+        .child(list)
         .child(
             div()
                 .flex_none()
@@ -61,6 +52,42 @@ pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyEle
                 .text_color(theme.muted_foreground)
                 .child(hint.to_string()),
         )
+}
+
+pub fn list(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> impl IntoElement {
+    div()
+        .id("matches")
+        .flex_1()
+        .min_h_0()
+        .p_1p5()
+        .flex()
+        .flex_col()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .children(rows)
+}
+
+/// Rows of the same height, of which only those in sight are drawn. Without any, `empty` takes their place.
+pub fn long_list<T: 'static>(
+    count: usize,
+    scroll: &UniformListScrollHandle,
+    row: fn(&T, usize, &mut Context<T>) -> Option<AnyElement>,
+    empty: AnyElement,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    if count == 0 {
+        return div().p_1p5().child(empty).into_any_element();
+    }
+    let rows = cx.processor(move |this: &mut T, range: Range<usize>, _, cx| {
+        range.filter_map(|index| row(this, index, cx)).collect::<Vec<_>>()
+    });
+    uniform_list("matches", count, rows)
+        .track_scroll(scroll)
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .flex_1()
+        .min_h_0()
+        .p_1p5()
+        .into_any_element()
 }
 
 /// Dims the window behind a palette.
@@ -83,6 +110,7 @@ pub fn row(index: usize, is_selected: bool, cx: &App) -> Stateful<Div> {
     div()
         .id(index)
         .flex_none()
+        .w_full()
         .h(px(32.0))
         .px_2()
         .flex()

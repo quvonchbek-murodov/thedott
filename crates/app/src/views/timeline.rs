@@ -57,7 +57,7 @@ pub struct Timeline {
     /// Places in the list.
     matches: Vec<usize>,
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     _loading: Task<()>,
 }
 
@@ -97,7 +97,7 @@ impl Timeline {
             input,
             matches: Vec::new(),
             selected: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             _loading: loading,
         }
     }
@@ -122,7 +122,7 @@ impl Timeline {
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -208,20 +208,18 @@ impl Timeline {
 
 impl Render for Timeline {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows: Vec<_> = (0..self.matches.len().min(SHOWN)).filter_map(|index| self.row(index, cx)).collect();
-        if rows.is_empty() {
-            rows.push(match &self.runs {
-                None => palette::empty("Reading what was run…", cx),
-                Some(runs) if runs.is_empty() => {
-                    palette::empty("Nothing yet. Commands are listed here once they have ended.", cx)
-                }
-                Some(_) if self.who == Who::Agents => palette::empty(
-                    "Nothing here. Right-click the terminal of a server in the sidebar to let an agent use it.",
-                    cx,
-                ),
-                Some(_) => palette::empty("Nothing matches in this time", cx),
-            });
-        }
+        let empty = match &self.runs {
+            None => palette::empty("Reading what was run…", cx),
+            Some(runs) if runs.is_empty() => {
+                palette::empty("Nothing yet. Commands are listed here once they have ended.", cx)
+            }
+            Some(_) if self.who == Who::Agents => palette::empty(
+                "Nothing here. Right-click the terminal of a server in the sidebar to let an agent use it.",
+                cx,
+            ),
+            Some(_) => palette::empty("Nothing matches in this time", cx),
+        };
+        let list = palette::long_list(self.matches.len().min(SHOWN), &self.scroll, Self::row, empty, cx);
         let copy = action("Copy as Markdown", "copy-timeline")
             .tooltip("Copies everything that is found, for a report")
             .disabled(self.matches.is_empty())
@@ -250,7 +248,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().min(SHOWN).saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Copy the command", cx).child(footer))
+            .child(palette::panel(&self.input, list, "↩ Copy the command", cx).child(footer))
     }
 }
 

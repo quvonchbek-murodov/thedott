@@ -36,7 +36,7 @@ pub struct RecentChanges {
     /// Places in the list.
     matches: Vec<usize>,
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     _loading: Task<()>,
 }
 
@@ -77,7 +77,7 @@ impl RecentChanges {
             input,
             matches: Vec::new(),
             selected: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             _loading: loading,
         }
     }
@@ -106,7 +106,7 @@ impl RecentChanges {
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -162,14 +162,12 @@ impl RecentChanges {
 
 impl Render for RecentChanges {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows: Vec<_> = (0..self.matches.len().min(SHOWN)).filter_map(|index| self.row(index, cx)).collect();
-        if rows.is_empty() {
-            rows.push(match &self.changes {
-                None => palette::empty("Looking…", cx),
-                Some(Err(error)) => palette::empty(error.clone(), cx),
-                Some(Ok(_)) => palette::empty("Nothing that can be seen has changed in this time", cx),
-            });
-        }
+        let empty = match &self.changes {
+            None => palette::empty("Looking…", cx),
+            Some(Err(error)) => palette::empty(error.clone(), cx),
+            Some(Ok(_)) => palette::empty("Nothing that can be seen has changed in this time", cx),
+        };
+        let list = palette::long_list(self.matches.len().min(SHOWN), &self.scroll, Self::row, empty, cx);
         let send = action("Send to agent", "send-changes")
             .tooltip("Asks whether one of these explains a problem")
             .disabled(self.matches.is_empty())
@@ -196,6 +194,6 @@ impl Render for RecentChanges {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().min(SHOWN).saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, hint, cx).child(footer))
+            .child(palette::panel(&self.input, list, hint, cx).child(footer))
     }
 }

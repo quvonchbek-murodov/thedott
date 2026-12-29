@@ -329,7 +329,7 @@ impl Render for SessionSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, hint, cx).children(self.notice(cx)))
+            .child(palette::panel(&self.input, palette::list(&self.scroll, rows), hint, cx).children(self.notice(cx)))
     }
 }
 

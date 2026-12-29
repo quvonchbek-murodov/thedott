@@ -152,6 +152,6 @@ impl Render for SnippetSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len()), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Use     ⌘↩ Edit", cx))
+            .child(palette::panel(&self.input, palette::list(&self.scroll, rows), "↩ Use     ⌘↩ Edit", cx))
     }
 }

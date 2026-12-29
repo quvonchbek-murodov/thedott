@@ -30,7 +30,7 @@ pub struct CommandSearch {
     input: Entity<InputState>,
     matches: Vec<PastCommand>,
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
 }
 
 impl EventEmitter<CommandSearchEvent> for CommandSearch {}
@@ -45,7 +45,8 @@ impl CommandSearch {
         })
         .detach();
         input.update(cx, |input, cx| input.focus(window, cx));
-        let mut this = Self { history, place, input, matches: Vec::new(), selected: 0, scroll: ScrollHandle::new() };
+        let mut this =
+            Self { history, place, input, matches: Vec::new(), selected: 0, scroll: UniformListScrollHandle::new() };
         this.update_matches(cx);
         this
     }
@@ -58,7 +59,7 @@ impl CommandSearch {
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -75,7 +76,8 @@ impl CommandSearch {
         self.update_matches(cx);
     }
 
-    fn row(&self, index: usize, past: &PastCommand, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let past = self.matches.get(index)?;
         let theme = cx.theme();
         let failed = past.exit_status.is_some_and(|status| status != 0);
         let place = if past.place.is_empty() { "This Mac" } else { &past.place };
@@ -98,7 +100,7 @@ impl CommandSearch {
             this.toggle_pin(index, cx);
         }));
         let (hovered_pin, lasting_pin) = if past.is_pinned { (None, Some(pin)) } else { (Some(pin), None) };
-        palette::row(index, index == self.selected, cx)
+        let row = palette::row(index, index == self.selected, cx)
             .group("row")
             .child(
                 div()
@@ -143,18 +145,16 @@ impl CommandSearch {
                     ),
             )
             .children(lasting_pin)
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)));
+        Some(row.into_any_element())
     }
 }
 
 impl Render for CommandSearch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows: Vec<_> = self.matches.iter().enumerate().map(|(index, past)| self.row(index, past, cx)).collect();
-        if rows.is_empty() {
-            let is_new = self.history.read(cx).is_empty();
-            rows.push(palette::empty(if is_new { "Commands you run appear here" } else { "Nothing matches" }, cx));
-        }
+        let is_new = self.history.read(cx).is_empty();
+        let empty = palette::empty(if is_new { "Commands you run appear here" } else { "Nothing matches" }, cx);
+        let list = palette::long_list(self.matches.len(), &self.scroll, Self::row, empty, cx);
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(CommandSearchEvent::Dismiss)))
@@ -162,6 +162,6 @@ impl Render for CommandSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Put at the prompt     ⌘↩ Run", cx))
+            .child(palette::panel(&self.input, list, "↩ Put at the prompt     ⌘↩ Run", cx))
     }
 }

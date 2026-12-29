@@ -43,7 +43,7 @@ pub struct FileSearch {
     selected: usize,
     /// The match that was chosen the last time, until it is found again.
     last_selected: Option<usize>,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     searching: Option<Task<()>>,
 }
 
@@ -85,7 +85,7 @@ impl FileSearch {
             problem: None,
             selected: 0,
             last_selected: Some(last.selected),
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             searching: None,
         };
         this.search(cx);
@@ -164,7 +164,7 @@ impl FileSearch {
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -174,13 +174,14 @@ impl FileSearch {
         }
     }
 
-    fn row(&self, index: usize, found: &FoundLine, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let found = self.matches.get(index)?;
         let theme = cx.theme();
         let highlight = HighlightStyle { color: Some(theme.link), ..HighlightStyle::default() };
         let text = StyledText::new(found.text.clone())
             .with_highlights(found.matched.clone().map(|matched| (matched, highlight)));
         let relative = found.path.strip_prefix(&self.root).unwrap_or(&found.path).trim_start_matches('/');
-        palette::row(index, index == self.selected, cx)
+        let row = palette::row(index, index == self.selected, cx)
             .child(
                 div()
                     .flex_1()
@@ -199,24 +200,23 @@ impl FileSearch {
                     .text_color(theme.muted_foreground)
                     .child(format!("{relative}:{}", found.number)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)));
+        Some(row.into_any_element())
     }
 }
 
 impl Render for FileSearch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows: Vec<_> =
-            self.matches.iter().enumerate().map(|(index, found)| self.row(index, found, cx)).collect();
-        if rows.is_empty() {
+        let empty = {
             let text = match &self.problem {
                 Some(problem) => format!("The search failed: {problem}"),
                 None if self.searching.is_some() => "Searching…".into(),
                 None if self.query(cx).trim().chars().count() < SHORTEST => "Type two letters or more".into(),
                 None => "Nothing matches".into(),
             };
-            rows.push(palette::empty(text, cx));
-        }
+            palette::empty(text, cx)
+        };
+        let list = palette::long_list(self.matches.len(), &self.scroll, Self::row, empty, cx);
         let hint = match self.matches.len() {
             0 => "↩ Open".to_string(),
             SHOWN => format!("↩ Open     First {SHOWN} matches"),
@@ -234,6 +234,6 @@ impl Render for FileSearch {
                 this.last_selected = None;
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, &hint, cx))
+            .child(palette::panel(&self.input, list, &hint, cx))
     }
 }

@@ -172,9 +172,9 @@ pub(super) fn risk_of(words: &[String], depth: usize) -> Option<&'static str> {
     let is_from_list =
         all[..all.len() - words.len()].iter().any(|word| matches!(file_name(word), "xargs" | "parallel"));
     let (name, arguments) = words.split_first()?;
-    // `parallel` also takes the whole command as one word.
-    if is_from_list && name.contains(char::is_whitespace) {
-        return risk_within(&format!("parallel {name}"), depth);
+    // Some of them also take the whole command as one word, such as `parallel`, `watch` and `flock -c`.
+    if words.len() < all.len() && name.contains(char::is_whitespace) {
+        return risk_within(&if is_from_list { format!("parallel {name}") } else { name.clone() }, depth);
     }
     let name = name.rsplit('/').next().unwrap_or(name);
     let has = |wanted: &[&str]| arguments.iter().any(|argument| wanted.contains(&argument.as_str()));
@@ -298,13 +298,16 @@ pub(super) fn risk_of(words: &[String], depth: usize) -> Option<&'static str> {
         "userdel" | "deluser" | "groupdel" => Some("It removes a user or group."),
         "crontab" if has_flag('r') => Some("It deletes all cron jobs of this user."),
         "ip" if has(&["down"]) && has(&["link", "l"])
-            || has(&["flush"]) && has(&["addr", "address", "a", "route", "r"]) =>
+            || has(&["flush"]) && has(&["addr", "address", "a", "route", "r"])
+            || has(&["del", "delete"]) && has(&["default"]) =>
         {
             Some(cuts_off)
         }
         "ifconfig" | "nmcli" if has(&["down", "off"]) => Some(cuts_off),
         "ifdown" => Some(cuts_off),
-        "iptables" | "ip6tables" | "nft" if has_flag('F') || has_flag('P') || first == "flush" => {
+        "iptables" | "ip6tables" | "nft"
+            if has_flag('F') || has_flag('P') || has(&["--flush", "--policy"]) || first == "flush" =>
+        {
             Some("It changes the firewall, which can lock you out.")
         }
         "ufw" if matches!(first, "enable" | "disable" | "reset" | "deny") => {

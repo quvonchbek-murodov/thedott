@@ -43,6 +43,9 @@ struct FoundPipeline {
     id: u64,
     /// The one of the fork, if it was started there.
     project_id: Option<u64>,
+    #[serde(default)]
+    status: String,
+    web_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +141,7 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
             // The rest is still worth showing.
             Err(failure) => {
                 pipeline.notes.push(format!("The jobs couldn’t be read. {}", explain(failure).detail));
+                pipeline.checks.push(whole(latest));
                 return Ok(pipeline);
             }
         };
@@ -163,9 +167,28 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
         pipeline.checks = jobs.into_iter().map(|job| check(job, &project)).collect();
         // They have no log themselves.
         pipeline.checks.extend(triggers.into_iter().map(|job| Check { log: None, ..check(job, &project) }));
+        // One that can’t even start has no jobs.
+        if latest.status == "failed" && pipeline.checks.iter().all(|check| check.state != CheckState::Failed) {
+            let detail = "Failed, but none of its jobs did. .gitlab-ci.yml may have a mistake.".into();
+            pipeline.checks.push(Check { detail, ..whole(latest) });
+        }
         pipeline.checks.sort_by_key(|check| check.state);
     }
     Ok(pipeline)
+}
+
+/// A pipeline as if it were one job. It has no log itself.
+fn whole(pipeline: FoundPipeline) -> Check {
+    let job = Job {
+        id: pipeline.id,
+        name: "Pipeline".into(),
+        stage: String::new(),
+        status: pipeline.status,
+        failure_reason: None,
+        allow_failure: false,
+        web_url: pipeline.web_url,
+    };
+    Check { log: None, ..check(job, "") }
 }
 
 /// Whether a request is about the branch that is checked out: it comes from the project itself, or the last commit of

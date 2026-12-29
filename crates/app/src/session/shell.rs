@@ -8,7 +8,9 @@ use thedott_core::services::cluster_commands;
 use thedott_core::services::risky_commands::Target;
 use thedott_core::services::shell_events::ShellEvent;
 use thedott_core::services::timeline::{self, DoneCommand};
-use thedott_core::services::{SshConnection, coding_agents, command_help, lent_server, ssh_command_parser};
+use thedott_core::services::{
+    SshConnection, coding_agents, command_help, command_help::Help, lent_server, ssh_command_parser,
+};
 
 use super::kubernetes::protected_risk;
 use super::{Session, SessionEvent, SessionKind};
@@ -52,10 +54,11 @@ impl Session {
                             return None;
                         }
                         let output = self.terminal.read(cx).last_output()?;
-                        command_help::help(&finished.command, &output, self.host().is_some())
+                        let help = command_help::help(&finished.command, &output, self.host().is_some())?;
+                        Some(Help { command: self.for_user(help.command), ..help })
                     });
                 self.docker_command_finished(&finished.command, cx);
-                if finished.command.contains("systemctl")
+                if ["systemctl", "cron"].iter().any(|name| finished.command.contains(name))
                     && let Some(monitor) = &self.monitor
                 {
                     monitor.update(cx, |monitor, _| monitor.look_at_all());

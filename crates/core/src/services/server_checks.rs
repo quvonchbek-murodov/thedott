@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::services::overview::{disk, is_unit, start_command};
+use crate::services::overview::{disk, is_unit, log_command, start_command};
 use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 
 /// Runs each time with the script of the overview, and needs no special rights.
 pub(super) const LOOK: &str = r#"
 if [ -r /proc/stat ]; then
-  part inodes; $wait df -Pi 2>/dev/null
+  part inodes; $wait df -Pi$only 2>/dev/null
   # In a container, this counts what happened outside of it.
   part "out of memory"; [ -e /.dockerenv ] || [ -e /run/.containerenv ] || [ -e /run/systemd/container ] ||
     grep -q '^lxcfs /proc/' /proc/mounts 2>/dev/null || sed -n 's/^oom_kill //p' /proc/vmstat 2>/dev/null
@@ -32,7 +32,7 @@ if [ -r /proc/stat ]; then
   part clock; read -r seconds rest < /proc/uptime
   [ "${seconds%.*}" -gt 600 ] 2>/dev/null && $wait timedatectl show -p NTPSynchronized 2>/dev/null
   part "service starts"
-  $wait systemctl show '*.service' --no-pager -p Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy \
+  $systemctl show '*.service' --no-pager -p Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy \
     -p WantedBy,RequiredBy,UpheldBy,BoundBy,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic \
     2>/dev/null | head -n 9000
 fi
@@ -73,7 +73,9 @@ pub(super) fn place(server: Option<&str>) -> String {
 /// Makes sense of what both scripts have printed, given the parts by name.
 pub(super) fn findings<'a>(part: impl Fn(&str) -> &'a str) -> Vec<Finding> {
     let read_only = read_only(part("mounts"), part("wanted mounts"));
-    let all = read_only.into_iter().chain(files(part("inodes"))).chain(connections(part("connections")));
+    let crashing = crashing(part("restarting"));
+    let read_only = silent(part("silent disks"), part("silent systemd")).chain(crashing).chain(read_only);
+    let all = read_only.chain(files(part("inodes"))).chain(connections(part("connections")));
     let all = all.chain(out_of_memory(part("out of memory"))).chain(restart(part("to restart")));
     let all = all.chain(updates(part("updates"))).chain(clock(part("clock")));
     all.chain(service_starts(part("service starts"))).collect()
@@ -81,6 +83,31 @@ pub(super) fn findings<'a>(part: impl Fn(&str) -> &'a str) -> Vec<Finding> {
 
 fn finding(text: String, is_urgent: bool, label: &'static str, command: &str) -> Finding {
     Finding { text, is_urgent, command: Some((label, command.into())) }
+}
+
+/// What couldn’t be looked at, which would seem to be fine otherwise.
+fn silent(disks: &str, systemd: &str) -> impl Iterator<Item = Finding> {
+    let disks = (!disks.is_empty()).then(|| {
+        let text = "A network drive doesn’t answer. Only the server’s own disks are shown.".into();
+        finding(text, true, "Show", "mount -t nfs,nfs4,cifs")
+    });
+    let systemd = (!systemd.is_empty()).then(|| {
+        let text = "systemd doesn’t answer, so failed services can’t be shown.".into();
+        Finding { text, is_urgent: true, command: None }
+    });
+    disks.into_iter().chain(systemd)
+}
+
+/// Services that end again and again. systemd only counts those as failed that it has given up on.
+fn crashing(text: &str) -> Vec<Finding> {
+    let services = text.split("\n\n").filter_map(|about| {
+        let value = |name: &str| about.lines().find_map(|line| line.strip_prefix(name));
+        let unit = value("Id=").filter(|unit| is_unit(unit))?;
+        value("Result=").filter(|result| *result != "success")?;
+        let text = format!("{} keeps failing, and systemd starts it again.", shown(unit.trim_end_matches(".service")));
+        Some(finding(text, true, "Log", &log_command(unit)))
+    });
+    services.take(SHOWN_SERVICES).collect()
 }
 
 /// Disks that can only be read although `/etc/fstab` says otherwise. Linux makes a disk read-only after an error.

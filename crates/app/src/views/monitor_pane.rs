@@ -302,8 +302,7 @@ impl MonitorPane {
         let is_cut = containers.len() > MAX_CONTAINERS;
         let count = is_cut.then(|| small(format!("{MAX_CONTAINERS} of {}", containers.len()), cx));
         let note = div().flex().gap_2().children(count).child(more).into_any_element();
-        let silence =
-            overview.is_docker_silent.then(|| small("The Docker that this terminal uses doesn’t answer.".into(), cx));
+        let silence = overview.docker_problem.map(|problem| small(problem.into(), cx));
         section("Containers", Some(note), cx).children(silence).children(rows)
     }
 
@@ -472,7 +471,7 @@ impl RenderOnce for MonitorPane {
                 .when(!overview.tmux_sessions.is_empty(), |list| {
                     list.child(self.tmux_sessions(&overview.tmux_sessions, cx))
                 })
-                .when(!overview.containers.is_empty() || overview.is_docker_silent, |list| {
+                .when(!overview.containers.is_empty() || overview.docker_problem.is_some(), |list| {
                     list.child(self.containers(overview, cx))
                 })
                 .when(!overview.timers.is_empty(), |list| list.child(self.timers(&overview.timers, cx)))

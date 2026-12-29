@@ -66,7 +66,10 @@ LC_ALL=C; export LC_ALL
 part() { printf '\001%s\n' "$1"; }
 wait=; timeout 3 true 2>/dev/null && wait="timeout 3"
 part processors; getconf _NPROCESSORS_ONLN
+only=; systemctl="$wait systemctl"
 part disks; $wait df -Pk 2>/dev/null
+# It waits for network drives whose server is gone, and then shows nothing at all.
+case $? in 124 | 143) only=l; $wait df -Pkl 2>/dev/null; part "silent disks"; echo yes ;; esac
 part processes; ps -axo pid=,user=,pcpu=,rss=,args= 2>/dev/null | cut -c1-400
 if [ -r /proc/stat ]; then
   part uptime; cat /proc/uptime
@@ -75,11 +78,16 @@ if [ -r /proc/stat ]; then
   part memory; cat /proc/meminfo
   part "process ticks"; cat /proc/[0-9]*/stat 2>/dev/null
   part ports; ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null
-  part units; $wait systemctl --failed --plain --no-legend --no-pager 2>/dev/null
+  part units; $systemctl --failed --plain --no-legend --no-pager 2>/dev/null
+  # The other questions would take as long.
+  case $? in 124 | 143) systemctl=true; part "silent systemd"; echo yes ;; esac
+  part restarting
+  $systemctl list-units --type=service --state=auto-restart --full --plain --no-legend --no-pager 2>/dev/null |
+    head -n 20 | while read -r unit rest; do $systemctl show -p Id,Result -- "$unit" 2>/dev/null </dev/null; echo; done
   part services
-  $wait systemctl list-units --type=service --state=running --full --plain --no-legend --no-pager 2>/dev/null |
+  $systemctl list-units --type=service --state=running --full --plain --no-legend --no-pager 2>/dev/null |
     head -n 500 | cut -c1-400
-  part timers; date +%s; TZ=UTC $wait systemctl show "*.timer" --no-pager 2>/dev/null \
+  part timers; date +%s; TZ=UTC $systemctl show "*.timer" --no-pager 2>/dev/null \
     -p Id,Unit,ActiveState,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic | head -n 2000
 else
   part boot; date +%s; sysctl -n kern.boottime
@@ -93,11 +101,19 @@ fi
 
 /// Goes with the script above, after what chooses the Docker of the shell. Another one is no stand-in for that.
 const CONTAINERS: &str = r#"
+state=
 for tool in docker podman; do
   command -v $tool >/dev/null 2>&1 || continue
-  limited $tool ps -a --format "$tool	{{.Names}}	{{.Image}}	{{.Status}}" 2>/dev/null && break
-  [ -z "$DOCKER_HOST$DOCKER_CONTEXT" ] || { echo no-answer; break; }
+  { problem=$(limited $tool ps -a --format "$tool	{{.Names}}	{{.Image}}	{{.Status}}" 2>&1 >&3); } 3>&1
+  status=$?
+  [ $status = 0 ] && { state=; break; }
+  [ -z "$DOCKER_HOST$DOCKER_CONTEXT" ] || { state=no-answer; break; }
+  case $status:$problem in
+    124:* | 137:* | 143:*) state=no-answer ;;
+    *"permission denied"*) state=not-allowed ;;
+  esac
 done
+echo "$state"
 "#;
 
 /// Runs a question to Docker that may never be answered, such as by one on another computer. macOS has no `timeout`.
@@ -105,7 +121,7 @@ pub(super) const LIMITED: &str = r#"
 limited() (
   timeout 3 true 2>/dev/null && exec timeout 3 "$@"
   "$@" & asked=$!
-  { sleep 3; kill $asked; sleep 1; kill -9 $asked; } >/dev/null 2>&1 & limit=$!
+  { sleep 3; kill $asked; sleep 1; kill -9 $asked; } >/dev/null 2>&1 3>&- & limit=$!
   wait $asked; status=$?
   kill $limit
   exit $status
@@ -159,8 +175,8 @@ pub struct Overview {
     pub certificates: Vec<Certificate>,
     /// Those with a problem first, and those that have ended last.
     pub containers: Vec<Container>,
-    /// Whether the user has chosen a Docker for this shell that doesn’t answer.
-    pub is_docker_silent: bool,
+    /// Why the containers aren’t known, if there may be some.
+    pub docker_problem: Option<&'static str>,
     /// The last used first.
     pub tmux_sessions: Vec<TmuxSession>,
 }
@@ -169,7 +185,7 @@ impl Overview {
     /// Leaves out what is known of a Docker that isn’t used any more.
     pub fn forget_containers(&mut self) {
         self.containers.clear();
-        self.is_docker_silent = false;
+        self.docker_problem = None;
     }
 }
 
@@ -464,7 +480,11 @@ impl Observer {
             cron_jobs: self.cron_jobs.clone(),
             certificates: self.certificates.clone(),
             containers: containers(part("containers")),
-            is_docker_silent: part("containers").lines().any(|line| line == "no-answer"),
+            docker_problem: part("containers").lines().find_map(|line| match line {
+                "no-answer" => Some("Docker doesn’t answer."),
+                "not-allowed" => Some("This user isn’t allowed to use Docker."),
+                _ => None,
+            }),
             tmux_sessions: tmux::sessions(part("tmux")),
         };
         match ticks(part("ticks")) {

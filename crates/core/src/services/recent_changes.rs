@@ -66,7 +66,7 @@ if [ -r /proc/stat ]; then
       { printf '%s\n' "$created" | head -n 500; state=; break; }
   done
   echo "$state"
-  part logins; { last -F -w -n 1000 || last -F -n 1000; } 2>/dev/null
+  part logins; { last -F -w -n 1000 || last -F -n 1000; } 2>/dev/null || echo unread
 else
   part start; sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\).*/\1/p'
   part brew
@@ -172,7 +172,13 @@ fn changes(output: &str) -> RecentChanges {
     changes.extend(logins(part("logins"), zone));
     changes.retain(|change| change.at + KEPT >= now);
     changes.sort_by_key(|change| std::cmp::Reverse(change.at));
-    let parts = [("files", "files"), ("rpm", "packages"), ("services", "services"), ("containers", "containers")];
+    let parts = [
+        ("files", "files"),
+        ("rpm", "packages"),
+        ("services", "services"),
+        ("containers", "containers"),
+        ("logins", "logins"),
+    ];
     let is_unread = |name: &str| part(name).lines().any(|line| ["unread", "99999999999 unread"].contains(&line));
     let unread = parts.into_iter().filter(|(name, _)| is_unread(name)).map(|(_, title)| title).collect();
     RecentChanges { list: changes, unread }

@@ -79,8 +79,9 @@ pub fn limit_color(percent: u16, cx: &App) -> Option<Hsla> {
 }
 
 fn mono_font_family(cx: &App) -> SharedString {
-    let names = cx.text_system().all_font_names();
-    let is_installed = |family: &str| names.iter().any(|name| name == family);
+    // Listing all fonts takes long, and this is needed before the first window. A missing one is replaced by a standard one.
+    let id = |family: &str| cx.text_system().resolve_font(&font(SharedString::from(family.to_owned())));
+    let is_installed = |family: &str| id(family) != id("No such font");
     // The chosen font may have been removed since.
     let chosen = Settings::get(cx).font_family.clone().filter(|family| is_installed(family));
     // The Mac's own code font is only there for apps when it has been installed.

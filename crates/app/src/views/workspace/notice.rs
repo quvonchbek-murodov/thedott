@@ -51,6 +51,8 @@ impl Workspace {
                 .child(Icon::new(icon).size_4().text_color(cx.theme().muted_foreground))
                 .child(div().flex_1().min_w(px(200.0)).child(text))
         };
+        // In a narrow terminal, they go to the next line together.
+        let buttons = || div().flex_none().flex().items_center().gap_2();
         let reconnect = {
             let session = entity.clone();
             cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -70,13 +72,13 @@ impl Workspace {
                     _ => "The server can’t be reached, retrying every minute…".into(),
                 };
                 return Some(
-                    notice(IconName::Unplug, text)
-                        .child(
-                            Button::new("stop-reconnecting").small().ghost().label("Stop").on_click(move |_, _, cx| {
-                                entity.update(cx, |session, cx| session.stop_reconnecting(cx))
-                            }),
-                        )
-                        .child(Button::new("reconnect").small().primary().label("Retry now").on_click(reconnect)),
+                    notice(IconName::Unplug, text).child(
+                        buttons()
+                            .child(Button::new("stop-reconnecting").small().ghost().label("Stop").on_click(
+                                move |_, _, cx| entity.update(cx, |session, cx| session.stop_reconnecting(cx)),
+                            ))
+                            .child(Button::new("reconnect").small().primary().label("Retry now").on_click(reconnect)),
+                    ),
                 );
             }
             SessionStatus::Ended => {
@@ -84,22 +86,21 @@ impl Workspace {
                 let text = problem.map_or_else(|| "Session ended".into(), |problem| problem.text.clone());
                 let fix = problem.and_then(|problem| self.fix_button(&entity, problem, cx));
                 return Some(
-                    notice(IconName::Unplug, text)
-                        .children(fix)
-                        .child(
-                            Button::new("close-ended").small().ghost().label("Close").on_click(
+                    notice(IconName::Unplug, text).child(
+                        buttons()
+                            .children(fix)
+                            .child(Button::new("close-ended").small().ghost().label("Close").on_click(
                                 cx.listener(move |this, _, window, cx| this.close(entity.clone(), window, cx)),
-                            ),
-                        )
-                        .child(Button::new("reconnect").small().primary().label("Reconnect").on_click(reconnect)),
+                            ))
+                            .child(Button::new("reconnect").small().primary().label("Reconnect").on_click(reconnect)),
+                    ),
                 );
             }
             _ if session.is_silent() => {
                 let text = format!("{} isn’t answering. What you type is sent once it does.", session.title());
-                return Some(
-                    notice(IconName::TriangleAlert, text)
-                        .child(Button::new("reconnect").small().ghost().label("Reconnect").on_click(reconnect)),
-                );
+                return Some(notice(IconName::TriangleAlert, text).child(
+                    buttons().child(Button::new("reconnect").small().ghost().label("Reconnect").on_click(reconnect)),
+                ));
             }
             _ => {}
         }
@@ -109,9 +110,11 @@ impl Workspace {
                 dismissed.update(cx, |session, cx| session.dismiss_login_problem(cx));
             };
             return Some(
-                notice(IconName::Unplug, problem.text.clone())
-                    .child(Button::new("dismiss-login-problem").small().ghost().label("Dismiss").on_click(dismiss))
-                    .children(self.fix_button(&entity, problem, cx)),
+                notice(IconName::Unplug, problem.text.clone()).child(
+                    buttons()
+                        .child(Button::new("dismiss-login-problem").small().ghost().label("Dismiss").on_click(dismiss))
+                        .children(self.fix_button(&entity, problem, cx)),
+                ),
             );
         }
         if let Some(shared) = session.shared_codex_notice() {
@@ -124,69 +127,82 @@ impl Workspace {
                 SharedCodexNotice::Found(_) => {
                     let text = "Codex shares a background process that is older than this terminal. Commands it runs \
                                 may get older variables, such as AWS_PROFILE or KUBECONFIG.";
-                    notice(IconName::Info, text.into())
-                        .child(Button::new("dismiss-shared-codex").small().ghost().label("Dismiss").on_click(dismiss))
-                        .child(
-                            Button::new("use-own-codex")
-                                .small()
-                                .primary()
-                                .label("Start without it")
-                                .tooltip(format!("Puts “{own_command}” at the prompt"))
-                                .on_click(move |_, window, cx| {
-                                    entity.update(cx, |session, cx| session.use_own_codex(window, cx));
-                                }),
-                        )
+                    notice(IconName::Info, text.into()).child(
+                        buttons()
+                            .child(
+                                Button::new("dismiss-shared-codex").small().ghost().label("Dismiss").on_click(dismiss),
+                            )
+                            .child(
+                                Button::new("use-own-codex")
+                                    .small()
+                                    .primary()
+                                    .label("Start without it")
+                                    .tooltip(format!("Puts “{own_command}” at the prompt"))
+                                    .on_click(move |_, window, cx| {
+                                        entity.update(cx, |session, cx| session.use_own_codex(window, cx));
+                                    }),
+                            ),
+                    )
                 }
                 SharedCodexNotice::Waiting => {
                     let text = "Quit Codex, and the command that starts it on its own is put at the prompt.";
-                    notice(IconName::Info, text.into())
-                        .child(Button::new("cancel-own-codex").small().ghost().label("Cancel").on_click(dismiss))
+                    notice(IconName::Info, text.into()).child(
+                        buttons()
+                            .child(Button::new("cancel-own-codex").small().ghost().label("Cancel").on_click(dismiss)),
+                    )
                 }
             });
         }
         if let Some(help) = session.offered_help(cx) {
             let ignored = entity.clone();
             return Some(
-                notice(IconName::Wrench, help.text.clone())
-                    .child(Button::new("ignore-help").small().ghost().label("Not now").on_click(move |_, _, cx| {
-                        ignored.update(cx, |session, cx| drop(session.take_offered_help(cx)));
-                    }))
-                    .child(
-                        Button::new("use-help")
-                            .small()
-                            .primary()
-                            .label(help.label)
-                            .tooltip(format!("Puts “{}” at the prompt", help.command))
-                            .on_click(move |_, window, cx| {
-                                entity.update(cx, |session, cx| {
-                                    if let Some(help) = session.take_offered_help(cx) {
-                                        session.suggest(&help.command, window, cx);
-                                    }
-                                });
-                            }),
-                    ),
+                notice(IconName::Wrench, help.text.clone()).child(
+                    buttons()
+                        .child(Button::new("ignore-help").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                            ignored.update(cx, |session, cx| drop(session.take_offered_help(cx)));
+                        }))
+                        .child(
+                            Button::new("use-help")
+                                .small()
+                                .primary()
+                                .label(help.label)
+                                .tooltip(format!("Puts “{}” at the prompt", help.command))
+                                .on_click(move |_, window, cx| {
+                                    entity.update(cx, |session, cx| {
+                                        if let Some(help) = session.take_offered_help(cx) {
+                                            session.suggest(&help.command, window, cx);
+                                        }
+                                    });
+                                }),
+                        ),
+                ),
             );
         }
         if let Some(left) = session.offered_tmux(cx) {
             let ignored = entity.clone();
             return Some(
                 notice(IconName::SquareTerminal, format!("The tmux session “{}” is still running here.", left.name))
-                    .child(Button::new("ignore-tmux").small().ghost().label("Not now").on_click(move |_, _, cx| {
-                        ignored.update(cx, |session, cx| drop(session.take_offered_tmux(cx)));
-                    }))
                     .child(
-                        Button::new("attach-tmux")
-                            .small()
-                            .primary()
-                            .label("Attach")
-                            .tooltip(format!("Puts “{}” at the prompt", left.attach_command()))
-                            .on_click(move |_, window, cx| {
-                                entity.update(cx, |session, cx| {
-                                    if let Some(left) = session.take_offered_tmux(cx) {
-                                        session.suggest(&left.attach_command(), window, cx);
-                                    }
-                                });
-                            }),
+                        buttons()
+                            .child(Button::new("ignore-tmux").small().ghost().label("Not now").on_click(
+                                move |_, _, cx| {
+                                    ignored.update(cx, |session, cx| drop(session.take_offered_tmux(cx)));
+                                },
+                            ))
+                            .child(
+                                Button::new("attach-tmux")
+                                    .small()
+                                    .primary()
+                                    .label("Attach")
+                                    .tooltip(format!("Puts “{}” at the prompt", left.attach_command()))
+                                    .on_click(move |_, window, cx| {
+                                        entity.update(cx, |session, cx| {
+                                            if let Some(left) = session.take_offered_tmux(cx) {
+                                                session.suggest(&left.attach_command(), window, cx);
+                                            }
+                                        });
+                                    }),
+                            ),
                     ),
             );
         }
@@ -199,30 +215,38 @@ impl Workspace {
             );
             let ignored = entity.clone();
             return Some(
-                notice(IconName::FileText, note)
-                    .child(Button::new("ignore-draft").small().ghost().label("Not now").on_click(move |_, _, cx| {
-                        ignored.update(cx, |session, cx| session.pass_draft(cx));
-                    }))
-                    .child(Button::new("copy-draft").small().primary().label("Copy text").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-                        entity.update(cx, |session, cx| session.pass_draft(cx));
-                    })),
+                notice(IconName::FileText, note).child(
+                    buttons()
+                        .child(Button::new("ignore-draft").small().ghost().label("Not now").on_click(
+                            move |_, _, cx| {
+                                ignored.update(cx, |session, cx| session.pass_draft(cx));
+                            },
+                        ))
+                        .child(Button::new("copy-draft").small().primary().label("Copy text").on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                                entity.update(cx, |session, cx| session.pass_draft(cx));
+                            },
+                        )),
+                ),
             );
         }
         let suggestion = suggestion?;
         let ignored = entity.clone();
         Some(
-            notice(IconName::Server, format!("Save {suggestion}?"))
-                .child(Button::new("not-now").small().ghost().label("Not now").on_click(move |_, _, cx| {
-                    ignored.update(cx, |session, cx| drop(session.take_suggested_host(cx)));
-                }))
-                .child(Button::new("save-host").small().primary().label("Save…").on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        if let Some(host) = entity.update(cx, |session, cx| session.take_suggested_host(cx)) {
-                            this.edit_host(host, window, cx);
-                        }
-                    },
-                ))),
+            notice(IconName::Server, format!("Save {suggestion}?")).child(
+                buttons()
+                    .child(Button::new("not-now").small().ghost().label("Not now").on_click(move |_, _, cx| {
+                        ignored.update(cx, |session, cx| drop(session.take_suggested_host(cx)));
+                    }))
+                    .child(Button::new("save-host").small().primary().label("Save…").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            if let Some(host) = entity.update(cx, |session, cx| session.take_suggested_host(cx)) {
+                                this.edit_host(host, window, cx);
+                            }
+                        },
+                    ))),
+            ),
         )
     }
 

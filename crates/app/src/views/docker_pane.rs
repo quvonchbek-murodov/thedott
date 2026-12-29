@@ -11,7 +11,7 @@ use thedott_core::services::overview::ContainerState;
 use thedott_core::services::shell_integration::quoted;
 
 use super::monitor_pane::{
-    CONTAINER_NAME_WIDTH, action, container_color, finding_row, level_color, row, section, size, small,
+    action, container_color, container_name, finding_row, level_color, row, section, size, small,
 };
 use crate::session::{DockerMonitor, Session};
 use crate::theme;
@@ -181,7 +181,7 @@ impl DockerPane {
         row(id("container"), detail, cx)
             .when(container.project.is_some(), |row| row.pl_5())
             .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
-            .child(div().flex_none().max_w(CONTAINER_NAME_WIDTH).truncate().child(container.name.clone()))
+            .child(container_name(&container.name))
             .child(
                 div()
                     .flex_1()

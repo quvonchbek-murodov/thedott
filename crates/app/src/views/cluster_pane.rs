@@ -274,7 +274,7 @@ impl ClusterPane {
                         .min_w_0()
                         .child(small(text, cx).max_w_full().whitespace_normal().line_clamp(2).text_ellipsis())
                 }))
-                .child(div().pl_1p5().flex().flex_wrap().children(self.problem_buttons(context, index, problem)))
+                .child(div().pl_2p5().flex().flex_wrap().children(self.problem_buttons(context, index, problem)))
         });
         let note = cut_note(problems.len(), MAX_PROBLEMS, cx);
         let shared = cluster.suspicious_node().map(|(node, count)| {

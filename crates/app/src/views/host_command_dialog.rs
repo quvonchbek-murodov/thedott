@@ -39,6 +39,9 @@ enum Progress {
 /// A command is to be put at the prompt of a new terminal on this Mac. It follows the hosts when the user runs it.
 pub struct Follow(pub String);
 
+/// There are no hosts yet, and the user wants to save one.
+pub struct AddHost;
+
 /// Runs a command on several hosts, and puts together those that answer the same.
 pub struct HostCommandDialog {
     targets: Vec<Target>,
@@ -52,6 +55,7 @@ pub struct HostCommandDialog {
 
 impl EventEmitter<DismissEvent> for HostCommandDialog {}
 impl EventEmitter<Follow> for HostCommandDialog {}
+impl EventEmitter<AddHost> for HostCommandDialog {}
 
 impl HostCommandDialog {
     pub fn new(targets: Vec<Target>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -62,16 +66,15 @@ impl HostCommandDialog {
             _ => {}
         })
         .detach();
-        command.update(cx, |input, cx| input.focus(window, cx));
-        cx.on_release(|this, _| this.is_cancelled.store(true, Ordering::Relaxed)).detach();
-        Self {
-            targets,
-            command,
-            progress: Vec::new(),
-            is_cancelled: Arc::default(),
-            workers: Vec::new(),
-            focus: cx.focus_handle(),
+        let focus = cx.focus_handle();
+        // Without hosts the field isn’t shown.
+        if targets.is_empty() {
+            focus.focus(window, cx);
+        } else {
+            command.update(cx, |input, cx| input.focus(window, cx));
         }
+        cx.on_release(|this, _| this.is_cancelled.store(true, Ordering::Relaxed)).detach();
+        Self { targets, command, progress: Vec::new(), is_cancelled: Arc::default(), workers: Vec::new(), focus }
     }
 
     fn is_running(&self) -> bool {
@@ -365,7 +368,16 @@ impl Render for HostCommandDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .child(ui::dialog_header("Run on several hosts", cx.listener(|_, _, _, cx| cx.emit(DismissEvent))))
+            .child(ui::dialog_header("Run on several hosts", cx.listener(|_, _, _, cx| cx.emit(DismissEvent))));
+        if self.targets.is_empty() {
+            let add =
+                Button::new("add-host").label("Add a host…").on_click(cx.listener(|_, _, _, cx| cx.emit(AddHost)));
+            let detail = "Those in your SSH config are found by themselves.";
+            let state = ui::empty_state(IconName::Server, "No hosts", detail, cx);
+            let state = div().flex().flex_col().items_center().py_6().child(state).child(add);
+            return ui::dialog(px(480.0), content.child(state), cx).into_any_element();
+        }
+        let content = content
             .child(
                 div()
                     .flex()
@@ -381,6 +393,6 @@ impl Render for HostCommandDialog {
                     .child(run),
             )
             .child(div().h(px(420.0)).flex().gap_4().child(self.hosts(cx)).child(self.results(cx)));
-        ui::dialog(px(820.0), content, cx)
+        ui::dialog(px(820.0), content, cx).into_any_element()
     }
 }

@@ -50,6 +50,17 @@ impl Part {
         }
     }
 
+    /// Followed by the agents that this is true for.
+    fn nothing(self) -> &'static str {
+        match self {
+            Self::Instructions => "No instructions here for",
+            Self::Skills => "No skills here for",
+            Self::Servers => "No MCP servers here for",
+            Self::Hooks => "No hooks here for",
+            Self::Rights => "Nothing set up here, so they start as usual:",
+        }
+    }
+
     fn explanation(self) -> &'static str {
         match self {
             Self::Instructions => {
@@ -201,7 +212,10 @@ impl AgentSetupDialog {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
-    fn section(&self, index: usize, found: &Instructions, cx: &mut Context<Self>) -> Div {
+    fn section(&self, index: usize, found: &Instructions, cx: &mut Context<Self>) -> Section {
+        if found.files.is_empty() && found.link_command.is_none() && found.notes.is_empty() {
+            return Err(found.agent);
+        }
         let all = found.files.iter().map(InstructionFile::tokens).sum();
         let link = found.link_command.clone().map(|command| {
             div()
@@ -217,10 +231,9 @@ impl AgentSetupDialog {
                     ),
                 )
         });
-        let is_alone = found.files.is_empty() && link.is_none();
         let rows: Vec<_> =
             found.files.iter().enumerate().map(|(place, file)| self.row((index, place), file, cx)).collect();
-        div()
+        let section = div()
             .flex_none()
             .flex()
             .flex_col()
@@ -235,8 +248,8 @@ impl AgentSetupDialog {
             )
             .children(rows)
             .children(self.notes(&found.notes, cx))
-            .children(link)
-            .children(is_alone.then(|| ui::small(cx).px_2().py_1().child("No instructions here.")))
+            .children(link);
+        Ok(section)
     }
 
     fn server_row(&self, id: (usize, usize), server: &ToolServer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -278,17 +291,17 @@ impl AgentSetupDialog {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
-    fn servers(&self, index: usize, found: &AgentServers, cx: &mut Context<Self>) -> Div {
+    fn servers(&self, index: usize, found: &AgentServers, cx: &mut Context<Self>) -> Section {
+        if found.servers.is_empty() && found.notes.is_empty() {
+            return Err(found.agent);
+        }
         let rows: Vec<_> = found
             .servers
             .iter()
             .enumerate()
             .map(|(place, server)| self.server_row((index, place), server, cx))
             .collect();
-        agent_list(found.agent)
-            .children(self.notes(&found.notes, cx))
-            .when(rows.is_empty(), |list| list.child(ui::small(cx).px_2().py_1().child("No MCP servers here.")))
-            .children(rows)
+        Ok(agent_list(found.agent).children(self.notes(&found.notes, cx)).children(rows))
     }
 
     fn skill_row(&self, id: (usize, usize), skill: &Skill, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -321,12 +334,13 @@ impl AgentSetupDialog {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
-    fn skills(&self, index: usize, found: &AgentSkills, cx: &mut Context<Self>) -> Div {
+    fn skills(&self, index: usize, found: &AgentSkills, cx: &mut Context<Self>) -> Section {
+        if found.skills.is_empty() {
+            return Err(found.agent);
+        }
         let rows: Vec<_> =
             found.skills.iter().enumerate().map(|(place, skill)| self.skill_row((index, place), skill, cx)).collect();
-        agent_list(found.agent)
-            .when(rows.is_empty(), |list| list.child(ui::small(cx).px_2().py_1().child("No skills here.")))
-            .children(rows)
+        Ok(agent_list(found.agent).children(rows))
     }
 
     fn hook_row(&self, id: (usize, usize), hook: &Hook, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -365,14 +379,13 @@ impl AgentSetupDialog {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
-    fn hooks(&self, index: usize, found: &AgentHooks, cx: &mut Context<Self>) -> Div {
+    fn hooks(&self, index: usize, found: &AgentHooks, cx: &mut Context<Self>) -> Section {
+        if found.hooks.is_empty() && found.notes.is_empty() {
+            return Err(found.agent);
+        }
         let rows: Vec<_> =
             found.hooks.iter().enumerate().map(|(place, hook)| self.hook_row((index, place), hook, cx)).collect();
-        let nothing = if found.agent == "OpenCode" { "No plugins here." } else { "No hooks here." };
-        agent_list(found.agent)
-            .children(self.notes(&found.notes, cx))
-            .when(rows.is_empty(), |list| list.child(ui::small(cx).px_2().py_1().child(nothing)))
-            .children(rows)
+        Ok(agent_list(found.agent).children(self.notes(&found.notes, cx)).children(rows))
     }
 
     fn rule_row(&self, id: (usize, usize), rule: &Rule, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -412,21 +425,17 @@ impl AgentSetupDialog {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(AgentSetupDialogEvent::Open(path.clone(), None))))
     }
 
-    fn rights(&self, index: usize, found: &AgentRights, cx: &mut Context<Self>) -> Div {
+    fn rights(&self, index: usize, found: &AgentRights, cx: &mut Context<Self>) -> Section {
+        if found.rules.is_empty() && found.start.is_none() && found.notes.is_empty() {
+            return Err(found.agent);
+        }
         let rows: Vec<_> =
             found.rules.iter().enumerate().map(|(place, rule)| self.rule_row((index, place), rule, cx)).collect();
         let start = found.start.map(|start| {
             let orange = theme::host_color(HostColor::Orange, cx);
             ui::small(cx).px_2().py_1().when(start.is_risky, |text| text.text_color(orange)).child(start.text)
         });
-        let is_alone = rows.is_empty() && start.is_none();
-        agent_list(found.agent)
-            .children(start)
-            .children(self.notes(&found.notes, cx))
-            .children(
-                is_alone.then(|| ui::small(cx).px_2().py_1().child("Nothing set up here, so it starts as usual.")),
-            )
-            .children(rows)
+        Ok(agent_list(found.agent).children(start).children(self.notes(&found.notes, cx)).children(rows))
     }
 
     fn notes(&self, notes: &[String], cx: &App) -> Vec<Div> {
@@ -438,6 +447,9 @@ impl AgentSetupDialog {
         note.split(' ').map(|word| self.short(word)).collect::<Vec<_>>().join(" ")
     }
 }
+
+/// What one agent gets, or its name if that is nothing.
+type Section = Result<Div, &'static str>;
 
 /// The list of what one agent gets, with nothing in it yet.
 fn agent_list(agent: &'static str) -> Div {
@@ -459,7 +471,7 @@ fn tokens(count: usize) -> String {
 
 impl Render for AgentSetupDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list: Option<Vec<_>> = match (self.shown, &self.found, &self.skills) {
+        let sections: Option<Vec<Section>> = match (self.shown, &self.found, &self.skills) {
             (Part::Skills, _, skills) => skills
                 .as_ref()
                 .map(|skills| skills.iter().enumerate().map(|(index, found)| self.skills(index, found, cx)).collect()),
@@ -477,6 +489,13 @@ impl Render for AgentSetupDialog {
                 Some(rights.iter().enumerate().map(|(index, found)| self.rights(index, found, cx)).collect())
             }
         };
+        let list = sections.map(|sections| {
+            let without: Vec<_> = sections.iter().filter_map(|section| section.as_ref().err().copied()).collect();
+            let rest = (!without.is_empty()).then(|| {
+                ui::small(cx).flex_none().px_2().child(format!("{} {}.", self.shown.nothing(), without.join(", ")))
+            });
+            sections.into_iter().flatten().chain(rest).collect()
+        });
         let list = list.unwrap_or_else(|| vec![ui::small(cx).px_2().child("Looking…")]);
         let exposed = self.found.as_ref().and_then(|found| self.exposed(&found.exposed, cx));
         let tabs = Part::ALL.map(|part| {

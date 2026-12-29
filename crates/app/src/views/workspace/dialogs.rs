@@ -24,7 +24,7 @@ use crate::views::check_dialog::{CheckDialog, CheckDialogEvent};
 use crate::views::command_search::{CommandSearch, CommandSearchEvent};
 use crate::views::compare_dialog::CompareDialog;
 use crate::views::file_search::{FileSearch, FileSearchEvent};
-use crate::views::host_command_dialog::{Follow, HostCommandDialog, Target};
+use crate::views::host_command_dialog::{AddHost, Follow, HostCommandDialog, Target};
 use crate::views::host_editor::{HostEditor, HostEditorEvent};
 use crate::views::name_dialog::{NameDialog, NameQuestion};
 use crate::views::permissions_dialog::PermissionsDialog;
@@ -96,6 +96,11 @@ impl Workspace {
         cx.subscribe_in(&dialog, window, |this, _, Follow(command): &Follow, window, cx| {
             this.dismiss(window, cx);
             this.open_with_proposal(app_paths::home().to_string_lossy().into(), command.clone(), window, cx);
+        })
+        .detach();
+        cx.subscribe_in(&dialog, window, |this, _, _: &AddHost, window, cx| {
+            this.dismiss(window, cx);
+            this.edit_host(SshHost::default(), window, cx);
         })
         .detach();
         self.show_closing_dialog(dialog, window, cx);

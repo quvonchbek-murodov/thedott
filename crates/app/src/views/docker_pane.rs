@@ -10,7 +10,9 @@ use thedott_core::services::docker::{Comparison, Container, Containers, Project,
 use thedott_core::services::overview::ContainerState;
 use thedott_core::services::shell_integration::quoted;
 
-use super::monitor_pane::{action, container_color, finding_row, level_color, row, section, size, small};
+use super::monitor_pane::{
+    CONTAINER_NAME_WIDTH, action, container_color, finding_row, level_color, row, section, size, small,
+};
 use crate::session::{DockerMonitor, Session};
 use crate::theme;
 use crate::ui::{self, icon_button};
@@ -179,11 +181,18 @@ impl DockerPane {
         row(id("container"), detail, cx)
             .when(container.project.is_some(), |row| row.pl_5())
             .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
-            .child(div().flex_1().min_w(px(90.0)).truncate().child(container.name.clone()))
-            .children(usage.map(|usage| usage_text(usage, cx)))
-            .when(usage.is_none(), |row| {
-                row.child(small(container.status.clone(), cx).flex_shrink(1.0).min_w_0().truncate())
-            })
+            .child(div().flex_none().max_w(CONTAINER_NAME_WIDTH).truncate().child(container.name.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .children(usage.map(|usage| usage_text(usage, cx)))
+                    .when(usage.is_none(), |row| {
+                        row.child(small(container.status.clone(), cx).flex_shrink(1.0).min_w_0().truncate())
+                    }),
+            )
             .children(self.ports(container, cx))
             .child(self.command_button("Log", id("log"), container.log_command()))
             .when(container.is_up(), |row| {

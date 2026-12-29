@@ -38,7 +38,7 @@ const MAX_TMUX_SESSIONS: usize = 40;
 const LITTLE_MEMORY: u64 = 20 * 1024 * 1024;
 const GRAPH_HEIGHT: f32 = 22.0;
 /// The status gives way before the name does.
-const CONTAINER_NAME_WIDTH: Pixels = px(80.0);
+pub(super) const CONTAINER_NAME_WIDTH: Pixels = px(170.0);
 const PORT_NAME_WIDTH: Pixels = px(80.0);
 
 /// How a computer is doing. Its buttons only put commands at the prompt, so nothing happens that the user hasn’t seen.
@@ -278,8 +278,8 @@ impl MonitorPane {
                 let (start, start_command) = container.start_command();
                 row(("container", index), format!("{}, {}: {}", container.name, container.image, container.status), cx)
                     .child(div().size_1p5().flex_none().rounded_full().bg(container_color(container.state(), cx)))
-                    .child(div().flex_1().min_w(CONTAINER_NAME_WIDTH).truncate().child(container.name.clone()))
-                    .child(small(container.status.clone(), cx).flex_shrink(1.0).min_w_0().truncate())
+                    .child(div().flex_none().max_w(CONTAINER_NAME_WIDTH).truncate().child(container.name.clone()))
+                    .child(small(container.status.clone(), cx).flex_1().min_w_0().truncate().text_right())
                     .child(self.command_button("Log", ("container-log", index), container.log_command(), cx))
                     .children(container.is_up().then(|| {
                         self.command_button("Shell", ("container-shell", index), container.shell_command(), cx)

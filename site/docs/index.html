@@ -353,7 +353,8 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <h3>0.9.7</h3>
 <ul><li>Searching in the terminal marks all matches on screen and says how many there are, also in very long output, without holding up the window.</li>
 <li>In the light look, text that programs print in white can be read.</li>
-<li>Less memory and less work: the app needs about a quarter less memory after it starts, and long output takes less of the processor.</li></ul>
+<li>Less memory and less work: the app needs about a quarter less memory after it starts, and long output takes less of the processor.</li>
+<li>Names of containers are no longer cut off for their state, “What agents get” names agents without anything in one line, and “Run on several hosts” leads to adding a host while there are none.</li></ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>
 <li>After some failures, a button offers the next step: a port that is taken, a service that doesn’t start, a branch that isn’t on the server yet or is open in another worktree, Docker that isn’t running, an expired sign-in at a cloud, a full disk, a locked Terraform state, a Helm release that hangs, or an image without a shell.</li>

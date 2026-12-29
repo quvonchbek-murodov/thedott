@@ -304,20 +304,27 @@ impl Session {
     /// Shows the newer version of the file in front if another program has changed it. One with unsaved changes is
     /// left alone: saving it asks first.
     pub fn reload_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(document) = self.active_document.clone().filter(|document| !document.read(cx).is_dirty()) else {
-            return;
-        };
+        let Some(document) = self.active_document.clone() else { return };
         let Some(files) = self.service(document.read(cx)) else { return };
         let (path, known) = (document.read(cx).path.clone(), document.read(cx).info);
+        let is_dirty = document.read(cx).is_dirty();
         self.reloading = Some(cx.spawn_in(window, async move |_, cx| {
             let changed = cx.background_executor().spawn(async move {
                 // A file that is gone or can't be read any more stays as it was.
-                let info = files.info(&path).ok().filter(|info| *info != known && !info.is_directory)?;
-                Some((files.read(&path).ok()?, info))
+                let info = files.info(&path);
+                let is_deleted = info.as_ref().is_err_and(FileError::is_missing);
+                let newer = info.ok().filter(|info| !is_dirty && *info != known && !info.is_directory);
+                (is_deleted, newer.and_then(|info| Some((files.read(&path).ok()?, info))))
             });
-            let Some((contents, info)) = changed.await else { return };
+            let (is_deleted, newer) = changed.await;
             // Fails only if the window has closed.
             let _ = document.update_in(cx, |document, window, cx| {
+                // It may have been saved here in the meantime.
+                if document.is_deleted != is_deleted && document.info == known {
+                    document.is_deleted = is_deleted;
+                    cx.notify();
+                }
+                let Some((contents, info)) = newer else { return };
                 // It may have been changed or saved here in the meantime.
                 if !document.is_dirty() && document.info == known {
                     document.reload(contents, info, window, cx);
@@ -482,13 +489,20 @@ impl Session {
                     }
                     let contents = Arc::new(std::mem::take(&mut unsaved.contents));
                     let size = contents.len() as u64;
+                    let is_gone = current.as_ref().is_err_and(FileError::is_missing);
                     let written = background.spawn({
                         let (files, path, contents) = (files.clone(), path.clone(), contents.clone());
-                        async move { files.write(&path, &contents) }
+                        async move {
+                            // Its folder may have gone with it.
+                            if is_gone {
+                                files.create_directories_above(&path)?;
+                            }
+                            files.write(&path, &contents)
+                        }
                     });
                     let written = match written.await {
                         // `sudo` would create it with the wrong owner and permissions.
-                        Err(refusal) if refusal.is_denied() && current.is_err_and(|error| error.is_missing()) => {
+                        Err(refusal) if refusal.is_denied() && is_gone => {
                             Err(FileError::Message(
                                 "The file is no longer there, and you don’t have permission to create it again.".into(),
                             ))

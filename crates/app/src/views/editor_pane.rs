@@ -4,11 +4,15 @@ use gpui_kit::component::input::{Editor, EditorState, Enter};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::models::HostColor;
 
 use crate::session::{Document, Session};
 use crate::theme;
 use crate::views::runbook::Runbook;
 use crate::views::sidebar::dragged_row;
+
+/// Longer names would leave no room for other tabs.
+const MAX_NAME_WIDTH: Pixels = px(200.0);
 
 /// An open file while its tab is dragged to another place.
 struct DraggedTab(Entity<Document>);
@@ -35,6 +39,7 @@ impl EditorPane {
         let theme = cx.theme();
         let is_active = document == self.document;
         let is_dirty = document.read(cx).is_dirty();
+        let is_deleted = document.read(cx).is_deleted;
         let (name, location) = (document.read(cx).name().to_string(), document.read(cx).location());
         let mark = |is_shown: bool, icon: AnyElement| {
             let mark = div().absolute().inset_0().flex().items_center().justify_center().child(icon);
@@ -81,7 +86,7 @@ impl EditorPane {
                         }
                     }),
             )
-            .child(name)
+            .child(div().max_w(MAX_NAME_WIDTH).truncate().when(is_deleted, |name| name.line_through()).child(name))
             .on_drag(DraggedTab(document.clone()), |dragged, _, _, cx| cx.new(|_| DraggedTab(dragged.0.clone())))
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(hover))
             .on_drop({
@@ -207,6 +212,12 @@ impl RenderOnce for EditorPane {
                     session.update(cx, |session, cx| session.finish(document.clone(), window, cx));
                 })
         });
+        let deleted = document.is_deleted.then(|| {
+            div()
+                .flex_none()
+                .text_color(theme::host_color(HostColor::Orange, cx))
+                .child("This file was deleted. Saving puts it back.")
+        });
         let theme = cx.theme();
         div()
             .size_full()
@@ -240,6 +251,7 @@ impl RenderOnce for EditorPane {
                     .text_size(theme::SMALL_TEXT)
                     .text_color(theme.muted_foreground)
                     .child(div().flex_1().min_w_0().truncate().text_ellipsis_start().child(document.location()))
+                    .children(deleted)
                     .child(position)
                     .child(document.language_name),
             )

@@ -328,9 +328,9 @@ impl Workspace {
                             .on_click(move |_, _, cx| cx.open_url(&address))
                     }))
                     .children(document.map(|document| {
-                        let is_dirty = document.read(cx).is_dirty();
-                        let save = Button::new("save").small().label("Save").disabled(!is_dirty);
-                        let save = if is_dirty { save.primary() } else { save.ghost() };
+                        let can_be_saved = document.read(cx).is_dirty() || document.read(cx).is_deleted;
+                        let save = Button::new("save").small().label("Save").disabled(!can_be_saved);
+                        let save = if can_be_saved { save.primary() } else { save.ghost() };
                         save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
                     }))
                     .child(tools_button())

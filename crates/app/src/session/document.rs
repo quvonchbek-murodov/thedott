@@ -46,6 +46,8 @@ pub struct Document {
     checking: Option<Task<()>>,
     /// The text as it is in the file.
     saved_text: SharedString,
+    /// Another program has deleted the file, so this may be the only copy.
+    pub is_deleted: bool,
     /// The text was typed before a newer version of the file was opened.
     is_outdated: bool,
     is_latin1: bool,
@@ -157,6 +159,7 @@ impl Document {
                 reading: None,
                 checking: None,
                 saved_text: text,
+                is_deleted: false,
                 is_outdated: false,
                 is_latin1,
                 has_crlf,
@@ -250,6 +253,7 @@ impl Document {
     pub fn mark_saved(&mut self, saved: Unsaved, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
         self.info = info;
         self.next_step = None;
+        self.is_deleted = false;
         self.saved_text = saved.text;
         self.is_outdated = false;
         self.saved_revision = saved.revision;

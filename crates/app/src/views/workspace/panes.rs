@@ -48,6 +48,11 @@ impl Workspace {
         } else {
             return terminals;
         };
+        let state = active.read(cx);
+        // What they show is from before the server stopped answering.
+        let is_stale =
+            state.is_silent() && (state.monitor().is_some() || state.docker().is_some() || state.cluster().is_some());
+        let above = above.when(is_stale, |above| above.opacity(0.5));
         v_resizable("center")
             .with_handle_appearance(ui::resize_line())
             .child(resizable_panel().size_range(px(120.0)..Pixels::MAX).child(div().size_full().pb_1().child(above)))

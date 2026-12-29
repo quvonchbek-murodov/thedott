@@ -162,6 +162,8 @@ pub struct Session {
     last_transfer: usize,
     /// Where to go on after the connection was lost.
     lost_directory: Option<String>,
+    /// The overview was open when the connection was lost, so it opens again after the next login.
+    has_lost_monitor: bool,
     /// How often the lost connection has been tried again.
     attempts: usize,
     retrying: Option<Task<()>>,
@@ -275,6 +277,7 @@ impl Session {
             transfers: Vec::new(),
             last_transfer: 0,
             lost_directory: None,
+            has_lost_monitor: false,
             attempts: 0,
             retrying: None,
             login_problem: None,
@@ -665,6 +668,7 @@ impl Session {
         if let Some(directory) = self.server_directory.take() {
             self.lost_directory = Some(directory);
         }
+        self.has_lost_monitor |= self.host().is_some() && self.monitor.is_some();
         // An `ssh` that was typed and hangs takes its shell with it, but the user wants to go back to the server.
         if self.is_silent
             && let Some(host) = self.host().cloned()
@@ -827,6 +831,9 @@ impl Session {
             let connected = this.update(cx, |this, cx| {
                 this.status = SessionStatus::Running;
                 this.connected_since = Some(Instant::now());
+                if std::mem::take(&mut this.has_lost_monitor) && !this.has_pane() {
+                    this.toggle_monitor(cx);
+                }
                 cx.notify();
             });
             if connected.is_err() {

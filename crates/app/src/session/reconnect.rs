@@ -43,6 +43,7 @@ impl Session {
         if let Some(directory) = self.server_directory.take() {
             self.lost_directory = Some(directory);
         }
+        self.has_lost_monitor |= self.host().is_some() && self.monitor.is_some();
         if self.connected_since.take().is_some_and(|since| since.elapsed() >= STABLE) {
             self.attempts = 0;
         }

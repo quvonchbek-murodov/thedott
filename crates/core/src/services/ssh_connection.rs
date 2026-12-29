@@ -159,7 +159,9 @@ impl SshConnection {
         let mut command = processes::command(Self::EXECUTABLE);
         // BatchMode: this process has no terminal, so it must never wait for a password.
         command
-            .args(["-o", "ControlMaster=no", "-o", &self.control_path(), "-o", "BatchMode=yes", "-s"])
+            .args(["-o", "ControlMaster=no", "-o", &self.control_path(), "-o", "BatchMode=yes"])
+            // It would be a second command, which `ssh` refuses.
+            .args(["-o", "RemoteCommand=none", "-s"])
             .args(self.host_arguments())
             .arg("sftp")
             .stdin(Stdio::piped())

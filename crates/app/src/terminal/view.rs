@@ -49,6 +49,8 @@ pub enum TerminalViewEvent {
     StatusChanged(Option<ProgramState>),
     /// Escape or Control-C was pressed, which stops most agents.
     Interrupted,
+    /// The user has taken back what was begun in the input of the program in front.
+    DraftCleared,
     /// Return or a letter was pressed while a program waits for an answer.
     Answered,
     /// A program wants the user to read this, or to look if there is no text.
@@ -111,8 +113,8 @@ pub struct TerminalView {
     /// Whether Return was pressed since the last prompt. The shell may then be reading the rest of a command, or be
     /// about to run one.
     has_submitted: bool,
-    /// Whether something was typed into the program in front that hasn’t been sent yet.
-    has_draft: bool,
+    /// How many characters were typed into the program in front and not sent yet, or `None` if that can’t be told.
+    draft: Option<usize>,
     /// A backslash was typed last, after which Return only starts a new line in most agents.
     continues_line: bool,
     /// Whether the last prompt came from a server.
@@ -177,7 +179,7 @@ impl TerminalView {
             typed: String::new(),
             awaits_command: false,
             has_submitted: false,
-            has_draft: false,
+            draft: Some(0),
             continues_line: false,
             is_prompt_on_server: false,
             blinking: None,
@@ -267,7 +269,7 @@ impl TerminalView {
             EmulatorEvent::Shell { event, is_server, prompt } => {
                 if matches!(event, ShellEvent::Prompt { .. }) {
                     self.has_submitted = false;
-                    self.has_draft = false;
+                    self.draft = Some(0);
                     self.typed.clear();
                     self.is_prompt_on_server = is_server;
                     self.program_title.clear();

@@ -9,6 +9,9 @@ use super::Session;
 /// Commands of an agent, such as `/clear`, often don’t count as work, so nothing tells when they are done.
 const COMMAND_PAUSE: Duration = Duration::from_secs(15);
 
+/// Whoever takes back a draft may be about to write something else.
+const DRAFT_PAUSE: Duration = Duration::from_secs(3);
+
 /// Messages that the agent gets one after the other, each once it is done with the one before.
 #[derive(Default)]
 pub struct Queue {
@@ -115,6 +118,19 @@ impl Session {
             self.pause_queue();
             cx.notify();
         }
+    }
+
+    /// The user has taken back what was begun in the agent’s input, which may have been all that the queue waited for.
+    pub(super) fn draft_cleared(&mut self, cx: &mut Context<Self>) {
+        if self.queue.messages.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAFT_PAUSE).await;
+            // Fails only if the terminal has closed.
+            let _ = this.update(cx, |this, cx| this.send_next(cx));
+        })
+        .detach();
     }
 
     pub(super) fn pause_queue(&mut self) {

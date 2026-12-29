@@ -1,7 +1,10 @@
 use std::os::fd::OwnedFd;
+use std::time::SystemTime;
 
+use anyhow::Context as _;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
+use thedott_core::services::agent_sessions::turns;
 use thedott_core::services::kubectl::Environment;
 use thedott_core::services::program_keeper::{self, Place};
 use thedott_core::services::shell_integration::ReportKeys;
@@ -15,7 +18,7 @@ use crate::terminal::{KeptTerminal, Palette};
 /// that reads this, so whatever is added here or below needs a default.
 #[derive(Serialize, Deserialize)]
 struct KeptSession {
-    terminal: KeptTerminal,
+    terminal: Option<KeptTerminal>,
     /// Whether the shell is on this Mac, also if `ssh` was typed in it.
     is_local: bool,
     local_directory: Option<String>,
@@ -26,6 +29,10 @@ struct KeptSession {
     /// Of the shells on this Mac and on the server.
     #[serde(default)]
     environments: [Environment; 2],
+    status_since: Option<SystemTime>,
+    /// When it was given away, in seconds since 1970.
+    #[serde(default = "turns::now")]
+    given_away: i64,
 }
 
 /// Programs that go on while the app is closed.
@@ -47,13 +54,15 @@ impl Session {
         // The last one to let go of it would log out.
         std::mem::forget(connection);
         let kept = KeptSession {
-            terminal,
+            terminal: Some(terminal),
             is_local: matches!(self.kind, SessionKind::Local),
             local_directory: self.local_directory.clone(),
             server_directory: self.server_directory.clone(),
             login,
             keys: ReportKeys::current(),
             environments: self.environments(),
+            status_since: self.status_since,
+            given_away: turns::now(),
         };
         Some((program, serde_json::to_vec(&kept).ok()?))
     }
@@ -65,13 +74,12 @@ impl Session {
         let (scrollback, palette) = (Settings::get(cx).scrollback, Palette::new(cx));
         let taking = cx.background_executor().spawn(async move {
             let kept = program_keeper::take(&place)?;
-            let session: KeptSession = serde_json::from_slice(&kept.state)?;
-            let KeptSession { terminal, is_local, local_directory, server_directory, login, keys, environments } =
-                session;
+            let mut session: KeptSession = serde_json::from_slice(&kept.state)?;
             // Before it reads what they have printed.
-            keys.accept();
+            session.keys.clone().accept();
+            let terminal = session.terminal.take().context("No terminal was kept")?;
             let terminal = terminal.resume(kept.terminal, &kept.output, kept.is_cut, scrollback, palette)?;
-            anyhow::Ok((terminal, is_local, local_directory, server_directory, login, environments))
+            anyhow::Ok((terminal, session))
         });
         self.connecting = Some(cx.spawn_in(window, async move |this, cx| {
             let taken = taking.await;
@@ -80,25 +88,28 @@ impl Session {
                 if let Some(saved) = &mut this.restoring {
                     saved.kept = None;
                 }
-                let Ok((terminal, is_local, local_directory, server_directory, login, environments)) = taken else {
+                let Ok((terminal, kept)) = taken else {
                     return this.start(window, cx);
                 };
                 this.terminal.update(cx, |view, cx| view.take_back(terminal, cx));
                 this.status = SessionStatus::Running;
                 // The agent that this would continue is still running.
                 this.proposed_command = None;
-                this.local_directory = local_directory;
-                if is_local {
+                this.local_directory = kept.local_directory;
+                if kept.is_local {
                     this.kind = SessionKind::Local;
                 }
                 if let Some(command) = this.terminal.read(cx).running_command().map(String::from) {
-                    this.follow_turns(&command, cx);
+                    this.follow_turns(&command, kept.given_away, cx);
                 }
-                // An agent that waits may say nothing for long.
+                // The program may go on for long before it says something new.
                 this.measure_context(cx);
-                match login {
+                this.stay_awake(cx);
+                let state = this.program_status(cx).map(|status| status.state);
+                this.count_time(state, kept.status_since.unwrap_or_else(SystemTime::now), cx);
+                match kept.login {
                     Some(login) => {
-                        this.server_directory = server_directory;
+                        this.server_directory = kept.server_directory;
                         // This also opens the files from last time.
                         this.open_files(SshConnection::resume(login), false, window, cx);
                     }
@@ -109,7 +120,7 @@ impl Session {
                         }
                     }
                 }
-                this.restore_environments(environments, cx);
+                this.restore_environments(kept.environments, cx);
                 cx.notify();
             });
         }));

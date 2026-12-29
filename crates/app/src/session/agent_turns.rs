@@ -19,12 +19,12 @@ pub(super) struct CodexState {
 
 /// Finds out what a Codex before version 0.163 is doing. A later one says so itself, which then counts instead.
 impl Session {
-    /// Call when a command has started.
-    pub(super) fn follow_turns(&mut self, command: &str, cx: &mut Context<Self>) {
+    /// Call when a command has started, or is taken back that nobody has followed since this time.
+    pub(super) fn follow_turns(&mut self, command: &str, since: i64, cx: &mut Context<Self>) {
         if !is_codex(command) || self.host().is_some() {
             return;
         }
-        let mut turns = CodexTurns::from_now();
+        let mut turns = CodexTurns::since(since);
         self.codex = CodexState::default();
         self.codex.following = Some(cx.spawn(async move |this, cx| {
             loop {

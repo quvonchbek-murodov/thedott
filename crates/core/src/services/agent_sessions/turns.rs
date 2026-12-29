@@ -34,22 +34,16 @@ pub struct TurnState {
 }
 
 impl CodexTurns {
-    pub fn from_now() -> Self {
-        Self {
-            started: now(),
-            resume_arguments: Vec::new(),
-            path: None,
-            has_searched: false,
-            end: 0,
-            is_planning: false,
-        }
+    /// Leaves out what was written down before this time, in seconds since 1970.
+    pub fn since(started: i64) -> Self {
+        Self { started, resume_arguments: Vec::new(), path: None, has_searched: false, end: 0, is_planning: false }
     }
 
     /// The state after what is new since the last look, or `None` if nothing tells of another one.
     pub fn look(&mut self, agent: &RunningAgent) -> Option<TurnState> {
         // Another conversation can be begun without leaving Codex.
         if self.resume_arguments != agent.resume_arguments {
-            *self = Self { started: self.started, ..Self::from_now() };
+            *self = Self::since(self.started);
             self.resume_arguments.clone_from(&agent.resume_arguments);
         }
         if self.path.is_none() {

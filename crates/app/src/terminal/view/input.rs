@@ -119,24 +119,33 @@ impl TerminalView {
 
     /// Whether the user has begun to write something in the program in front.
     pub fn has_draft(&self) -> bool {
-        self.has_draft
+        self.draft != Some(0)
     }
 
-    fn note_draft(&mut self, bytes: &[u8]) {
+    fn note_draft(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         // This is for the question. What was written before is still there after it.
         if self.program_status().is_some_and(|status| status.state == ProgramState::Blocked) {
             return;
         }
         let was_continued = std::mem::replace(&mut self.continues_line, bytes == b"\\");
-        match bytes {
-            b"\r" if was_continued => {}
+        let had_draft = self.has_draft();
+        self.draft = match bytes {
+            b"\r" if was_continued => self.draft,
             // Return, Control-C and Control-U, the last two also as newer programs get them.
-            b"\r" | [0x03] | [0x15] | b"\x1b[99;5u" | b"\x1b[117;5u" => self.has_draft = false,
+            b"\r" | [0x03] | [0x15] | b"\x1b[99;5u" | b"\x1b[117;5u" => Some(0),
             // Up, Down, Control-P and Control-N bring back an earlier message. So does what is pasted add to one.
-            b"\x1b[A" | b"\x1b[B" | b"\x1bOA" | b"\x1bOB" | [0x10] | [0x0e] => self.has_draft = true,
-            pasted if pasted.starts_with(b"\x1b[200~") => self.has_draft = true,
-            [0x1b, ..] => {}
-            typed => self.has_draft |= !typed.iter().all(u8::is_ascii_control),
+            b"\x1b[A" | b"\x1b[B" | b"\x1bOA" | b"\x1bOB" | [0x10] | [0x0e] => None,
+            pasted if pasted.starts_with(b"\x1b[200~") => None,
+            // Backspace, also as newer programs get it.
+            [0x7f] | b"\x1b[127u" => self.draft.map(|length| length.saturating_sub(1)),
+            // Other keys do nothing without a draft, and could have done anything to one.
+            typed if typed.starts_with(b"\x1b") || typed.iter().all(u8::is_ascii_control) => {
+                self.draft.filter(|length| *length == 0)
+            }
+            typed => self.draft.map(|length| length + String::from_utf8_lossy(typed).chars().count()),
+        };
+        if had_draft && !self.has_draft() && bytes != b"\r" {
+            cx.emit(TerminalViewEvent::DraftCleared);
         }
     }
 
@@ -149,7 +158,7 @@ impl TerminalView {
             let _ = this.update(cx, |this, cx| {
                 // If the agent has ended, this would run the message in the shell, and it could answer a new question.
                 let is_blocked = this.program_status().is_some_and(|status| status.state == ProgramState::Blocked);
-                if this.running_command().is_some() && this.has_draft && !is_blocked {
+                if this.running_command().is_some() && this.has_draft() && !is_blocked {
                     this.write("\r", cx);
                 }
             });
@@ -170,7 +179,7 @@ impl TerminalView {
         self.has_submitted |= is_submitting;
         emulator.write(bytes.clone());
         self.remember_typing(&bytes);
-        self.note_draft(&bytes);
+        self.note_draft(&bytes, cx);
         if matches!(bytes.as_slice(), [0x1b] | [0x03] | b"\x1b[27u" | b"\x1b[99;5u") {
             cx.emit(TerminalViewEvent::Interrupted);
         }

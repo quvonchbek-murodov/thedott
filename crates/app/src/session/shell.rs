@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::*;
 use thedott_core::models::file_item::join;
+use thedott_core::services::agent_sessions::turns;
 use thedott_core::services::cluster_commands;
 use thedott_core::services::risky_commands::Target;
 use thedott_core::services::shell_events::ShellEvent;
@@ -77,6 +78,7 @@ impl Session {
             TerminalViewEvent::Send(text) => cx.emit(SessionEvent::Send(text.clone())),
             TerminalViewEvent::StatusChanged(previous) => self.status_changed(*previous, cx),
             TerminalViewEvent::Interrupted => self.interrupted(cx),
+            TerminalViewEvent::DraftCleared => self.draft_cleared(cx),
             TerminalViewEvent::Answered => self.question_answered(cx),
             TerminalViewEvent::Notified(text) => self.program_notified(text.as_deref(), cx),
             TerminalViewEvent::Risky { command, risk } => self.confirm_risk(command.clone(), risk, window, cx),
@@ -157,7 +159,7 @@ impl Session {
                 if coding_agents::agent_in(command).is_some() {
                     self.begin_turn(cx);
                 }
-                self.follow_turns(command, cx);
+                self.follow_turns(command, turns::now(), cx);
                 self.look_for_shared_codex(command, cx);
                 self.cluster_command_started(cx);
                 if Settings::get(cx).remembers_commands && *is_exact {

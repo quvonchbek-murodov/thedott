@@ -91,7 +91,7 @@ impl TerminalView {
             place: self.place.clone(),
             awaits_command: self.awaits_command,
             has_submitted: self.has_submitted,
-            has_draft: self.has_draft,
+            has_draft: self.has_draft(),
             is_prompt_on_server: self.is_prompt_on_server,
         };
         Some((terminal, KeptTerminal { emulator, view }))
@@ -111,7 +111,7 @@ impl TerminalView {
         self.place = view.place;
         self.awaits_command = view.awaits_command;
         self.has_submitted = view.has_submitted;
-        self.has_draft = view.has_draft;
+        self.draft = (!view.has_draft).then_some(0);
         self.is_prompt_on_server = view.is_prompt_on_server;
         self.follow(events, cx);
     }

@@ -88,7 +88,7 @@ impl Session {
             return;
         }
         self.measure_context(cx);
-        self.count_time(state, cx);
+        self.count_time(state, SystemTime::now(), cx);
         match (previous, state) {
             // Going on after a question is still the same turn, unless work in the background asked it before the agent
             // got to a new message.
@@ -107,13 +107,17 @@ impl Session {
             if status.state == ProgramState::Error {
                 self.pause_queue();
             }
+            // Nothing goes on until the user knows of this.
+            if status.state != ProgramState::Done {
+                self.last_notice = None;
+            }
             let summary = status.summary(self.task(cx));
             self.tell_user(summary, cx);
         }
     }
 
     /// Keeps the Mac awake while a program here is at work, also if only in the background.
-    fn stay_awake(&mut self, cx: &App) {
+    pub(super) fn stay_awake(&mut self, cx: &App) {
         let is_needed = self.terminal.read(cx).is_working() && self.host().is_none() && Settings::get(cx).stays_awake;
         if is_needed != self.keep_awake.is_some() {
             // The Mac sleeps as usual if this fails.
@@ -127,9 +131,9 @@ impl Session {
     }
 
     /// Shows the time again while it is passing.
-    fn count_time(&mut self, state: Option<ProgramState>, cx: &mut Context<Self>) {
+    pub(super) fn count_time(&mut self, state: Option<ProgramState>, since: SystemTime, cx: &mut Context<Self>) {
         let is_shown = state.is_some_and(|state| state != ProgramState::Idle);
-        self.status_since = is_shown.then(SystemTime::now);
+        self.status_since = is_shown.then_some(since);
         self.counting_time = is_shown.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -355,15 +359,15 @@ impl Session {
 
     /// Remembers how the files are before the agent changes them.
     pub(super) fn begin_turn(&mut self, cx: &mut Context<Self>) {
-        // Without a repository there is nothing to compare.
+        // Until the files are remembered, there is nothing to compare with. An older turn would count too much.
+        self.turn = None;
+        self.turn_changes = None;
+        // Without a repository there never is.
         if self.checkout.is_none() {
             return;
         }
         let Some(repository) = self.repository(cx) else { return };
-        // Until the files are remembered, there is nothing to compare with. An older turn would count too much.
-        self.turn = None;
         self.is_in_turn = true;
-        self.turn_changes = None;
         self.counting = None;
         // It would look at files that are about to change.
         self.check.take_if(|check| check.is_running());
@@ -412,6 +416,8 @@ impl Session {
 
     fn end_turn(&mut self, cx: &mut Context<Self>) {
         self.is_in_turn = false;
+        // The shell isn’t there to tell if the agent has switched to another one.
+        self.update_branch(cx);
         // Agents often find a name only while they work.
         let task = self.task(cx).to_string();
         if let Some(turn) = self.turns.last_mut().filter(|turn| Some(&turn.state) == self.turn.as_ref()) {

@@ -359,7 +359,7 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>Searching with several words works in the timeline, recent changes, pull requests and conversations, and quick open leaves out commands that hardly fit.</li>
 <li>On protected hosts, a risky command picked from the shell’s history with a tool like <code>fzf</code> is asked about too.</li>
 <li>In Bash, the prompt starts on a line of its own after output without a final line break, so <kbd>⇧⌘C</kbd> copies the right text. <kbd>⌘K</kbd> while a command runs no longer clears its result once it is done.</li>
-<li><b>Reconnect</b> on a server that has stopped answering marks the command as cut off, goes back to the folder you were in and offers to continue an agent.</li>
+<li><b>Reconnect</b> on a server that has stopped answering, also after an <code>ssh</code> you typed yourself, marks the command as cut off, goes back to the folder you were in and offers to continue an agent.</li>
 <li>Saving a file on a server with an older OpenSSH (before 9.0) no longer risks it if the connection breaks: all of the new text is on the server before the old file is touched. Files with Windows line endings keep them.</li>
 <li>After a file is renamed or moved, tabs of other terminals follow. The same address behind two jump hosts counts as two servers. Files also open on hosts whose SSH settings have a <code>RemoteCommand</code>.</li>
 <li>In a small window, the files take the place of the sidebar, long lists such as the timeline end inside the window, and the review and other panes get more room.</li>

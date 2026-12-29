@@ -661,6 +661,12 @@ impl Session {
         if let Some(directory) = self.server_directory.take() {
             self.lost_directory = Some(directory);
         }
+        // An `ssh` that was typed and hangs takes its shell with it, but the user wants to go back to the server.
+        if self.is_silent
+            && let Some(host) = self.host().cloned()
+        {
+            self.kind = SessionKind::Ssh(host);
+        }
         self.disconnect(cx);
         if let Some(place) = self.kept_program().cloned() {
             return self.resume(place, window, cx);

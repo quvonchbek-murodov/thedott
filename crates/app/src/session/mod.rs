@@ -9,6 +9,7 @@ mod cluster;
 mod docker;
 mod document;
 mod documents;
+mod file_marks;
 mod file_tree;
 mod keeping;
 mod kubernetes;
@@ -52,6 +53,7 @@ pub use cluster::{ClusterMonitor, GlanceState, Scope};
 pub use docker::DockerMonitor;
 pub use document::{Document, Reading};
 use documents::OpenRequest;
+use file_marks::FileMarks;
 pub use file_tree::{FileTree, Row};
 use kubernetes::Kubernetes;
 pub use log::{Log, LogTimeline};
@@ -184,6 +186,7 @@ pub struct Session {
     turns: Vec<Turn>,
     /// Whether the agent is still at it, as far as is known.
     is_in_turn: bool,
+    file_marks: FileMarks,
     remembering: Option<Task<()>>,
     counting: Option<Task<()>>,
     /// How many lines the agent has added and removed in its last turn.
@@ -290,6 +293,7 @@ impl Session {
             turn: None,
             turns: Vec::new(),
             is_in_turn: false,
+            file_marks: FileMarks::default(),
             remembering: None,
             counting: None,
             turn_changes: None,

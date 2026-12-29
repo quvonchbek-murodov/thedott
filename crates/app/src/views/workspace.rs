@@ -97,6 +97,7 @@ impl Workspace {
                 for session in this.visible() {
                     session.update(cx, |session, cx| {
                         session.look_again(window, cx);
+                        session.mark_changed_files(cx);
                         session.refresh_review(cx);
                     });
                 }

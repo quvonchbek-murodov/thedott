@@ -633,7 +633,7 @@ fn spaced(remark: Div) -> AnyElement {
     div().w_full().flex().px_3().py_1p5().child(remark).into_any_element()
 }
 
-fn kind_letter(kind: ChangeKind, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn kind_letter(kind: ChangeKind, cx: &App) -> impl IntoElement + use<> {
     let (letter, color) = match kind {
         ChangeKind::Added => ("A", theme::host_color(HostColor::Green, cx)),
         ChangeKind::Modified => ("M", theme::host_color(HostColor::Orange, cx)),

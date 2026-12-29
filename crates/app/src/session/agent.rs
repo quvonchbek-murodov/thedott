@@ -425,6 +425,9 @@ impl Session {
         self.is_in_turn = false;
         // The shell isn’t there to tell if the agent has switched to another one.
         self.update_branch(cx);
+        if Settings::get(cx).shows_files {
+            self.tree.update(cx, |tree, cx| tree.look_again(cx));
+        }
         // Agents often find a name only while they work.
         let task = self.task(cx).to_string();
         if let Some(turn) = self.turns.last_mut().filter(|turn| Some(&turn.state) == self.turn.as_ref()) {

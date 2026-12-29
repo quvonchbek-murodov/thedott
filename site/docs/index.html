@@ -212,6 +212,7 @@
 <li>Drag files into the panel to upload them. Right-click to download, rename, delete or change permissions.</li>
 <li>Files deleted on a server are gone. Files deleted on your Mac go to the Trash.</li>
 <li>The list and open files keep up with changes made by an agent or a command. A file with edits you haven’t saved is left alone.</li>
+<li>In a Git project, <b>M</b> marks files that aren’t as in the last commit, and <b>A</b> new ones. A dot marks folders with changes inside.</li>
 <li><kbd>⇧⌘F</kbd> searches in the contents of all files in the folder.</li>
 <li><kbd>⇧⌘B</kbd> bookmarks the folder. The bookmark button in the panel lists your bookmarks on this computer.</li>
 <li>Right-click a log file and choose <b>Follow in terminal</b> to see its last 1,000 lines and new ones as they are written. <kbd>⌥⌘F</kbd> then reads them as a log. For older logs that are compressed, such as <code>access.log.2.gz</code>, choose <b>Show end in terminal</b>.</li></ul>
@@ -380,6 +381,7 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>When a file has changed while you were editing it, <b>Keep both</b> puts your changes into the newer version, if they are in different places.</li>
 <li>An open overview is dimmed while the server isn’t answering, and comes back after reconnecting.</li>
 <li><b>New file</b> and <b>New folder</b> take a path such as <code>docs/notes.md</code>, and create the folders that are missing.</li>
+<li>The files panel marks what has changed since the last commit: <b>M</b>, <b>A</b> for new files, and a dot on folders.</li>
 </ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>

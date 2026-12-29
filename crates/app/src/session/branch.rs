@@ -42,6 +42,7 @@ impl Session {
         let Some((files, directory)) = place else {
             self.checkout = None;
             self.leave_project();
+            self.mark_changed_files(cx);
             return;
         };
         // A newer look replaces one that is still running.
@@ -59,6 +60,7 @@ impl Session {
                     this.checkout = checkout;
                     cx.notify();
                 }
+                this.mark_changed_files(cx);
             });
         }));
     }

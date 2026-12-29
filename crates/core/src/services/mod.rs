@@ -10,6 +10,7 @@ pub mod app_requests;
 pub mod aws_sign_in;
 pub mod bookmark_store;
 pub mod broken_programs;
+pub mod changed_files;
 pub mod ci_log;
 mod client_certificate;
 pub mod cloud_commands;

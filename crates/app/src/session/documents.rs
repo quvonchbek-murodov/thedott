@@ -294,6 +294,7 @@ impl Session {
         }
         if Settings::get(cx).shows_files {
             self.tree.update(cx, |tree, cx| tree.look_again(cx));
+            self.follow_changed_files(cx);
         }
         self.look_at_kubeconfig(cx);
         self.look_at_aws_sign_in(cx);
@@ -491,6 +492,10 @@ impl Session {
                 Err(_) => return false,
             };
             let is_saved = result.is_ok();
+            if is_saved {
+                // Fails only if the terminal has closed.
+                let _ = this.update(cx, |this, cx| this.mark_changed_files(cx));
+            }
             let shown = cx.update(|window, cx| match result {
                 Ok((unsaved, info)) => document.update(cx, |document, cx| {
                     document.mark_saved(unsaved, info, window, cx);

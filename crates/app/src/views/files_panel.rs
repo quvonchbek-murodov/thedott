@@ -9,11 +9,12 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::file_item::{file_name, join, parent};
-use thedott_core::models::{Bookmark, FileItem, SshHost};
+use thedott_core::models::{Bookmark, FileItem, HostColor, SshHost};
 use thedott_core::services::file_comparison::Computer;
 use thedott_core::services::{FileError, FileService, app_paths, shell_integration};
 
 use super::name_dialog::NameQuestion;
+use super::review_pane::kind_letter;
 use super::sidebar::dragged_row;
 use super::workspace::Workspace;
 use crate::actions::ToggleHiddenFiles;
@@ -103,6 +104,7 @@ impl Place {
                     Err(error) => prompt::show_error(&failure_title, &error.to_string(), window, cx),
                 }
                 session.tree.update(cx, |tree, cx| tree.refresh(cx));
+                session.mark_changed_files(cx);
             });
         });
         changing.detach();
@@ -139,11 +141,16 @@ impl FilesPanel {
                 }
                 this.update_rows(cx);
             }),
-            cx.observe_global::<Settings>(|this, cx| this.update_rows(cx)),
+            cx.observe_global::<Settings>(|this, cx| {
+                this.update_rows(cx);
+                // Nobody has looked while the panel was closed.
+                this.mark_changed_files(cx);
+            }),
         ];
         self.shown_root = tree.read(cx).root().map(String::from);
         self.session = Some(session);
         self.update_rows(cx);
+        self.mark_changed_files(cx);
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
@@ -245,6 +252,13 @@ impl FilesPanel {
             let tree = session.read(cx).tree.clone();
             tree.update(cx, |tree, cx| tree.refresh(cx));
         }
+        self.mark_changed_files(cx);
+    }
+
+    fn mark_changed_files(&self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |session, cx| session.mark_changed_files(cx));
+        }
     }
 
     fn rows(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -293,7 +307,8 @@ impl FilesPanel {
                     .children(item.is_directory.then(|| Icon::new(chevron).size_3().text_color(muted))),
             )
             .child(Icon::new(icon(&item, is_expanded)).size_4().flex_none().text_color(muted))
-            .child(div().min_w_0().truncate().child(item.name().to_string()))
+            .child(div().flex_1().min_w_0().truncate().child(item.name().to_string()))
+            .children(self.mark(&item, cx))
             .on_mouse_down(MouseButton::Right, {
                 let item = item.clone();
                 cx.listener(move |this, _, _, cx| {
@@ -314,6 +329,16 @@ impl FilesPanel {
                 cx.notify();
             }));
         slot(row.into_any_element())
+    }
+
+    /// Says that a file, or something in a folder, isn’t as in the last commit.
+    fn mark(&self, item: &FileItem, cx: &App) -> Option<AnyElement> {
+        let changed = self.session.as_ref()?.read(cx).changed_files();
+        if item.is_directory && changed.is_inside(&item.path) {
+            let color = theme::host_color(HostColor::Orange, cx);
+            return Some(div().flex_none().size_1p5().mr_0p5().rounded_full().bg(color).into_any_element());
+        }
+        Some(kind_letter(changed.kind(&item.path)?, cx).into_any_element())
     }
 
     fn upload(&mut self, paths: &ExternalPaths, directory: String, window: &mut Window, cx: &mut Context<Self>) {

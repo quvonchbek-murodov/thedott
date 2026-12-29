@@ -372,7 +372,7 @@ impl Render for HostCommandDialog {
         if self.targets.is_empty() {
             let add =
                 Button::new("add-host").label("Add a host…").on_click(cx.listener(|_, _, _, cx| cx.emit(AddHost)));
-            let detail = "Those in your SSH config are found by themselves.";
+            let detail = "The hosts in your SSH config appear here too.";
             let state = ui::empty_state(IconName::Server, "No hosts", detail, cx);
             let state = div().flex().flex_col().items_center().py_6().child(state).child(add);
             return ui::dialog(px(480.0), content.child(state), cx).into_any_element();

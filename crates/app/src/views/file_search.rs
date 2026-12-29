@@ -218,10 +218,10 @@ impl Render for FileSearch {
         };
         let list = palette::long_list(self.matches.len(), &self.scroll, Self::row, empty, cx);
         let hint = match self.matches.len() {
-            0 => "↩ Open".to_string(),
-            SHOWN => format!("↩ Open     First {SHOWN} matches"),
-            1 => "↩ Open     1 match".to_string(),
-            count => format!("↩ Open     {count} matches"),
+            0 => None,
+            SHOWN => Some(format!("↩ Open     First {SHOWN} matches")),
+            1 => Some("↩ Open     1 match".to_string()),
+            count => Some(format!("↩ Open     {count} matches")),
         };
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)
@@ -234,6 +234,6 @@ impl Render for FileSearch {
                 this.last_selected = None;
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, list, &hint, cx))
+            .child(palette::panel(&self.input, list, hint.as_deref(), cx))
     }
 }

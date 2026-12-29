@@ -162,6 +162,11 @@ impl Render for CommandSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, list, "↩ Put at the prompt     ⌘↩ Run", cx))
+            .child(palette::panel(
+                &self.input,
+                list,
+                (!self.matches.is_empty()).then_some("↩ Put at the prompt     ⌘↩ Run"),
+                cx,
+            ))
     }
 }

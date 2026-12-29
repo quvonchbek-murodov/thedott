@@ -229,8 +229,13 @@ impl Render for RequestSearch {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
             .child(
-                palette::panel(&self.input, palette::list(&self.scroll, rows), "↩ Open in the browser", cx)
-                    .child(self.footer(cx)),
+                palette::panel(
+                    &self.input,
+                    palette::list(&self.scroll, rows),
+                    (!self.matches.is_empty()).then_some("↩ Open in the browser"),
+                    cx,
+                )
+                .child(self.footer(cx)),
             )
     }
 }

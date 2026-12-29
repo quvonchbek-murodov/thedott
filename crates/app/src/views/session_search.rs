@@ -334,8 +334,9 @@ impl Render for SessionSearch {
             rows.push(palette::empty(text, cx));
         }
         let hint = match self.session(self.selected) {
-            Some(ListedSession::Background(_)) => "↩ Put the command to attach at the prompt, in its folder",
-            _ => "↩ Resume in its folder",
+            Some(ListedSession::Background(_)) => Some("↩ Put the command to attach at the prompt, in its folder"),
+            Some(_) => Some("↩ Resume in its folder"),
+            None => None,
         };
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)

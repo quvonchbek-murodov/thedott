@@ -145,6 +145,7 @@ impl Render for SnippetSearch {
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(new, true, cx)))
                 .into_any_element(),
         );
+        let hint = if self.selected == new { "↩ Add" } else { "↩ Use     ⌘↩ Edit" };
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(SnippetSearchEvent::Dismiss)))
@@ -152,6 +153,6 @@ impl Render for SnippetSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len()), cx);
             }))
-            .child(palette::panel(&self.input, palette::list(&self.scroll, rows), "↩ Use     ⌘↩ Edit", cx))
+            .child(palette::panel(&self.input, palette::list(&self.scroll, rows), Some(hint), cx))
     }
 }

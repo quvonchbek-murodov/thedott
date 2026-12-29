@@ -248,7 +248,10 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().min(SHOWN).saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, list, "↩ Copy the command", cx).child(footer))
+            .child(
+                palette::panel(&self.input, list, (!self.matches.is_empty()).then_some("↩ Copy the command"), cx)
+                    .child(footer),
+            )
     }
 }
 

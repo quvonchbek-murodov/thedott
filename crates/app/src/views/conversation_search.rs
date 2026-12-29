@@ -170,7 +170,7 @@ impl Render for ConversationSearch {
             .child(palette::panel(
                 &self.input,
                 palette::list(&self.scroll, rows),
-                "↩ Copy the whole message     ⌘↩ Put it in the agent’s input",
+                (!self.matches.is_empty()).then_some("↩ Copy the whole message     ⌘↩ Put it in the agent’s input"),
                 cx,
             ))
     }

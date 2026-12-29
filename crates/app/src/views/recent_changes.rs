@@ -186,7 +186,8 @@ impl Render for RecentChanges {
             }))
             .child(div().flex_1().min_w_0().px_2().truncate().children(self.unread()))
             .child(send);
-        let hint = "↩ Open the file, or put the command for the log at the prompt";
+        let hint =
+            (!self.matches.is_empty()).then_some("↩ Open the file, or put the command for the log at the prompt");
         palette::backdrop(cx)
             .key_context(palette::CONTEXT)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(RecentChangesEvent::Dismiss)))

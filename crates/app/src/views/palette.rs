@@ -23,8 +23,8 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// A text field over a list of what it finds.
-pub fn panel(input: &Entity<InputState>, list: impl IntoElement, hint: &str, cx: &App) -> Div {
+/// A text field over a list of what it finds. `hint` says what the keys do with the selected row, if there is one.
+pub fn panel(input: &Entity<InputState>, list: impl IntoElement, hint: Option<&str>, cx: &App) -> Div {
     let theme = cx.theme();
     ui::popup(cx)
         .w(px(600.0))
@@ -41,7 +41,7 @@ pub fn panel(input: &Entity<InputState>, list: impl IntoElement, hint: &str, cx:
                 .child(Input::new(input).appearance(false)),
         )
         .child(list)
-        .child(
+        .children(hint.map(|hint| {
             div()
                 .flex_none()
                 .px_4()
@@ -50,8 +50,8 @@ pub fn panel(input: &Entity<InputState>, list: impl IntoElement, hint: &str, cx:
                 .border_color(theme.border)
                 .text_size(theme::SMALL_TEXT)
                 .text_color(theme.muted_foreground)
-                .child(hint.to_string()),
-        )
+                .child(hint.to_string())
+        }))
 }
 
 pub fn list(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> impl IntoElement {

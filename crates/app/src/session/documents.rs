@@ -350,6 +350,12 @@ impl Session {
         }
     }
 
+    /// Writes a path where the user is typing in the terminal, such as in a message for an agent.
+    pub fn insert_path(&self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal.update(cx, |terminal, cx| terminal.insert_paths([path], cx));
+        self.focus_terminal(window, cx);
+    }
+
     pub fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.terminal.focus_handle(cx), cx);
     }

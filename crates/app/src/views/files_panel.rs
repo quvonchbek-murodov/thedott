@@ -24,7 +24,10 @@ use crate::stores::Stores;
 use crate::ui::{empty_state, icon_button};
 use crate::{app, prompt, theme};
 
-actions!(files, [PreviousFile, NextFile, CloseFolder, OpenFolder, OpenFile, RenameFile, DeleteFile, LeaveFiles]);
+actions!(
+    files,
+    [PreviousFile, NextFile, CloseFolder, OpenFolder, OpenFile, InsertPath, RenameFile, DeleteFile, LeaveFiles]
+);
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some("Files");
@@ -34,6 +37,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", CloseFolder, context),
         KeyBinding::new("right", OpenFolder, context),
         KeyBinding::new("enter", OpenFile, context),
+        KeyBinding::new("cmd-enter", InsertPath, context),
         KeyBinding::new("f2", RenameFile, context),
         KeyBinding::new("cmd-backspace", DeleteFile, context),
         KeyBinding::new("escape", LeaveFiles, context),
@@ -365,6 +369,12 @@ impl FilesPanel {
         }
     }
 
+    fn insert_path(&self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |session, cx| session.insert_path(path, window, cx));
+        }
+    }
+
     fn open(&mut self, item: &FileItem, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = Some(item.path.clone());
         if item.is_directory {
@@ -584,7 +594,8 @@ impl FilesPanel {
                 None => menu,
             }
         };
-        let (path, renamed, downloaded, shown) = (item.path.clone(), item.clone(), item.clone(), item.clone());
+        let (path, inserted) = (item.path.clone(), item.path.clone());
+        let (renamed, downloaded, shown) = (item.clone(), item.clone(), item.clone());
         let menu = menu
             .when(is_on_server, |menu| {
                 menu.item(Self::item("Download", panel, move |this, window, cx| {
@@ -594,6 +605,9 @@ impl FilesPanel {
                 }))
             })
             .separator()
+            .item(Self::item("Insert path in terminal", panel, move |this, window, cx| {
+                this.insert_path(inserted.clone(), window, cx);
+            }))
             .item(Self::item("Copy path", panel, move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
             }))
@@ -828,6 +842,11 @@ impl Render for FilesPanel {
                     .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
                         if let Some(item) = this.selected_item() {
                             this.open(&item, window, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &InsertPath, window, cx| {
+                        if let Some(item) = this.selected_item() {
+                            this.insert_path(item.path, window, cx);
                         }
                     }))
                     .on_action(cx.listener(|this, _: &RenameFile, window, cx| {

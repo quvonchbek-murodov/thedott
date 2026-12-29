@@ -208,7 +208,7 @@
 <h2>Files and editor</h2>
 <p><kbd>⌥⌘0</kbd> or the button at the right of the title bar shows the files of the current folder, on your Mac or on the server. The panel follows you when you change folders.</p>
 <ul><li>Click a file of up to 10 MB to edit it, and press <kbd>⌘S</kbd> to save. If somebody else changed it in the meantime, you are asked before anything is replaced.</li>
-<li><kbd>⌘L</kbd> moves the keyboard to the files. The arrow keys select, open and close, <kbd>↩</kbd> opens a file, <kbd>F2</kbd> renames, <kbd>⌘⌫</kbd> deletes after asking, and <kbd>Esc</kbd> goes back to the terminal.</li>
+<li><kbd>⌘L</kbd> moves the keyboard to the files. The arrow keys select, open and close, <kbd>↩</kbd> opens a file, <kbd>⌘↩</kbd> writes its path in the terminal, such as in a message for an agent, <kbd>F2</kbd> renames, <kbd>⌘⌫</kbd> deletes after asking, and <kbd>Esc</kbd> goes back to the terminal.</li>
 <li>Drag a file or folder onto another folder to move it. You are asked first, and nothing is replaced.</li>
 <li>Drag files into the panel to upload them. Right-click to download, rename, delete or change permissions.</li>
 <li>Files deleted on a server are gone. Files deleted on your Mac go to the Trash.</li>
@@ -354,7 +354,7 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
 <h3>0.9.7</h3>
 <ul><li>The files panel marks what has changed since the last commit: <b>M</b>, <b>A</b> for new files, and a dot on folders.</li>
-<li>The files can be used from the keyboard: <kbd>⌘L</kbd> goes to them, and the arrow keys, <kbd>↩</kbd>, <kbd>F2</kbd> and <kbd>⌘⌫</kbd> do the rest.</li>
+<li>The files can be used from the keyboard: <kbd>⌘L</kbd> goes to them, and the arrow keys, <kbd>↩</kbd>, <kbd>F2</kbd> and <kbd>⌘⌫</kbd> do the rest. <kbd>⌘↩</kbd> writes the path of a file in the terminal, for example to tell an agent about it.</li>
 <li>Search in files shows where in the line the match is, and remembers the search, so <kbd>⇧⌘F</kbd>, <kbd>↓</kbd> and <kbd>↩</kbd> go to the next match.</li>
 <li>When a file has changed while you were editing it, <b>Keep both</b> puts your changes into the newer version, if they are in different places.</li>
 <li>What you write for a new agent task or as a next message is still there after closing the dialog by accident.</li>

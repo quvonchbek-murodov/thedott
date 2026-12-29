@@ -100,10 +100,7 @@ impl Workspace {
                         let detail = "Its path would name another file here.";
                         return prompt::show_error("The file is on another computer", detail, window, cx);
                     }
-                    session.update(cx, |session, cx| {
-                        session.terminal.update(cx, |terminal, cx| terminal.insert_paths([dragged.path.clone()], cx));
-                        session.focus_terminal(window, cx);
-                    });
+                    session.update(cx, |session, cx| session.insert_path(dragged.path.clone(), window, cx));
                 }
             })
             .when(stands_out, |card| card.border_color(cx.theme().foreground.opacity(0.3)))

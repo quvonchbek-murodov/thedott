@@ -90,6 +90,17 @@ impl SshHost {
         format!("{user}{}{port}", self.address)
     }
 
+    /// `summary` and how the server is reached: behind another jump host, the same address is another server.
+    pub fn full_name(&self) -> String {
+        let mut name = self.summary();
+        for (word, value) in [("via", &self.jump_host), ("with", &self.other_options)] {
+            if !value.is_empty() {
+                name += &format!(" {word} {value}");
+            }
+        }
+        name
+    }
+
     /// Why this host can't be used, or `None` when it can.
     /// A leading "-" would be read by `ssh` as an option, so it is refused in every field passed to it.
     pub fn problem(&self) -> Option<String> {

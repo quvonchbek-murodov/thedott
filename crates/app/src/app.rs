@@ -225,7 +225,7 @@ fn edit(file: FileToEdit, cx: &mut App) {
 }
 
 /// All terminals, with their windows.
-fn sessions(cx: &App) -> Vec<(Entity<Session>, AnyWindowHandle)> {
+pub fn sessions(cx: &App) -> Vec<(Entity<Session>, AnyWindowHandle)> {
     let open = cx.global::<Windows>().open.iter();
     let open = open.filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?)));
     open.flat_map(|(window, workspace)| {

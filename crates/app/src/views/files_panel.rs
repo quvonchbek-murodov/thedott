@@ -21,7 +21,7 @@ use crate::session::{Row, Session, SessionStatus, Transfer};
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::ui::{empty_state, icon_button};
-use crate::{prompt, theme};
+use crate::{app, prompt, theme};
 
 /// The files of the terminal in front.
 pub struct FilesPanel {
@@ -63,9 +63,27 @@ impl Render for DraggedFile {
 struct Place {
     session: Entity<Session>,
     files: Arc<dyn FileService>,
+    server: Option<String>,
 }
 
 impl Place {
+    /// Tells the files that are open in any terminal where they are now.
+    fn moved(
+        &self,
+        path: String,
+        destination: String,
+    ) -> impl FnOnce(&mut Session, &mut Window, &mut Context<Session>) + use<> {
+        let server = self.server.clone();
+        // One of the terminals is the one being changed.
+        move |_, _, cx| {
+            cx.defer(move |cx| {
+                for (session, _) in app::sessions(cx) {
+                    session.update(cx, |session, cx| session.moved(server.as_deref(), &path, &destination, cx));
+                }
+            });
+        }
+    }
+
     /// Changes files in the background, then shows the result in the list.
     fn change(
         self,
@@ -75,7 +93,7 @@ impl Place {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Self { session, files } = self;
+        let Self { session, files, .. } = self;
         let changing = window.spawn(cx, async move |cx| {
             let result = cx.background_executor().spawn(async move { action(&*files) }).await;
             // Fails only if the window has closed.
@@ -480,7 +498,8 @@ impl FilesPanel {
     fn place(&self, cx: &App) -> Option<Place> {
         let session = self.session.clone()?;
         let files = session.read(cx).files().cloned()?;
-        Some(Place { session, files })
+        let server = session.read(cx).server().map(String::from);
+        Some(Place { session, files, server })
     }
 
     fn create(&mut self, directory: String, is_folder: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -512,10 +531,11 @@ impl FilesPanel {
             }
             let (path, destination) = (item.path.clone(), join(parent(&item.path), &name));
             let (from, to) = (path.clone(), destination.clone());
+            let moved = place.moved(path, destination);
             place.clone().change(
                 format!("“{}” couldn’t be renamed", item.name()),
                 move |files| files.rename(&from, &to),
-                move |session, _, cx| session.moved(&path, &destination, cx),
+                moved,
                 window,
                 cx,
             );
@@ -545,12 +565,13 @@ impl FilesPanel {
             }
             let destination = join(&folder, &name);
             let (from, to) = (path.clone(), destination.clone());
+            let moved = place.moved(path, destination);
             // Fails only if the window has closed.
             let _ = cx.update(|window, cx| {
                 place.change(
                     format!("“{name}” couldn’t be moved"),
                     move |files| files.rename(&from, &to),
-                    move |session, _, cx| session.moved(&path, &destination, cx),
+                    moved,
                     window,
                     cx,
                 );

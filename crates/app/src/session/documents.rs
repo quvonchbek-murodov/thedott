@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::models::FileInfo;
 use thedott_core::models::file_item::{file_name, join};
 use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::{FileError, FileService, LocalFileService};
@@ -425,6 +426,7 @@ impl Session {
                         }
                     }
                     let contents = Arc::new(std::mem::take(&mut unsaved.contents));
+                    let size = contents.len() as u64;
                     let written = background.spawn({
                         let (files, path, contents) = (files.clone(), path.clone(), contents.clone());
                         async move { files.write(&path, &contents) }
@@ -446,7 +448,8 @@ impl Session {
                         Ok(true) => {
                             let (files, path) = (files.clone(), path.clone());
                             let info = background.spawn(async move { files.info(&path) }).await;
-                            info.map(|info| (unsaved, info))
+                            // With another size, somebody has changed it since, and that is still to be noticed.
+                            info.map(|info| (unsaved, FileInfo { size, ..info }))
                         }
                         Err(error) => Err(error),
                     }
@@ -627,12 +630,15 @@ impl Session {
         })
     }
 
-    /// Points open documents at their new location after a rename.
-    pub fn moved(&mut self, path: &str, destination: &str, cx: &mut Context<Self>) {
+    /// Points open documents at their new location after a rename on `server`.
+    pub fn moved(&mut self, server: Option<&str>, path: &str, destination: &str, cx: &mut Context<Self>) {
+        if self.server() == server {
+            self.tree.update(cx, |tree, cx| tree.look_again(cx));
+        }
         let prefix = format!("{path}/");
         for document in &self.documents {
             document.update(cx, |document, cx| {
-                if document.server != self.server {
+                if document.server.as_deref() != server {
                     return;
                 }
                 if document.path == path {

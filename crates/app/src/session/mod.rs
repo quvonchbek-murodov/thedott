@@ -533,6 +533,11 @@ impl Session {
         self.files.as_ref()
     }
 
+    /// The server that `files` is on, or `None` for this Mac.
+    pub fn server(&self) -> Option<&str> {
+        self.server.as_deref()
+    }
+
     pub fn files_error(&self) -> Option<&'static str> {
         self.files_error
     }
@@ -799,7 +804,7 @@ impl Session {
             if connected.is_err() {
                 return;
             }
-            let summary = connection.host.summary();
+            let (summary, server) = (connection.host.summary(), connection.host.full_name());
             let tmux_server = connection.clone();
             let opened = background
                 .spawn(async move {
@@ -811,11 +816,16 @@ impl Session {
             // Fails only if the tab has been closed.
             let _ = this.update_in(cx, |this, window, cx| {
                 // After another failure of the connection, they are still to be opened the next time.
-                let saved = this.restoring.take_if(|_| !matches!(opened, Err(false)));
+                let mut saved = this.restoring.take_if(|_| !matches!(opened, Err(false)));
+                // Older versions didn’t say how the server was reached.
+                let documents = saved.iter_mut().flat_map(|saved| &mut saved.documents).chain(&mut this.unopened);
+                for document in documents.filter(|document| document.server.as_ref() == Some(&summary)) {
+                    document.server = Some(server.clone());
+                }
                 match opened {
                     Ok((files, home)) => {
                         this.files = Some(Arc::new(files));
-                        this.server = Some(summary);
+                        this.server = Some(server);
                         let directory = this.server_directory.clone().unwrap_or(home);
                         this.show_directory(directory, cx);
                         this.watch_server(cx);

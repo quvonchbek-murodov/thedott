@@ -75,8 +75,8 @@ impl FileTree {
 
     /// Shows what other programs have changed. A slow server isn’t asked again before it has answered.
     pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.changed_at = Some(Instant::now());
         if self.loading == 0 {
-            self.changed_at = Some(Instant::now());
             self.refresh(cx);
         }
     }

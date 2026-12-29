@@ -449,6 +449,9 @@ impl Workspace {
     }
 
     pub fn close(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        if session.read(cx).is_waiting_for_save() {
+            return;
+        }
         if !session.read(cx).needs_confirmation(cx) {
             return self.remove(&session, window, cx);
         }
@@ -548,6 +551,9 @@ impl Workspace {
     }
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_close_confirmed && self.sessions.iter().any(|session| session.read(cx).is_waiting_for_save()) {
+            return false;
+        }
         if !self.is_close_confirmed {
             self.forget_drafts(cx);
         }

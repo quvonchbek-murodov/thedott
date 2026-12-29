@@ -90,20 +90,22 @@ fn address(cells: &[Option<char>], index: usize) -> Option<(usize, usize)> {
     let first = (begin..=index).rev().find(starts_at)?;
     let end = cells[index..].iter().position(is_end).map_or(cells.len(), |offset| index + offset);
     // Several can follow each other, separated by commas.
-    let mut last = (index + 1..end).find(starts_at).unwrap_or(end);
-    // What follows the last word of a sentence isn’t part of it, and neither is a bracket that was opened before it.
-    while last > first {
-        let count = |bracket| cells[first..last].iter().filter(|cell| **cell == Some(bracket)).count();
-        let is_after = match cells[last - 1] {
-            Some(')') => count(')') > count('('),
-            Some(']') => count(']') > count('['),
-            Some('}') => count('}') > count('{'),
-            Some(c) => ".:!?,;([{".contains(c),
-            None => false,
-        };
-        if !is_after {
-            break;
+    let end = (index + 1..end).find(starts_at).unwrap_or(end);
+    // A bracket that was opened before it closes behind it.
+    let mut closing = Vec::new();
+    let closes = |cell: &Option<char>| {
+        match cell {
+            Some('(') => closing.push(')'),
+            Some('[') => closing.push(']'),
+            Some('{') => closing.push('}'),
+            Some(bracket @ (')' | ']' | '}')) => return closing.pop() != Some(*bracket),
+            _ => {}
         }
+        false
+    };
+    let mut last = cells[first..end].iter().position(closes).map_or(end, |length| first + length);
+    // What follows the last word of a sentence isn’t part of it.
+    while last > first && cells[last - 1].is_some_and(|c| ".:!?,;([{".contains(c)) {
         last -= 1;
     }
     (index < last).then_some((first, last))

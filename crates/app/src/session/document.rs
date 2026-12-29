@@ -60,6 +60,8 @@ pub struct Document {
     saved_revision: usize,
     /// The one that the user doesn’t want to save, while a terminal is being closed.
     discarded_revision: Option<usize>,
+    /// The user has asked to close it, and nothing can be seen until it is saved.
+    pub(super) is_closing: bool,
 }
 
 /// A text to read rather than change.
@@ -167,6 +169,7 @@ impl Document {
                 revision: 0,
                 saved_revision: 0,
                 discarded_revision: None,
+                is_closing: false,
             }
         }))
     }

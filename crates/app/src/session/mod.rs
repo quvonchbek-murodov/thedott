@@ -166,6 +166,8 @@ pub struct Session {
     lost_directory: Option<String>,
     /// The overview was open when the connection was lost, so it opens again after the next login.
     has_lost_monitor: bool,
+    /// The user has asked to close it, and nothing can be seen until a file is saved.
+    is_waiting_for_save: bool,
     /// How often the lost connection has been tried again.
     attempts: usize,
     retrying: Option<Task<()>>,
@@ -281,6 +283,7 @@ impl Session {
             last_transfer: 0,
             lost_directory: None,
             has_lost_monitor: false,
+            is_waiting_for_save: false,
             attempts: 0,
             retrying: None,
             login_problem: None,
@@ -624,15 +627,19 @@ impl Session {
     }
 
     pub fn has_unfinished_files(&self, cx: &App) -> bool {
-        self.has_undecided_files(cx) || self.is_transferring() || self.saving_document(cx).is_some()
+        self.has_undecided_files(cx) || self.is_transferring() || self.is_saving(cx)
     }
 
     pub fn has_undecided_files(&self, cx: &App) -> bool {
         self.documents.iter().any(|document| document.read(cx).is_undecided())
     }
 
-    fn saving_document(&self, cx: &App) -> Option<&Entity<Document>> {
-        self.documents.iter().find(|document| document.read(cx).is_saving())
+    fn is_saving(&self, cx: &App) -> bool {
+        self.documents.iter().any(|document| document.read(cx).is_saving())
+    }
+
+    pub fn is_waiting_for_save(&self) -> bool {
+        self.is_waiting_for_save
     }
 
     pub fn has_unopened_draft(&self) -> bool {

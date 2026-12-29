@@ -565,12 +565,16 @@ impl Session {
     }
 
     pub fn close(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut document.as_mut(cx).is_closing, true) {
+            return;
+        }
         let saving = document.read(cx).is_saving().then(|| document.read(cx).saving.clone());
         cx.spawn_in(window, async move |this, cx| {
             // It may be all that was to be saved.
             if let Some(saving) = saving {
                 select(saving.lock(), cx.background_executor().timer(SAVING_PATIENCE)).await;
             }
+            document.update(cx, |document, _| document.is_closing = false);
             let confirming = this.update_in(cx, |this, window, cx| this.confirm_loss(document.clone(), window, cx));
             if let Ok(confirming) = confirming
                 && confirming.await
@@ -673,16 +677,21 @@ impl Session {
 
     fn confirm_each(&mut self, asks_about_command: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
-            let mut is_waiting = true;
+            let mut given_up = Vec::new();
             loop {
                 // Closing in the middle of a save could leave half of the file. It may also be all that was to be saved.
                 let saving = this.update(cx, |this, cx| {
-                    let document = this.saving_document(cx).filter(|_| is_waiting)?.read(cx);
-                    Some((document.saving.clone(), document.name().to_string()))
+                    let mut documents = this.documents.iter().filter(|document| !given_up.contains(*document));
+                    let document = documents.find(|document| document.read(cx).is_saving())?;
+                    let (saving, name) = (document.read(cx).saving.clone(), document.read(cx).name().to_string());
+                    Some((document.clone(), saving, name))
                 });
-                if let Ok(Some((saving, name))) = saving {
+                if let Ok(Some((document, saving, name))) = saving {
                     let patience = cx.background_executor().timer(SAVING_PATIENCE);
-                    if let Either::Right(_) = select(saving.lock(), patience).await {
+                    let _ = this.update(cx, |this, _| this.is_waiting_for_save = true);
+                    let is_slow = matches!(select(saving.lock(), patience).await, Either::Right(_));
+                    let _ = this.update(cx, |this, _| this.is_waiting_for_save = false);
+                    if is_slow {
                         let answer = cx.prompt(
                             PromptLevel::Critical,
                             &format!("“{name}” is still being saved"),
@@ -692,7 +701,8 @@ impl Session {
                         if answer.await != Ok(0) {
                             return false;
                         }
-                        is_waiting = false;
+                        document.update(cx, |document, _| document.discard());
+                        given_up.push(document);
                     }
                     continue;
                 }

@@ -101,9 +101,10 @@ fn read(source: &'static Source, path: PathBuf, used: SystemTime) -> Option<Agen
 
     let mut directory = None;
     let mut request = None;
+    // One that a script started has nothing to go on with.
+    let is_script = |entry: &Value| text(entry, "entrypoint").is_some_and(|entrypoint| entrypoint.starts_with("sdk"));
     for entry in entries(&start) {
-        // One that a script started has nothing to go on with.
-        if text(&entry, "entrypoint").is_some_and(|entrypoint| entrypoint.starts_with("sdk")) {
+        if is_script(&entry) {
             return None;
         }
         directory = directory.or_else(|| text(&entry, "cwd"));
@@ -118,6 +119,9 @@ fn read(source: &'static Source, path: PathBuf, used: SystemTime) -> Option<Agen
     let mut later_directory = None;
     let (mut own_title, mut title, mut last_request, mut branch) = (None, None, None, None);
     for entry in entries(&end) {
+        if is_script(&entry) {
+            return None;
+        }
         own_title = text(&entry, "customTitle").or(own_title);
         title = text(&entry, "aiTitle").or(title);
         last_request = text(&entry, "lastPrompt").or(last_request);

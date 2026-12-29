@@ -100,7 +100,7 @@ impl TerminalView {
             self.block_with_pointer_on_actions = None;
         }
         if self.is_selecting {
-            let (Some((point, side)), Some(frame), Some(emulator)) =
+            let (Some((mut point, side)), Some(frame), Some(emulator)) =
                 (self.cell_at(event.position), &self.frame, &self.emulator)
             else {
                 return;
@@ -111,6 +111,8 @@ impl TerminalView {
             } else if event.position.y > frame.grid.bottom() {
                 term.scroll_display(Scroll::Delta(-1));
             }
+            // The row that has just appeared belongs to the selection too.
+            point.line = point.line + frame.display_offset - term.grid().display_offset();
             if let Some(selection) = &mut term.selection {
                 selection.update(point, side);
             }

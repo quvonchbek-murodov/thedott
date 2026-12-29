@@ -56,6 +56,8 @@ pub struct FilesPanel {
     scroll: UniformListScrollHandle,
     shown_root: Option<String>,
     focus: FocusHandle,
+    /// The selected file is to be scrolled to once its folder has been read.
+    is_revealing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,6 +146,7 @@ impl FilesPanel {
             scroll: UniformListScrollHandle::new(),
             shown_root: None,
             focus: cx.focus_handle(),
+            is_revealing: false,
             _subscriptions: Vec::new(),
         }
     }
@@ -178,6 +181,12 @@ impl FilesPanel {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let tree = self.session.as_ref().map(|session| session.read(cx).tree.read(cx));
         self.rows = tree.map(|tree| tree.rows(Settings::get(cx).shows_hidden_files)).unwrap_or_default();
+        if self.is_revealing
+            && let Some(index) = self.selected_index()
+        {
+            self.is_revealing = false;
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
+        }
         cx.notify();
     }
 
@@ -290,10 +299,22 @@ impl FilesPanel {
         &self.focus
     }
 
+    /// Goes to the files from the keyboard, and there to the one that is open in front.
+    pub fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path =
+            self.session.clone().and_then(|session| session.update(cx, |session, cx| session.reveal_document(cx)));
+        if path.is_some() {
+            self.selected = path;
+            self.is_revealing = true;
+            self.update_rows(cx);
+        }
+        self.take_keyboard(window, cx);
+    }
+
     /// Shows the files, and lets the keyboard move among them.
     pub fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         Settings::update(cx, |settings| settings.shows_files = true);
-        if self.selected_index().is_none() {
+        if self.selected_index().is_none() && !self.is_revealing {
             self.select(0, cx);
         }
         window.focus(&self.focus, cx);
@@ -315,6 +336,7 @@ impl FilesPanel {
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(Row::Item { item, .. }) = self.rows.get(index) {
             self.selected = Some(item.path.clone());
+            self.is_revealing = false;
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         }

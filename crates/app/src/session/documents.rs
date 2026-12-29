@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
@@ -348,6 +349,21 @@ impl Session {
         } else {
             self.focus_terminal(window, cx);
         }
+    }
+
+    /// Opens the folders above the file in front, and returns its path, if it is in the folder that is shown.
+    pub fn reveal_document(&self, cx: &mut Context<Self>) -> Option<String> {
+        let document = self.active_document.as_ref()?.read(cx);
+        let path = document.path.clone();
+        let is_shown = document.server == self.server
+            && self.tree.read(cx).root().is_some_and(|root| Path::new(&path).starts_with(root));
+        is_shown.then(|| {
+            self.tree.update(cx, |tree, cx| {
+                tree.open_above(&path);
+                tree.refresh(cx);
+            });
+            path
+        })
     }
 
     /// Writes a path where the user is typing in the terminal, such as in a message for an agent.

@@ -786,7 +786,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 if this.dialog.is_none() {
-                    this.files_panel.update(cx, |panel, cx| panel.take_keyboard(window, cx));
+                    this.files_panel.update(cx, |panel, cx| panel.show_files(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &PreviousCommand, _, cx| {

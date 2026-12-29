@@ -271,7 +271,7 @@ fn terminals(workspace: &Workspace, cx: &mut Context<Workspace>) -> Vec<AnyEleme
             .on_drop(cx.listener(move |this, dragged: &DraggedTerminal, _, cx| {
                 this.move_terminal(&dragged.0, index, cx);
             }))
-            .context_menu(terminal_menu(session, index, is_active || is_beside, cx));
+            .context_menu(terminal_menu(session, is_active || is_beside, cx));
         rows.push(row.into_any_element());
     }
     if !has_local {
@@ -298,13 +298,13 @@ fn status_color(status: &ProgramStatus, cx: &App) -> Hsla {
 
 fn terminal_menu(
     session: &Entity<Session>,
-    index: usize,
     is_visible: bool,
     cx: &mut Context<Workspace>,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
     let (this, session) = (cx.weak_entity(), session.clone());
     move |menu, _, cx| {
-        let (renamed, beside, reset, closed) = (session.clone(), session.clone(), session.clone(), session.clone());
+        let (renamed, copied, beside) = (session.clone(), session.clone(), session.clone());
+        let (reset, closed) = (session.clone(), session.clone());
         menu.item(choice("Rename…", &this, move |this, window, cx| {
             this.rename_terminal(renamed.clone(), window, cx);
         }))
@@ -313,7 +313,7 @@ fn terminal_menu(
                 reset.update(cx, |session, cx| session.rename(None, cx));
             }))
         })
-        .item(choice("Duplicate", &this, move |this, window, cx| this.duplicate(index, window, cx)))
+        .item(choice("Duplicate", &this, move |this, window, cx| this.duplicate(&copied, window, cx)))
         .when(!is_visible, |menu| {
             menu.item(choice("Show beside", &this, move |this, window, cx| {
                 this.put_beside(&beside, window, cx);

@@ -326,13 +326,18 @@ impl Session {
         self.docker = None;
     }
 
-    /// Closes what is shown above the terminal in place of a file. Returns whether there was anything.
-    pub fn close_pane(&mut self, cx: &mut Context<Self>) -> bool {
-        let is_open = self.review.is_some()
+    /// Whether something is shown above the terminal in place of a file.
+    pub fn has_pane(&self) -> bool {
+        self.review.is_some()
             || self.monitor.is_some()
             || self.log.is_some()
             || self.cluster.is_some()
-            || self.docker.is_some();
+            || self.docker.is_some()
+    }
+
+    /// Closes what is shown above the terminal in place of a file. Returns whether there was anything.
+    pub fn close_pane(&mut self, cx: &mut Context<Self>) -> bool {
+        let is_open = self.has_pane();
         self.close_panes(cx);
         cx.notify();
         is_open

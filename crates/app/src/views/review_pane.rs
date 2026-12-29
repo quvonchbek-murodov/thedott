@@ -156,6 +156,8 @@ impl ReviewPane {
         let ends = div()
             .flex_none()
             .flex()
+            .h_8()
+            .items_center()
             .gap_2()
             .child(
                 icon_button("refresh-changes", IconName::RefreshCw, "Refresh")
@@ -754,10 +756,7 @@ impl Rows {
                 icon_button(("open-changed", index), IconName::FileText, "Open in editor").on_click(
                     move |_, window, cx| {
                         cx.stop_propagation();
-                        session.update(cx, |session, cx| {
-                            session.open(full_path.clone(), first_line, window, cx);
-                            session.toggle_review(window, cx);
-                        });
+                        session.update(cx, |session, cx| session.open(full_path.clone(), first_line, window, cx));
                     },
                 )
             }))

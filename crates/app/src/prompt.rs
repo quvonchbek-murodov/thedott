@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
@@ -22,6 +24,16 @@ pub fn init(cx: &mut App) {
 
 /// Tells the user that something failed.
 pub fn show_error(title: &str, detail: &str, window: &mut Window, cx: &mut App) {
+    // There is room for one. A question that this took the place of would count as canceled.
+    if window.has_active_prompt() {
+        let (title, detail) = (title.to_string(), detail.to_string());
+        let waiting = window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            // Fails only if the window has closed.
+            let _ = cx.update(|window, cx| show_error(&title, &detail, window, cx));
+        });
+        return waiting.detach();
+    }
     // There is one answer, so nothing waits for it.
     drop(window.prompt(PromptLevel::Warning, title, Some(detail), &["OK"], cx));
 }

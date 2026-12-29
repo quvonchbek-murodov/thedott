@@ -578,15 +578,21 @@ impl Workspace {
             return session.update(cx, |session, cx| session.focus_terminal(window, cx));
         }
         let document = session.read(cx).active_document().cloned();
-        // A picture never has the keyboard.
+        // A picture never has the keyboard, and can be behind a pane.
+        let has_pane = session.read(cx).has_pane();
         let document = document.filter(|document| {
             let document = document.read(cx);
-            document.picture.is_some() || document.editor.focus_handle(cx).contains_focused(window, cx)
+            document.picture.is_some() && !has_pane || document.editor.focus_handle(cx).contains_focused(window, cx)
         });
         match document {
             Some(document) => session.update(cx, |session, cx| session.close(document, window, cx)),
             None => self.close(session, window, cx),
         }
+    }
+
+    /// The terminal in front, unless a dialog is open. That keeps the keyboard, and hides what happens behind it.
+    fn uncovered_session(&self) -> Option<Entity<Session>> {
+        self.session().filter(|_| self.dialog.is_none()).cloned()
     }
 
     /// Shows or hides what tells about the computer of the terminal.
@@ -596,7 +602,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.session().cloned() {
+        match self.uncovered_session() {
             Some(session) if session.read(cx).is_reachable() => session.update(cx, toggle),
             Some(_) => prompt::show_disconnected(window, cx),
             None => {}
@@ -728,7 +734,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::send_selection))
             .on_action(cx.listener(Self::show_queue))
             .on_action(cx.listener(Self::compare_attempts))
-            .on_action(cx.listener(|this, _: &ReviewChanges, window, cx| match this.session().cloned() {
+            .on_action(cx.listener(|this, _: &ReviewChanges, window, cx| match this.uncovered_session() {
                 Some(session) if session.read(cx).is_reachable() => {
                     session.update(cx, |session, cx| session.toggle_review(window, cx));
                 }
@@ -757,12 +763,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoToWaiting, window, cx| this.show_next_waiting(window, cx)))
             .on_action(cx.listener(|this, action: &GoToTerminal, window, cx| this.show(action.0, window, cx)))
             .on_action(cx.listener(|this, _: &ShowEditor, window, cx| {
-                if let Some(session) = this.session().cloned() {
+                if let Some(session) = this.uncovered_session() {
                     session.update(cx, |session, cx| session.focus_editor(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowTerminal, window, cx| {
-                if let Some(session) = this.session().cloned() {
+                if let Some(session) = this.uncovered_session() {
                     session.update(cx, |session, cx| session.focus_terminal(window, cx));
                 }
             }))
@@ -773,7 +779,7 @@ impl Render for Workspace {
                 this.with_terminal(cx, |terminal, cx| terminal.scroll_to_command(Direction::Right, cx));
             }))
             .on_action(cx.listener(|this, _: &FilterOutput, window, cx| {
-                if let Some(session) = this.session().cloned() {
+                if let Some(session) = this.uncovered_session() {
                     session.update(cx, |session, cx| session.toggle_log(window, cx));
                 }
             }))

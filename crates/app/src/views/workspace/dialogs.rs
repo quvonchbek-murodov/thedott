@@ -1,5 +1,6 @@
 use std::any::TypeId;
 use std::io;
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -134,7 +135,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dialog = cx.new(|cx| NameDialog::new(question, Box::new(commit), window, cx));
+        let dialog = cx.new(|cx| NameDialog::new(question, Rc::new(commit), window, cx));
         self.show_closing_dialog(dialog, window, cx);
     }
 
@@ -148,6 +149,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A slow server may answer only after the user has opened something else.
+        if self.dialog.is_some() {
+            return;
+        }
         let commit = Box::new(commit);
         let dialog = cx.new(|cx| PermissionsDialog::new(title, is_directory, permissions, commit, window, cx));
         self.show_closing_dialog(dialog, window, cx);
@@ -282,10 +287,10 @@ impl Workspace {
         if !self.may_open::<CommandSearch>(window, cx) {
             return;
         }
-        let Some(session) = self.session() else { return };
+        let Some(session) = self.session().cloned() else { return };
         let (place, _) = session.read(cx).terminal.read(cx).place.clone();
         let search = cx.new(|cx| CommandSearch::new(self.stores.history.clone(), place, window, cx));
-        cx.subscribe_in(&search, window, |this, _, event: &CommandSearchEvent, window, cx| {
+        cx.subscribe_in(&search, window, move |this, _, event: &CommandSearchEvent, window, cx| {
             this.dismiss(window, cx);
             if let CommandSearchEvent::Save(command) = event {
                 let draft = Snippet { text: command.clone(), ..Snippet::default() };
@@ -294,8 +299,10 @@ impl Workspace {
             if matches!(event, CommandSearchEvent::Dismiss) {
                 return;
             }
-            let Some(terminal) = this.session().map(|session| session.read(cx).terminal.clone()) else { return };
-            window.focus(&terminal.focus_handle(cx), cx);
+            // It may have ended, with another one in front now.
+            let Some(index) = this.sessions.iter().position(|open| *open == session) else { return };
+            this.show(index, window, cx);
+            let terminal = session.read(cx).terminal.clone();
             match event {
                 CommandSearchEvent::Dismiss | CommandSearchEvent::Save(_) => {}
                 // Text sent while something else is running would go to that program.
@@ -303,8 +310,7 @@ impl Workspace {
                 CommandSearchEvent::Insert(command) => terminal.update(cx, |terminal, cx| terminal.insert(command, cx)),
                 // It waits at the prompt, where Return asks first.
                 CommandSearchEvent::Run(command)
-                    if risky_commands::risk(command).is_some()
-                        && this.session().is_some_and(|session| session.read(cx).may_ask_before(command, cx)) =>
+                    if risky_commands::risk(command).is_some() && session.read(cx).may_ask_before(command, cx) =>
                 {
                     terminal.update(cx, |terminal, cx| terminal.insert(command, cx));
                 }

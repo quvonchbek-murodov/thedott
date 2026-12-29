@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable};
@@ -6,7 +8,7 @@ use gpui_kit::*;
 
 use crate::ui;
 
-type Commit = Box<dyn Fn(String, &mut Window, &mut App)>;
+type Commit = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// What name is asked for.
 pub struct NameQuestion {
@@ -60,7 +62,9 @@ impl NameDialog {
             return cx.notify();
         }
         cx.emit(DismissEvent);
-        (self.commit)(name, window, cx);
+        // Once this is gone and the keyboard is back, so that a message about a failure can take it.
+        let commit = self.commit.clone();
+        window.defer(cx, move |window, cx| commit(name, window, cx));
     }
 }
 

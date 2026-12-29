@@ -198,7 +198,11 @@ impl Render for SettingsView {
             }))
             .child(Self::setting(
                 "Show from any app",
-                "Keys that bring thedott.dev to the front, and hide it again. They stop working in other apps.",
+                if Settings::get(cx).global_shortcut.is_taken() {
+                    "Another app has taken these keys. Choose different ones."
+                } else {
+                    "Keys that bring thedott.dev to the front, and hide it again. They stop working in other apps."
+                },
                 Self::global_shortcut(cx),
                 cx,
             ))

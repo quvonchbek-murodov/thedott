@@ -200,11 +200,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(active) = self.session().cloned().filter(|active| active != session) else { return };
+        // It may have ended while it was dragged.
+        let Some(index) = self.sessions.iter().position(|open| open == session) else { return };
         self.pairs.retain(|pair| !pair.contains(session) && !pair.contains(&active));
         self.pairs.push([active, session.clone()]);
-        if let Some(index) = self.sessions.iter().position(|open| open == session) {
-            self.show(index, window, cx);
-        }
+        self.show(index, window, cx);
     }
 
     /// Moves a terminal in the list to where another one is.
@@ -218,8 +218,14 @@ impl Workspace {
     }
 
     /// Opens another terminal in the same place.
-    pub(in crate::views) fn duplicate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.get(index).map(|session| session.read(cx)) else { return };
+    pub(in crate::views) fn duplicate(
+        &mut self,
+        session: &Entity<Session>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.sessions.iter().position(|open| open == session) else { return };
+        let session = session.read(cx);
         let place = session.bookmark(session.directory().unwrap_or_default().into());
         self.open_at(place, index + 1, window, cx);
         self.show(index + 1, window, cx);

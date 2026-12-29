@@ -46,7 +46,6 @@ impl GlobalShortcut {
 
     /// Uses these keys instead of the ones before. Returns whether macOS allows it. Call it from the main thread.
     pub fn apply(self) -> bool {
-        static CURRENT: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
         let previous = CURRENT.swap(null_mut(), Ordering::Relaxed);
         if !previous.is_null() {
             // SAFETY: it was registered below, and is forgotten now.
@@ -64,8 +63,15 @@ impl GlobalShortcut {
         CURRENT.store(registered, Ordering::Relaxed);
         status == 0
     }
+
+    /// Whether another app has taken the keys that were chosen.
+    pub fn is_taken(self) -> bool {
+        self != Self::Off && CURRENT.load(Ordering::Relaxed).is_null()
+    }
 }
 
+/// What macOS has registered.
+static CURRENT: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static PRESSES: OnceLock<UnboundedSender<()>> = OnceLock::new();
 
 /// Tells every time the keys are pressed. Call it once, from the main thread.

@@ -49,8 +49,6 @@ impl Session {
     /// Opens a file that a program in this terminal waits for.
     pub fn edit(&mut self, file: FileToEdit, window: &mut Window, cx: &mut Context<Self>) {
         file.accept();
-        // It would open behind them.
-        self.close_panes(cx);
         cx.emit(SessionEvent::Attention);
         self.requests.push_back(OpenRequest {
             path: file.path.clone(),
@@ -226,7 +224,11 @@ impl Session {
                         // On a slow server, the user may have gone on typing somewhere else.
                         let focused = window.focused(cx);
                         let focused = focused.filter(|now| !request.takes_keyboard || Some(now) != focus.as_ref());
-                        this.activate(document, request.line, window, cx);
+                        if request.is_restored {
+                            this.bring_forward(document, request.line, window, cx);
+                        } else {
+                            this.activate(document, request.line, window, cx);
+                        }
                         if let Some(focused) = focused {
                             window.focus(&focused, cx);
                         }
@@ -254,6 +256,18 @@ impl Session {
     }
 
     pub fn activate(
+        &mut self,
+        document: Entity<Document>,
+        line: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // It would open behind them.
+        self.close_panes(cx);
+        self.bring_forward(document, line, window, cx);
+    }
+
+    fn bring_forward(
         &mut self,
         document: Entity<Document>,
         line: Option<usize>,
@@ -597,7 +611,9 @@ impl Session {
                 let answer = cx.prompt(
                     PromptLevel::Critical,
                     &format!("“{name}” has changes from last time that aren’t saved"),
-                    Some("They can be saved once the file is open again. Closing this terminal deletes them."),
+                    Some(
+                        "They can be saved once the file is open again. If you close this terminal, you may lose them.",
+                    ),
                     &[PromptButton::new("Close anyway"), PromptButton::cancel("Cancel")],
                 );
                 if answer.await != Ok(0) {

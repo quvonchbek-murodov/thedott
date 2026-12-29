@@ -577,6 +577,10 @@ impl OutputReader {
                         // The program may have ended in the middle of a picture.
                         self.picture_reader.forget_unfinished();
                         self.processor.advance(&mut *term, AFTER_PROGRAM);
+                        // Bash writes its prompt behind a last line without an end, where nothing would find it.
+                        if term.grid().cursor.point.column > 0 {
+                            self.processor.advance(&mut *term, b"\r\n");
+                        }
                         self.answer_appearance(AppearanceRequest::Follow(false));
                     }
                     self.send(EmulatorEvent::Shell { event, is_server, prompt: self.prompt });

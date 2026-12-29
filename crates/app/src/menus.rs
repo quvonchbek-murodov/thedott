@@ -57,6 +57,8 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Default Text Size", DefaultTextSize),
         ]),
         Menu::new("Terminal").items([
+            MenuItem::action("Previous Terminal", PreviousTerminal),
+            MenuItem::action("Next Terminal", NextTerminal),
             MenuItem::action("Go to Terminal on This Mac", GoToLocalShell),
             MenuItem::submenu(Menu::new("Go to Terminal").items(terminals)),
             MenuItem::separator(),

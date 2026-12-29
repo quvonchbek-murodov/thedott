@@ -22,6 +22,8 @@ fn terminals() -> Vec<Shortcut> {
         ("New window", Box::new(NewWindow)),
         ("Split terminal", Box::new(SplitTerminal)),
         ("Separate terminals", Box::new(SeparateTerminals)),
+        ("Previous terminal", Box::new(PreviousTerminal)),
+        ("Next terminal", Box::new(NextTerminal)),
         ("Go to the first terminal", Box::new(GoToTerminal(0))),
         ("Go to terminal on this Mac", Box::new(GoToLocalShell)),
         ("Overview", Box::new(ToggleOverview)),

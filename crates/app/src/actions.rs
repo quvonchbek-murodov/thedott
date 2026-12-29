@@ -33,6 +33,8 @@ actions!(
         SmallerText,
         DefaultTextSize, //
         GoToLocalShell,
+        PreviousTerminal,
+        NextTerminal,
         NewAgentTask,
         CompareAttempts,
         ResumeSession,
@@ -119,6 +121,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-enter", QueueMessage, None),
         KeyBinding::new("cmd-shift-a", GoToWaiting, None),
         KeyBinding::new("cmd-shift-l", GoToLocalShell, None),
+        // Menus show the last keys of each. A bracket that is typed with Shift arrives as a brace.
+        KeyBinding::new("ctrl-shift-tab", PreviousTerminal, None),
+        KeyBinding::new("cmd-{", PreviousTerminal, None),
+        KeyBinding::new("cmd-shift-[", PreviousTerminal, None),
+        KeyBinding::new("ctrl-tab", NextTerminal, None),
+        KeyBinding::new("cmd-}", NextTerminal, None),
+        KeyBinding::new("cmd-shift-]", NextTerminal, None),
         KeyBinding::new("cmd-shift-up", PreviousCommand, Some("Terminal")),
         KeyBinding::new("cmd-shift-down", NextCommand, Some("Terminal")),
         KeyBinding::new("cmd-down", GoToLatestOutput, Some("Terminal")),

@@ -58,6 +58,8 @@ pub struct Settings {
     pub protected_contexts: BTreeMap<String, BTreeSet<String>>,
     /// The same for profiles of AWS.
     pub protected_profiles: BTreeMap<String, BTreeSet<String>>,
+    /// The names of the commands chosen last in quick open, the latest first.
+    pub recent_commands: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ impl Default for Settings {
             check_commands: BTreeMap::new(),
             protected_contexts: BTreeMap::new(),
             protected_profiles: BTreeMap::new(),
+            recent_commands: Vec::new(),
         }
     }
 }

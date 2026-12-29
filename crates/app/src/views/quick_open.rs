@@ -15,9 +15,11 @@ use thedott_core::services::{FileService, app_paths, project_commands, quick_mat
 use super::palette::{self, SelectNext, SelectPrevious};
 use crate::actions::*;
 use crate::session::Session;
+use crate::settings::Settings;
 use crate::{theme, ui};
 
 const SHOWN: usize = 50;
+const RECENT_COMMANDS: usize = 5;
 
 pub enum Choice {
     Terminal(Entity<Session>),
@@ -55,7 +57,7 @@ impl Candidate {
 /// Jumps to an open terminal, a known host or a file by typing part of its name.
 pub struct QuickOpen {
     input: Entity<InputState>,
-    /// Terminals, then bookmarks, hosts, recent folders, commands and files.
+    /// Terminals, then bookmarks, hosts, commands used lately, recent folders, other commands and files.
     candidates: Vec<Candidate>,
     matches: Vec<usize>,
     selected: usize,
@@ -212,14 +214,20 @@ impl QuickOpen {
         };
         let bookmarks = bookmarks.into_iter().map(|bookmark| folder_candidate(bookmark, IconName::Bookmark));
         let recent = recent.into_iter().map(|folder| folder_candidate(folder, IconName::FolderClock));
-        let commands = commands().into_iter().map(|(name, action)| {
+        let last_used = &Settings::get(cx).recent_commands;
+        let age = |name: &str| last_used.iter().position(|used| used == name).unwrap_or(RECENT_COMMANDS);
+        let mut commands = commands();
+        commands.sort_by_key(|(name, _)| age(name));
+        let other = commands.split_off(commands.iter().filter(|(name, _)| age(name) < RECENT_COMMANDS).count());
+        let command_candidate = |(name, action): (&'static str, Box<dyn Action>)| {
             let detail = ui::shortcut(&*action, window).unwrap_or_default();
             let words = format!("{name} {}", other_words(name));
             Candidate::new(Choice::Command(action), IconName::Command, name.into(), detail, &words)
-        });
+        };
+        let (used, other) = (commands.into_iter().map(command_candidate), other.into_iter().map(command_candidate));
         let mut this = Self {
             input,
-            candidates: terminals.chain(bookmarks).chain(hosts).chain(recent).chain(commands).collect(),
+            candidates: terminals.chain(bookmarks).chain(hosts).chain(used).chain(recent).chain(other).collect(),
             matches: Vec::new(),
             selected: 0,
             is_searching: false,
@@ -333,6 +341,15 @@ impl QuickOpen {
 
     fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.matches.get(index) {
+            let candidate = &self.candidates[*index];
+            if let Choice::Command(_) = &candidate.choice {
+                let name = candidate.name.clone();
+                Settings::update(cx, |settings| {
+                    settings.recent_commands.retain(|used| *used != name);
+                    settings.recent_commands.insert(0, name);
+                    settings.recent_commands.truncate(RECENT_COMMANDS);
+                });
+            }
             let choice = match &self.candidates[*index].choice {
                 Choice::Terminal(session) => Choice::Terminal(session.clone()),
                 Choice::Host(host) => Choice::Host(host.clone()),

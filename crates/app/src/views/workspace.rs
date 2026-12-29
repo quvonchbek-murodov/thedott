@@ -389,6 +389,11 @@ impl Workspace {
         }
     }
 
+    /// Shows the terminal that comes `count` places later in the sidebar, where the first one follows the last.
+    fn step(&mut self, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.show((self.active + count) % self.sessions.len().max(1), window, cx);
+    }
+
     /// Makes a terminal the active one, and leaves the keyboard where it is.
     fn bring_forward(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.sessions.get(index).cloned() else { return };
@@ -681,6 +686,10 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &GoToLocalShell, window, cx| this.show_local_shell(window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTerminal, window, cx| {
+                this.step(this.sessions.len().saturating_sub(1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextTerminal, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(Self::new_agent_task))
             .on_action(cx.listener(Self::show_session_search))
             .on_action(cx.listener(Self::show_recap))

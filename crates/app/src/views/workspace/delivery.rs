@@ -99,5 +99,6 @@ impl Workspace {
         }
         let session = self.open_at(place.clone(), index + 1, window, cx);
         session.update(cx, |session, _| session.propose_at_start(command));
+        self.show(index + 1, window, cx);
     }
 }

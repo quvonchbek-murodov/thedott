@@ -313,16 +313,22 @@ impl Session {
                 // A file that is gone or can't be read any more stays as it was.
                 let info = files.info(&path);
                 let is_deleted = info.as_ref().is_err_and(FileError::is_missing);
+                let permissions = info.as_ref().ok().map(|info| info.permissions);
                 let newer = info.ok().filter(|info| !is_dirty && *info != known && !info.is_directory);
-                (is_deleted, newer.and_then(|info| Some((files.read(&path).ok()?, info))))
+                (is_deleted, permissions, newer.and_then(|info| Some((files.read(&path).ok()?, info))))
             });
-            let (is_deleted, newer) = changed.await;
+            let (is_deleted, permissions, newer) = changed.await;
             // Fails only if the window has closed.
             let _ = document.update_in(cx, |document, window, cx| {
                 // It may have been saved here in the meantime.
-                if document.is_deleted != is_deleted && document.info == known {
-                    document.is_deleted = is_deleted;
-                    cx.notify();
+                if document.info == known {
+                    document.info.permissions = permissions.unwrap_or(document.info.permissions);
+                    // A picture can’t be saved again.
+                    let is_deleted = is_deleted && document.picture.is_none();
+                    if document.is_deleted != is_deleted {
+                        document.is_deleted = is_deleted;
+                        cx.notify();
+                    }
                 }
                 let Some((contents, info)) = newer else { return };
                 // It may have been changed or saved here in the meantime.
@@ -496,6 +502,11 @@ impl Session {
                             // Its folder may have gone with it.
                             if is_gone {
                                 files.create_directories_above(&path)?;
+                                // A file with secrets must not come back readable for everybody.
+                                let permissions = opened_info.permissions & 0o777;
+                                if permissions != 0 {
+                                    return files.receive(&path, &mut contents.as_slice(), permissions);
+                                }
                             }
                             files.write(&path, &contents)
                         }

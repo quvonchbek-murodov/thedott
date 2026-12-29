@@ -91,10 +91,15 @@ impl SshConnection {
 
     /// Makes a port of the server answer on this Mac, under the same number if that is free. Blocks briefly.
     pub fn forward(&self, port: u16) -> Result<PortForward, FileError> {
-        let known = self.forwards().into_iter().find(|known| known.port == port && known.address == "localhost");
-        // If another program had the port already, `ssh` has only warned about that at the login.
-        if let Some(known) = known.filter(|known| self.holds(known.local_port)) {
-            return Ok(known);
+        for known in self.forwards().into_iter().filter(|known| known.port == port && known.address == "localhost") {
+            // If another program had the port already, `ssh` has only warned about that at the login.
+            if self.holds(known.local_port) {
+                return Ok(known);
+            }
+            // One has taken it since, so this way no longer leads to the server.
+            if !self.host.forwards.contains(&known) {
+                self.stop_forward(&known);
+            }
         }
         // A browser may try either address first.
         let addresses = [IpAddr::from(Ipv4Addr::LOCALHOST), Ipv6Addr::LOCALHOST.into()];

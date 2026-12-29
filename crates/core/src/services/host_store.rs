@@ -205,14 +205,20 @@ impl HostStore {
     fn write(&mut self, updated: Vec<SshHost>) -> io::Result<()> {
         // An unreadable file may still hold the user's hosts, so keep a copy before replacing it.
         if self.load_error.is_some() {
-            match fs::rename(&self.file, self.file.with_extension("json.unreadable")) {
+            let mut copies = (1..).map(|number| match number {
+                1 => self.file.with_extension("json.unreadable"),
+                _ => self.file.with_extension(format!("json.unreadable-{number}")),
+            });
+            // An earlier copy may hold other hosts.
+            let copy = copies.find(|copy| !copy.exists()).unwrap_or_default();
+            match fs::copy(&self.file, copy) {
                 // The user may have moved it away already.
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
-            self.load_error = None;
         }
         app_paths::replace_file(&self.file, &serde_json::to_vec_pretty(&updated)?)?;
+        self.load_error = None;
         self.hosts = updated;
         self.add_missing_folders();
         Ok(())

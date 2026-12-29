@@ -193,6 +193,7 @@ impl FileService for LocalFileService {
             nanoseconds: modified.subsec_nanos(),
             is_directory: info.is_dir(),
             is_special: !info.is_dir() && !info.is_file(),
+            permissions: info.mode() & PERMISSION_BITS,
         })
     }
 
@@ -406,6 +407,7 @@ impl FileService for RemoteFileService {
             nanoseconds: 0,
             is_directory: attributes.is_directory(),
             is_special: attributes.is_special(),
+            permissions: attributes.permissions & PERMISSION_BITS,
         })
     }
 

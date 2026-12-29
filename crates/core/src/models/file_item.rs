@@ -18,7 +18,7 @@ impl FileItem {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileInfo {
     pub size: u64,
@@ -29,6 +29,16 @@ pub struct FileInfo {
     pub is_directory: bool,
     /// A pipe, a socket or a device, which has no end that reading would come to.
     pub is_special: bool,
+    /// Who may use it, or 0 if the server doesn’t say.
+    pub permissions: u32,
+}
+
+/// Whether the contents seem to be the same. Permissions say nothing about that.
+impl PartialEq for FileInfo {
+    fn eq(&self, other: &Self) -> bool {
+        let known = |info: &Self| (info.size, info.modified, info.nanoseconds, info.is_directory, info.is_special);
+        known(self) == known(other)
+    }
 }
 
 pub fn file_name(path: &str) -> &str {

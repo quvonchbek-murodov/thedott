@@ -91,8 +91,7 @@ impl RecentChanges {
         let oldest = lent_server::now().saturating_sub(self.hours * 60 * 60);
         let is_match = |change: &Change| {
             change.at >= oldest
-                && quick_match::rank(&query, &change.text.to_lowercase(), &change.names.to_lowercase())
-                    .is_some_and(|rank| rank < 4)
+                && quick_match::rank_text(&query, &change.text.to_lowercase(), &change.names.to_lowercase()).is_some()
         };
         let changes = self.all().iter().enumerate();
         self.matches = changes.filter(|(_, change)| is_match(change)).map(|(index, _)| index).collect();

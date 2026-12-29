@@ -136,8 +136,7 @@ impl SessionSearch {
             let status = session.background().map(BackgroundSession::status).unwrap_or_default();
             let (branch, directory, agent) = (branch.unwrap_or_default(), session.directory(), session.agent());
             let place = format!("{directory} {branch} {agent} {status}").to_lowercase();
-            // Single letters scattered over a long title match almost anything.
-            quick_match::rank(&query, &session.title().to_lowercase(), &place).filter(|rank| *rank < 4)
+            quick_match::rank_text(&query, &session.title().to_lowercase(), &place)
         };
         let sessions = self.sessions.iter().flatten().enumerate();
         let mut matches: Vec<_> = sessions.filter_map(|(index, session)| Some((rank(session)?, index))).collect();

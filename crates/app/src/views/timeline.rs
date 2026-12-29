@@ -113,8 +113,8 @@ impl Timeline {
             };
             is_listed
                 && run.started >= oldest
-                && quick_match::rank(&query, &run.command.to_lowercase(), &self.place(run).to_lowercase())
-                    .is_some_and(|rank| rank < 4)
+                && quick_match::rank_text(&query, &run.command.to_lowercase(), &self.place(run).to_lowercase())
+                    .is_some()
         };
         let runs = self.runs.iter().flatten().enumerate();
         self.matches = runs.filter(|(_, run)| is_match(run)).map(|(index, _)| index).collect();

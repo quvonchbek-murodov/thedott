@@ -111,15 +111,14 @@ impl RequestSearch {
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_lowercase();
-        let rank = |request: &OpenRequest| {
+        let is_match = |request: &OpenRequest| {
             let OpenRequest { repository, number, status, author, .. } = request;
             let place = format!("{repository}#{number} {status} {}", author.as_deref().unwrap_or_default());
-            // Single letters scattered over a long title match almost anything.
-            quick_match::rank(&query, &request.title.to_lowercase(), &place.to_lowercase()).filter(|rank| *rank < 4)
+            quick_match::rank_text(&query, &request.title.to_lowercase(), &place.to_lowercase()).is_some()
         };
         // They stay in the order of what they need.
         let requests = self.requests().iter().enumerate();
-        self.matches = requests.filter(|(_, request)| rank(request).is_some()).map(|(index, _)| index).collect();
+        self.matches = requests.filter(|(_, request)| is_match(request)).map(|(index, _)| index).collect();
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {

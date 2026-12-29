@@ -343,7 +343,14 @@ impl QuickOpen {
                 (choice, None) => !query.is_empty() || !is_only_searched(choice),
             })
             .filter_map(|(index, candidate)| {
-                let rank = quick_match::rank(query, &candidate.name_key, &candidate.path_key)?;
+                let (name, path) = (&candidate.name_key, &candidate.path_key);
+                let rank = match candidate.choice {
+                    // The path is a list of words here.
+                    Choice::Command(_) | Choice::ProjectCommand(_) | Choice::Snippet(_) => {
+                        quick_match::rank_text(query, name, path).or_else(|| quick_match::rank(query, name, ""))?
+                    }
+                    _ => quick_match::rank(query, name, path)?,
+                };
                 let is_file = matches!(candidate.choice, Choice::File(..));
                 Some((rank, is_file, if is_file { candidate.path_key.len() } else { 0 }, index))
             })

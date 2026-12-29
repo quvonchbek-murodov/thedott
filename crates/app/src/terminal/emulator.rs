@@ -15,7 +15,7 @@ use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, TermMode};
-use alacritty_terminal::vte::ansi::{Handler, Hyperlink, Processor, Rgb, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{Color, Handler, Hyperlink, NamedColor, Processor, Rgb, StdSyncHandler};
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -702,7 +702,8 @@ pub fn typed_input(term: &Term<Listener>) -> Option<(String, usize)> {
     (!typed.is_empty()).then(|| (typed.into_iter().rev().collect(), free))
 }
 
-/// All that has been typed at the prompt, wherever the cursor is in it.
+/// All that has been typed at the prompt, wherever the cursor is in it. What the shell only suggests after the cursor isn’t
+/// part of it, which plugins show in grey.
 pub fn typed_command(term: &Term<Listener>) -> Option<String> {
     let grid = term.grid();
     let link_at = |point: Point| grid[point].hyperlink().filter(|link| is_prompt_link(link.uri()));
@@ -717,6 +718,8 @@ pub fn typed_command(term: &Term<Listener>) -> Option<String> {
         |line: Line| columns().any(|column| link_at(Point::new(line, column)).is_some_and(|link| link.uri() != input));
     let top = (term.topmost_line().0..=bottom.0).rev().find(|line| is_prompt(Line(*line))).unwrap_or(bottom.0);
     let mut command = String::new();
+    let mut length_before_cursor = 0;
+    let mut is_all_grey = true;
     let mut is_joined = true;
     for line in (top..=bottom.0).map(Line) {
         let cells = columns().map(|column| Point::new(line, column));
@@ -730,9 +733,19 @@ pub fn typed_command(term: &Term<Listener>) -> Option<String> {
         for point in cells {
             if !grid[point].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
                 command.push(grid[point].c);
+                let is_blank = grid[point].c == ' ';
+                let is_grey = matches!(grid[point].fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8));
+                if point < grid.cursor.point {
+                    length_before_cursor = command.len();
+                } else {
+                    is_all_grey &= is_grey || is_blank;
+                }
             }
         }
         is_joined = grid[Point::new(line, term.last_column())].flags.contains(Flags::WRAPLINE);
+    }
+    if is_all_grey {
+        command.truncate(length_before_cursor);
     }
     (!command.is_empty()).then_some(command)
 }

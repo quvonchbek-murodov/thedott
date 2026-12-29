@@ -12,6 +12,8 @@ use crate::services::{cluster_commands, timestamp};
 const LONGEST_NAME: usize = 100;
 /// More was printed long before the end.
 const LAST_LINES: usize = 60;
+/// Before these, there may have been a whole session.
+const LAST_LINES_OF_LOGIN: usize = 8;
 
 static TAKEN_PORT: LazyLock<Regex> = LazyLock::new(|| {
     built_in(r"(?i)address already in use|EADDRINUSE|port is already allocated|\bport \d+ is (already )?in use\b")
@@ -58,6 +60,17 @@ static CLOUD_SIGN_IN: LazyLock<Regex> = LazyLock::new(|| {
 /// It looks there if it knows no cluster at all.
 const NO_CLUSTER: &str = "The connection to the server localhost:8080 was refused";
 
+/// How routers, Windows and restricted shells answer a command they don’t know.
+static REFUSED_EXEC: LazyLock<Regex> = LazyLock::new(|| {
+    built_in(
+        r"(?ix) \b(unknown|invalid|bad|unsupported|unrecognized|syntax\ error)\b.*\bexec\b
+        | \bexec\b.*\b(not\ recognized|unrecognized|unknown|invalid|restricted|not\ allowed|not\ found)\b",
+    )
+});
+
+/// Goes around the function that lets the app follow a login.
+const PLAIN_LOGIN: &str = "command ssh ";
+
 /// What helps after a command has failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Help {
@@ -65,6 +78,12 @@ pub struct Help {
     /// For the button that puts the command at the prompt.
     pub label: &'static str,
     pub command: String,
+}
+
+impl Help {
+    pub fn is_plain_login(&self) -> bool {
+        self.command.starts_with(PLAIN_LOGIN)
+    }
 }
 
 /// Looks for what often goes wrong and is easily helped, given what the command has printed on this Mac or a server.
@@ -96,6 +115,19 @@ pub fn help(command: &str, output: &str, is_server: bool) -> Option<Help> {
         .or_else(|| broken_service(command, output))
         .or_else(|| package_lock(command, output))
         .or_else(|| full_disk(command, output, is_server))
+        .or_else(|| plain_login(command, output))
+}
+
+/// Routers and Windows can’t run what the app sends along to follow a login.
+fn plain_login(command: &str, output: &str) -> Option<Help> {
+    let command = command.trim();
+    if !command.starts_with("ssh ") || !is_simple(command) {
+        return None;
+    }
+    output.lines().rev().take(LAST_LINES_OF_LOGIN).find(|line| REFUSED_EXEC.is_match(line))?;
+    let text =
+        "This looks like a router or another host without a usual shell. You can log in without the app following.";
+    Some(Help { text: text.into(), label: "Log in", command: format!("{PLAIN_LOGIN}{}", &command[4..]) })
 }
 
 /// Shows what has a port that the command wanted for itself.

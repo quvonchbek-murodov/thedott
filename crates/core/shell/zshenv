@@ -57,6 +57,8 @@ if [[ -o interactive ]]; then
     __thedott_ran=1
     local event=exec
     [[ "$1" == *$'\n'* ]] && event=exec-inexact
+    # What the user keeps out of the history of zsh stays out of this one. A wrong pattern would end this function.
+    [[ -n "${HISTORY_IGNORE:-}" ]] && ( [[ "$1" == ${~HISTORY_IGNORE} ]] ) 2>/dev/null && event=exec-inexact
     builtin printf '\e]7717;%s;%s;{{key}};%s\a\e]133;C\a' "$__thedott_scope" "$event" "${1//[[:cntrl:]]/ }"
   }
   # Opens a file from the shell in the editor.

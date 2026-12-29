@@ -127,7 +127,15 @@ impl Session {
                 }
                 // The Mac's own prompt is back, so the typed `ssh` has ended.
                 if !is_server && self.connection.is_some() {
+                    // It is about this `ssh`.
+                    let help = self.offered_help.take();
                     self.disconnect(cx);
+                    self.offered_help = help;
+                    if self.offered_help.as_ref().is_some_and(Help::is_plain_login)
+                        && let Some(host) = &mut self.suggested_host
+                    {
+                        host.shell_integration = false;
+                    }
                     self.files_error = None;
                     self.show_local_files(cx);
                     // If the login never came about, the files of this Mac still wait for it.

@@ -354,6 +354,11 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <section id="new">
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<h3>0.9.8</h3>
+<ul><li><b>Routers and Windows hosts</b>: if a typed <code>ssh</code> fails because the host has no usual shell, the app offers a plain login, and turns off Track commands when you save the host.</li>
+<li><b>History</b>: what <code>HISTORY_IGNORE</code> keeps out of the history of zsh stays out of the app’s too.</li>
+<li><b>bash</b>: your own <code>PS0</code> is kept, and Control-C no longer ends the shell after <code>set -e</code>.</li>
+<li><b>Risky commands</b>: grey suggestions of a shell plugin no longer count as typed.</li></ul>
 <h3>0.9.7</h3>
 <ul><li><b>Lighter and faster</b>: after it starts, the app needs about a third less memory, and it opens faster. A busy agent in a terminal you can’t see takes about a fifth of the processor time it did, and long logs, long lists and quiet servers cost less too.</li>
 <li><b>Files from the keyboard</b>: <kbd>⌘L</kbd> goes to the file that is open in front, and the arrow keys, <kbd>↩</kbd>, <kbd>F2</kbd> and <kbd>⌘⌫</kbd> do the rest. <kbd>⌘↩</kbd> writes the path of a file in the terminal, for example to tell an agent about it.</li>

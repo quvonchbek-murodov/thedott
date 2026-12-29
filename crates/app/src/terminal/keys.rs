@@ -140,7 +140,10 @@ fn extended_bytes(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
             if !sends_all && !control && !alt {
                 return None;
             }
-            (character as u32, true)
+            // On a layout such as the Russian one, `key` is the Latin letter in the same place.
+            let own = keystroke.key_char.as_ref().and_then(|text| text.chars().next());
+            let own = own.filter(|own| !control && !alt && !own.is_ascii() && character.is_ascii_alphanumeric());
+            (own.and_then(|own| own.to_lowercase().next()).unwrap_or(character) as u32, true)
         }
     };
     if is_text && code == 1 && !sends_all {

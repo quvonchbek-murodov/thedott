@@ -89,13 +89,14 @@ bind -m vi-insert '"\e[7717~":"\eS"' 2>/dev/null
 bind -m vi-command '"\e[7717~":"S"' 2>/dev/null
 # The user’s own part may show the status too.
 __thedott_restore() { return "$__thedott_status"; }
+# After `set -e`, returning it would end the shell.
 PROMPT_COMMAND="__thedott_status=\$?
-__thedott_restore
+[[ \$- == *e* ]] || __thedott_restore
 ${PROMPT_COMMAND:-}
 __thedott_precmd"
 if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)); then
   # The first part sets the flag in this shell; $(…) alone would set it in a subshell.
-  PS0='${__thedott_empty:$((__thedott_ran=1)):0}$(__thedott_preexec)'
+  PS0='${__thedott_empty:$((__thedott_ran=1)):0}$(__thedott_preexec)'"${PS0-}"
 elif [ -z "$(trap -p DEBUG)" ]; then
   # Older versions have no PS0. This runs before every command, so only the first after a prompt counts.
   __thedott_debug() {

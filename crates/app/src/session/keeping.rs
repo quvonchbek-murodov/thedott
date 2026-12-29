@@ -94,6 +94,8 @@ impl Session {
                 if let Some(command) = this.terminal.read(cx).running_command().map(String::from) {
                     this.follow_turns(&command, cx);
                 }
+                // An agent that waits may say nothing for long.
+                this.measure_context(cx);
                 match login {
                     Some(login) => {
                         this.server_directory = server_directory;

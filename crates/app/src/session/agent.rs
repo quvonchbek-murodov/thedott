@@ -193,7 +193,7 @@ impl Session {
         terminal.program_resume().filter(|command| command.is_part_of(front))
     }
 
-    fn measure_context(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn measure_context(&mut self, cx: &mut Context<Self>) {
         if self.local_agent(cx).is_none() {
             self.context_size = None;
             self.limits = None;

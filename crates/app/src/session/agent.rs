@@ -106,12 +106,17 @@ impl Session {
             if status.state == ProgramState::Error {
                 self.pause_queue();
             }
+            let is_urgent = status.state != ProgramState::Done;
             // Nothing goes on until the user knows of this.
-            if status.state != ProgramState::Done {
+            if is_urgent {
                 self.last_notice = None;
             }
             let summary = status.summary(self.task(cx));
             self.tell_user(summary, cx);
+            // The agent may be done soon after the answer, and that is something new.
+            if is_urgent {
+                self.last_notice = None;
+            }
         }
     }
 

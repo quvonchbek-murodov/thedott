@@ -7,7 +7,8 @@ use crate::services::{terminal_capabilities, terminal_pictures};
 /// What the shell reports through its integration script.
 ///
 /// Prompts and output are marked with the common OSC 133 sequences. OSC 7717 is thedott.dev's own:
-/// `<scope>;<event>;<value>`, where the scope is `local` for the shell on this Mac and `server` for one reached by `ssh`.
+/// `<scope>;<event>;<key>;<value>`, where the scope is `local` for the shell on this Mac and `server` for one reached by
+/// `ssh`. Without the key, a line in a log could say that a login has ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellEvent {
     Prompt {
@@ -20,8 +21,8 @@ pub enum ShellEvent {
         is_exact: bool,
     },
     Directory(String),
-    /// What an exported variable of the shell holds, which is nothing if it isn’t set. Only the shell can report this,
-    /// because programs are later run with it.
+    /// What an exported variable of the shell holds, which is nothing if it isn’t set. Programs are later run with
+    /// it.
     Variable {
         name: String,
         value: String,
@@ -106,9 +107,19 @@ const NOTIFICATION_LIMIT: usize = 300;
 pub struct ShellScanner {
     held: Vec<u8>,
     notifications: NotificationReader,
+    accepts_keyless: bool,
 }
 
 impl ShellScanner {
+    /// `accepts_keyless` is for shells that were started by a version of the app before 0.9.7, and still run.
+    pub fn new(accepts_keyless: bool) -> Self {
+        Self { accepts_keyless, ..Self::default() }
+    }
+
+    pub fn accepts_keyless(&self) -> bool {
+        self.accepts_keyless
+    }
+
     /// The start of what may be a report, which is not in the output yet.
     pub fn held(&self) -> &[u8] {
         &self.held
@@ -175,7 +186,7 @@ impl ShellScanner {
                         _ if is_question => Some(Piece::Answer(terminal_capabilities::answer(&report[2..]))),
                         _ => match report.strip_prefix("99;") {
                             Some(part) => self.notifications.read(part),
-                            None => parse(&report),
+                            None => parse(&report, self.accepts_keyless),
                         },
                     };
                     if matches!(piece, Some(Piece::Event { event: ShellEvent::Prompt { .. }, .. })) {
@@ -266,7 +277,7 @@ enum State {
     Complete(usize),
 }
 
-fn parse(report: &str) -> Option<Piece> {
+fn parse(report: &str, accepts_keyless: bool) -> Option<Piece> {
     let (code, rest) = report.split_once(';')?;
     match code {
         "133" => {
@@ -297,12 +308,17 @@ fn parse(report: &str) -> Option<Piece> {
     let (scope, name, value) = (parts.next()?, parts.next()?, parts.next()?);
     // The scripts send none. Any program can print a report, and its text may later be typed at the prompt.
     let value = value.replace(char::is_control, " ");
+    let value = match after_key(&value, scope == "server") {
+        Some(value) => value.to_string(),
+        None if accepts_keyless && name != "variable" => value,
+        None => return None,
+    };
     let event = match name {
         "prompt" => ShellEvent::Prompt { exit_status: value.parse().ok() },
         "exec" | "exec-inexact" => ShellEvent::Execute { command: value, is_exact: name == "exec" },
         "cwd" => ShellEvent::Directory(value),
         "variable" => {
-            let (name, value) = after_key(&value, scope == "server")?.split_once('=')?;
+            let (name, value) = value.split_once('=')?;
             ShellEvent::Variable { name: name.into(), value: value.into() }
         }
         "open" => ShellEvent::Open(value),

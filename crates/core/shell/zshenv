@@ -33,9 +33,9 @@ if [[ -o interactive ]]; then
       builtin printf "\e]7717;$__thedott_scope;variable;{{key}};%s\a" "${variables[@]}"
     fi
     if (( __thedott_ran )); then
-      builtin printf '\e]133;D;%s\a\e]7717;%s;prompt;%s\a' $exit_status $__thedott_scope $exit_status
+      builtin printf '\e]133;D;%s\a\e]7717;%s;prompt;{{key}};%s\a' $exit_status $__thedott_scope $exit_status
     else
-      builtin printf '\e]7717;%s;prompt;\a' "$__thedott_scope"
+      builtin printf '\e]7717;%s;prompt;{{key}};\a' "$__thedott_scope"
     fi
     __thedott_ran=0
     if [[ -o zle ]]; then
@@ -43,7 +43,7 @@ if [[ -o interactive ]]; then
       local keys
       for keys in emacs viins vicmd; do bindkey -M $keys '^[[7717~' __thedott_empty_line; done
     fi
-    builtin printf '\e]7717;%s;cwd;%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}"
+    builtin printf '\e]7717;%s;cwd;{{key}};%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}"
     [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
   }
   # The app presses this key before it types a command. With vi keys, the line may be waiting for vi commands.
@@ -51,18 +51,18 @@ if [[ -o interactive ]]; then
   # Agents and editors are often started like this: cd project && claude
   __thedott_chpwd() {
     (( ZSH_SUBSHELL )) || [[ -z $TTY ]] ||
-      builtin printf '\e]7717;%s;cwd;%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}" > $TTY
+      builtin printf '\e]7717;%s;cwd;{{key}};%s\a' "$__thedott_scope" "${PWD//[[:cntrl:]]/}" > $TTY
   }
   __thedott_preexec() {
     __thedott_ran=1
     local event=exec
     [[ "$1" == *$'\n'* ]] && event=exec-inexact
-    builtin printf '\e]7717;%s;%s;%s\a\e]133;C\a' "$__thedott_scope" "$event" "${1//[[:cntrl:]]/ }"
+    builtin printf '\e]7717;%s;%s;{{key}};%s\a\e]133;C\a' "$__thedott_scope" "$event" "${1//[[:cntrl:]]/ }"
   }
   # Opens a file from the shell in the editor.
   thedott() {
     local file
-    for file in "$@"; do builtin printf '\e]7717;%s;open;%s\a' "$__thedott_scope" "${${file:a}//[[:cntrl:]]/}"; done
+    for file in "$@"; do builtin printf '\e]7717;%s;open;{{key}};%s\a' "$__thedott_scope" "${${file:a}//[[:cntrl:]]/}"; done
   }
   {{ssh}}
   typeset -ga precmd_functions preexec_functions chpwd_functions

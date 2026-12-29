@@ -19,7 +19,7 @@ if [ -n "${THEDOTT_SOCKETS:-}" ] && ! typeset -f ssh >/dev/null; then
       # With a command in the settings of the host, ssh would refuse this one.
       [[ $(command ssh -G "$@" 2>/dev/null </dev/null) == *$'\n''remotecommand '* ]] ||
         remote=$(command cat "$THEDOTT_REMOTE")
-      builtin printf '\e]7717;%s;ssh;%s;ssh %s\a' "$__thedott_scope" "$name" "${words//[[:cntrl:]]/ }"
+      builtin printf '\e]7717;%s;ssh;{{key}};%s;ssh %s\a' "$__thedott_scope" "$name" "${words//[[:cntrl:]]/ }"
       command ssh -t -o ControlMaster=auto -o "ControlPath=$THEDOTT_SOCKETS/$name" -o ControlPersist=30 \
         "$@" -o ServerAliveInterval=15 -o ServerAliveCountMax=3 ${remote:+"$remote"}
     else

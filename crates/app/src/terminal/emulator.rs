@@ -224,6 +224,13 @@ pub struct KeptEmulator {
     /// See `Stopped`.
     #[serde(default)]
     unfinished: Vec<u8>,
+    /// Versions of the app that don’t write this started shells that report without a key.
+    #[serde(default = "yes")]
+    has_old_shell: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Where the reader was when it stopped.
@@ -232,6 +239,7 @@ struct Stopped {
     prompt: u64,
     /// The start of a character or a sequence whose end hasn’t been read. Without it, the end would show as text.
     unfinished: Vec<u8>,
+    has_old_shell: bool,
 }
 
 impl Emulator {
@@ -334,7 +342,7 @@ impl Emulator {
             events,
             wakeup_sent: wakeup_sent.clone(),
             processor: Processor::new(),
-            scanner: ShellScanner::default(),
+            scanner: ShellScanner::new(kept.has_old_shell),
             picture_reader: PictureReader::default(),
             pictures: pictures.clone(),
             size: size.clone(),
@@ -361,11 +369,12 @@ impl Emulator {
             return None;
         }
         stop_reading(&stop);
-        let Stopped { prompt, unfinished } = reading.join().ok()?;
+        let Stopped { prompt, unfinished, has_old_shell } = reading.join().ok()?;
         let terminal = self.pty.keep().ok()?;
         let follows_appearance = self.outlets.lock().unwrap_or_else(PoisonError::into_inner).follows_appearance;
         let drawing = drawing::draw(&mut self.term.lock());
-        Some((terminal, KeptEmulator { drawing, size: self.size(), prompt, follows_appearance, unfinished }))
+        let size = self.size();
+        Some((terminal, KeptEmulator { drawing, size, prompt, follows_appearance, unfinished, has_old_shell }))
     }
 
     fn screen(
@@ -510,7 +519,8 @@ impl OutputReader {
             // Both reach to the end of the output, so the longer one includes the other.
             let (held, unfinished) = (self.scanner.held(), unfinished(&buffer[..last]));
             let unfinished = if held.len() > unfinished.len() { held } else { unfinished };
-            Stopped { prompt: self.prompt, unfinished: unfinished.to_vec() }
+            let has_old_shell = self.scanner.accepts_keyless();
+            Stopped { prompt: self.prompt, unfinished: unfinished.to_vec(), has_old_shell }
         };
         Ok((thread::Builder::new().name("terminal-output".into()).spawn(run)?, stop))
     }

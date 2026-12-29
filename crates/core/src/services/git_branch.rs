@@ -74,7 +74,7 @@ pub fn checkout(files: &dyn FileService, directory: &str) -> Option<Checkout> {
         if let Ok(info) = files.info(&git) {
             let git = if info.is_directory { git } else { linked(files, &git, folder)? };
             // A submodule is linked as well, but from another place.
-            let is_worktree = git.contains("/worktrees/");
+            let is_worktree = !info.is_directory && git.rsplit('/').nth(1) == Some("worktrees");
             let (unfinished, begun_on) = unfinished(files, &git).unzip();
             // During a rebase, only this file names the branch.
             let branch = begun_on.flatten().or_else(|| name(&text(files, &join(&git, "HEAD"))?))?;

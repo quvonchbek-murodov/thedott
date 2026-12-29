@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
@@ -98,7 +98,9 @@ impl SshConnection {
         }
         // A browser may try either address first.
         let addresses = [IpAddr::from(Ipv4Addr::LOCALHOST), Ipv6Addr::LOCALHOST.into()];
-        let is_taken = addresses.into_iter().any(|address| TcpStream::connect((address, port)).is_ok());
+        let answers =
+            |address| TcpStream::connect_timeout(&SocketAddr::new(address, port), Duration::from_secs(1)).is_ok();
+        let is_taken = addresses.into_iter().any(answers);
         // Ports below 1024 are only for administrators on many computers.
         let same = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok().filter(|_| port >= 1024 && !is_taken);
         let free = same.map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)), Ok)?;

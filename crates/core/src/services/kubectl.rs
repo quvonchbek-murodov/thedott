@@ -39,8 +39,8 @@ const CONFIG_PATIENCE: Duration = Duration::from_secs(5);
 /// Starts a part of what the script prints, and what follows the answer in it. JSON holds neither.
 const PART: char = '\u{1}';
 const STATUS: char = '\u{2}';
-/// How `timeout` ends when it had to stop something.
-const TIMED_OUT: &str = "124";
+/// How `timeout` ends when it had to stop something. The second is from BusyBox.
+const TIMED_OUT: [&str; 2] = ["124", "143"];
 const ERROR_LENGTH: usize = 300;
 
 const CONTEXTS: &str =
@@ -471,7 +471,7 @@ fn explained(error: FileError) -> FileError {
 
 /// Says in plain words why a request failed, followed by what `kubectl` said.
 fn reason(status: &str, said: &str) -> String {
-    if status == TIMED_OUT {
+    if TIMED_OUT.contains(&status) {
         return TOO_LONG.into();
     }
     // Lines such as `E1224 09:30:00.123456    4242 memcache.go:265] …` repeat what is said at the end.

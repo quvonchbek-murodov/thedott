@@ -61,6 +61,8 @@ pub struct Workspace {
     files_panel: Entity<FilesPanel>,
     layout: Entity<ResizableState>,
     dialog: Option<AnyView>,
+    /// The dialog was opened while the keyboard was in the files.
+    was_in_files: bool,
     last_file_search: LastSearch,
     /// What was written for a new agent before the dialog was closed.
     unsent_task: String,
@@ -133,6 +135,8 @@ impl Workspace {
         });
         let this = cx.weak_entity();
         let files_panel = cx.new(|cx| FilesPanel::new(this, stores.clone(), cx));
+        let files_focus = files_panel.read(cx).focus_handle().clone();
+        cx.on_focus_out(&files_focus, window, |this, _, _, _| this.was_in_files = this.dialog.is_some()).detach();
         let mut this = Self {
             sessions: Vec::new(),
             active: 0,
@@ -141,6 +145,7 @@ impl Workspace {
             files_panel,
             layout: cx.new(Self::layout),
             dialog: None,
+            was_in_files: false,
             last_file_search: LastSearch::default(),
             unsent_task: String::new(),
             shown_question: None,

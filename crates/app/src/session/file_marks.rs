@@ -21,6 +21,8 @@ pub(super) struct FileMarks {
     looking: Option<Task<()>>,
     /// Something may have changed since the look that is running has begun.
     is_outdated: bool,
+    /// Git took too long, and on a server it may still be at it.
+    is_too_slow: bool,
     /// When the last look ended, and how long it took.
     last: Option<(Instant, Duration)>,
 }
@@ -38,6 +40,9 @@ impl Session {
             cx.notify();
         }
         let Some(root) = root.filter(|_| Settings::get(cx).shows_files && self.is_reachable()) else { return };
+        if self.file_marks.is_too_slow {
+            return;
+        }
         if self.file_marks.looking.is_some() {
             self.file_marks.is_outdated = true;
             return;
@@ -49,14 +54,14 @@ impl Session {
             // Fails only if the terminal has closed, here and below.
             let _ = this.update(cx, |this, _| this.file_marks.is_outdated = false);
             let start = Instant::now();
-            let looking = cx.background_executor().spawn(async move {
-                // Without git, there is nothing to mark.
-                changed_files::list(connection.as_deref(), &root).unwrap_or_default()
-            });
-            let changed = looking.await;
+            let looking =
+                cx.background_executor().spawn(async move { changed_files::list(connection.as_deref(), &root) });
+            // Without git, there is nothing to mark.
+            let changed = looking.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 let marks = &mut this.file_marks;
                 marks.looking = None;
+                marks.is_too_slow = start.elapsed() >= changed_files::PATIENCE;
                 marks.last = Some((Instant::now(), start.elapsed()));
                 if marks.changed != changed {
                     marks.changed = changed;
@@ -67,6 +72,11 @@ impl Session {
                 }
             });
         }));
+    }
+
+    /// Lets the user try again after git took too long.
+    pub fn retry_file_marks(&mut self) {
+        self.file_marks.is_too_slow = false;
     }
 
     /// Keeps the marks up to date while an agent works. At its end they are looked at anyway.

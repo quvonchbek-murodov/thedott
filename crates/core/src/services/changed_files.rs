@@ -9,12 +9,12 @@ use crate::services::{FileError, SshConnection, app_paths, script};
 
 const LIMIT: usize = 1024 * 1024;
 /// A project that takes longer than this has to do without.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Nobody has asked for this, so programs that the settings of a repository name aren’t run, because it may be from
-/// anywhere. Git leaves its locks alone, because an agent may be at work.
+/// Nobody has asked for this, so programs that the settings of a repository name aren’t run, also not to fetch what is
+/// missing, because it may be from anywhere. Git leaves its locks alone, because an agent may be at work.
 const LIST: &str = r#"
-export GIT_OPTIONAL_LOCKS=0
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=
 set -f --
 for filter in $(git config -z --get-regexp '^filter\.' | LC_ALL=C tr '\n\0 \t' '\001\n\002\002' |
   LC_ALL=C awk -F '\001' '{ sub(/\.[^.]*$/, "", $1); print $1 }' | sort -u); do
@@ -52,7 +52,7 @@ impl ChangedFiles {
     }
 }
 
-/// Asks git about the project in a folder. Blocks until done.
+/// Asks git about the project in a folder, unless that takes too long. Blocks until done.
 pub fn list(connection: Option<&SshConnection>, root: &str) -> Result<ChangedFiles, FileError> {
     // Looking for new files in the whole home folder would take long, and macOS would ask the user about some folders.
     if connection.is_none() && app_paths::home().starts_with(root) {
@@ -69,9 +69,10 @@ fn parse(list: &str, root: &str) -> ChangedFiles {
     let mut entries = list.split('\0');
     while let Some(entry) = entries.next() {
         let Some((state, path)) = entry.split_at_checked(3) else { continue };
-        let kind = match &state[..2] {
+        let Some(state) = state.get(..2) else { continue };
+        let kind = match state {
             "??" => ChangeKind::Added,
-            state if state.starts_with(['R', 'C']) => {
+            state if state.contains(['R', 'C']) => {
                 // Its old name follows.
                 entries.next();
                 ChangeKind::Added

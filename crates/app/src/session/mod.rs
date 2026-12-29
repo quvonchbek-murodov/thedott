@@ -674,8 +674,9 @@ impl Session {
         }
         self.has_lost_monitor |= self.host().is_some() && self.monitor.is_some();
         // An `ssh` that was typed and hangs takes its shell with it, but the user wants to go back to the server.
+        // With options that can’t be repeated, only the user can log in again.
         if self.is_silent
-            && let Some(host) = self.host().cloned()
+            && let Some(host) = self.host().filter(|host| host.other_options.is_empty()).cloned()
         {
             self.kind = SessionKind::Ssh(host);
         }
@@ -835,7 +836,9 @@ impl Session {
             let connected = this.update(cx, |this, cx| {
                 this.status = SessionStatus::Running;
                 this.connected_since = Some(Instant::now());
-                if std::mem::take(&mut this.has_lost_monitor) && !this.has_pane() {
+                // It would cover the file that the user is writing in.
+                let is_in_file = this.was_in_editor && this.active_document.is_some();
+                if std::mem::take(&mut this.has_lost_monitor) && !this.has_pane() && !is_in_file {
                     this.toggle_monitor(cx);
                 }
                 cx.notify();

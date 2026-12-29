@@ -391,7 +391,7 @@ limit_lines() {
 /// Lists what the other worktrees of the repository have changed, without writing anything. For each: its name, the files
 /// that its commits changed since it and the shown one had the same history, and those that aren’t committed there.
 const ELSEWHERE: &str = r#"
-export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=
 root=$(git rev-parse --show-toplevel) || exit 1
 shown=$(git rev-parse -q --verify 'HEAD^{commit}')
 list=$(git worktree list --porcelain -z 2>/dev/null | LC_ALL=C tr '\n\0' '\001\n')
@@ -647,7 +647,7 @@ impl Repository {
         let (Contents { mode: old_mode, name: old }, Contents { mode, name: new }) = (contents, &file.contents);
         // The path is known already, so another one stands for it.
         let body = format!(
-            "{SHOW_CHANGES}export GIT_NO_LAZY_FETCH=1\n\
+            "{SHOW_CHANGES}export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=\n\
              g cat-file -e {old} 2>/dev/null && g cat-file -e {new} 2>/dev/null || \
              {{ echo 'What you read isn’t kept any more, so it can’t be compared.' >&2; exit 1; }}\n\
              printf '%s\\0%s\\0%s\\0:{old_mode} {mode} {old} {new} M\\0-\\0\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\

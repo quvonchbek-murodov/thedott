@@ -270,6 +270,9 @@ impl FilesPanel {
             let tree = session.read(cx).tree.clone();
             tree.update(cx, |tree, cx| tree.refresh(cx));
         }
+        if let Some(session) = &self.session {
+            session.update(cx, |session, _| session.retry_file_marks());
+        }
         self.mark_changed_files(cx);
     }
 
@@ -277,6 +280,10 @@ impl FilesPanel {
         if let Some(session) = &self.session {
             session.update(cx, |session, cx| session.mark_changed_files(cx));
         }
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// Shows the files, and lets the keyboard move among them.
@@ -307,6 +314,18 @@ impl FilesPanel {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         }
+    }
+
+    /// Selects what is beside a file that is gone, if it was selected.
+    fn leave(&mut self, gone: &str) {
+        let Some(index) = self.selected_index().filter(|_| self.selected.as_deref() == Some(gone)) else { return };
+        let inside = format!("{gone}/");
+        let path = |row: &Row| match row {
+            Row::Item { item, .. } if !item.path.starts_with(&inside) => Some(item.path.clone()),
+            _ => None,
+        };
+        let below = self.rows[index + 1..].iter().find_map(path);
+        self.selected = below.or_else(|| self.rows[..index].iter().rev().find_map(path));
     }
 
     /// Selects the nearest row above or below. What says that a folder can’t be read is passed over.
@@ -637,18 +656,23 @@ impl FilesPanel {
 
     fn rename(&mut self, item: FileItem, window: &mut Window, cx: &mut Context<Self>) {
         let Some(place) = self.place(cx) else { return };
-        let name = item.name().to_string();
+        let (name, panel) = (item.name().to_string(), cx.weak_entity());
         let commit = move |name: String, window: &mut Window, cx: &mut App| {
             if name == item.name() {
                 return;
             }
             let (path, destination) = (item.path.clone(), join(parent(&item.path), &name));
             let (from, to) = (path.clone(), destination.clone());
-            let moved = place.moved(path, destination);
+            let (moved, panel) = (place.moved(path, destination.clone()), panel.clone());
+            let then = move |session: &mut Session, window: &mut Window, cx: &mut Context<Session>| {
+                moved(session, window, cx);
+                // Fails only if the window has closed.
+                let _ = panel.update(cx, |this, _| this.selected = Some(destination));
+            };
             place.clone().change(
                 format!("“{}” couldn’t be renamed", item.name()),
                 move |files| files.rename(&from, &to),
-                moved,
+                then,
                 window,
                 cx,
             );
@@ -742,14 +766,18 @@ impl FilesPanel {
             &[PromptButton::new("Delete"), PromptButton::cancel("Cancel")],
             cx,
         );
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |panel, cx| {
             if answer.await != Ok(0) {
                 return;
             }
-            // Fails only if the window has closed.
+            // Fails only if the window has closed, also below.
             let _ = cx.update(|window, cx| {
                 let title = format!("“{}” couldn’t be deleted", item.name());
-                place.change(title, move |files| files.delete(&item), |_, _, _| {}, window, cx);
+                let path = item.path.clone();
+                let then = move |_: &mut Session, _: &mut Window, cx: &mut Context<Session>| {
+                    let _ = panel.update(cx, |this, _| this.leave(&path));
+                };
+                place.change(title, move |files| files.delete(&item), then, window, cx);
             });
         })
         .detach();

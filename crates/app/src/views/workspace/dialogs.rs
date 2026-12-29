@@ -536,7 +536,9 @@ impl Workspace {
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
-        if let Some(session) = self.session().cloned() {
+        if std::mem::take(&mut self.was_in_files) && Settings::get(cx).shows_files {
+            self.files_panel.update(cx, |panel, cx| panel.take_keyboard(window, cx));
+        } else if let Some(session) = self.session().cloned() {
             session.update(cx, |session, cx| session.take_focus_back(window, cx));
         }
         cx.notify();

@@ -204,10 +204,17 @@ impl Session {
 
     /// Looks again after a command that may have changed something, such as what takes up space.
     pub(super) fn docker_command_finished(&mut self, command: &str, cx: &mut Context<Self>) {
-        let uses_docker = command.split_whitespace().any(|word| matches!(word, "docker" | "docker-compose" | "podman"));
-        if let Some(docker) = self.docker.as_ref().filter(|_| uses_docker) {
-            docker.update(cx, |this, cx| this.refresh(cx));
-        }
+        const ONLY_SHOW: [&str; 10] =
+            ["ps", "logs", "inspect", "stats", "top", "images", "port", "events", "info", "version"];
+        let is_docker = |word: &&str| matches!(*word, "docker" | "docker-compose" | "podman");
+        let words: Vec<_> = command.split_whitespace().collect();
+        let count = words.iter().filter(|word| is_docker(word)).count();
+        let Some(docker) = self.docker.as_ref().filter(|_| count > 0) else { return };
+        let mut arguments = words.iter().skip_while(|word| !is_docker(word)).skip(1);
+        let action = arguments.find(|word| !word.starts_with('-') && !matches!(**word, "compose" | "container"));
+        // Measuring takes Docker a while, and what only shows something takes up no space.
+        let is_harmless = count == 1 && action.is_some_and(|action| ONLY_SHOW.contains(action));
+        docker.update(cx, |this, cx| if is_harmless { this.start_looking(cx) } else { this.refresh(cx) });
     }
 
     /// Follows the shell to another Docker once it is at its prompt again.

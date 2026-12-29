@@ -13,6 +13,8 @@ use crate::terminal::TerminalView;
 
 /// Output can come much faster than anyone reads.
 const PAUSE: Duration = Duration::from_millis(400);
+/// How many times longer than reading the pause is at least, because a long output takes a while each time.
+const REST: u32 = 10;
 /// After this long without being drawn, it is out of sight.
 const HIDDEN_AFTER: Duration = Duration::from_secs(2);
 const LONGEST_NOTICE: usize = 200;
@@ -154,6 +156,7 @@ impl Log {
             return;
         }
         self.is_outdated = false;
+        let start = Instant::now();
         // What was read stays when the terminal is cleared.
         let text = self.terminal.read(cx).whole_output(self.prompt).filter(|text| *text != self.text);
         self.is_complete = !self.is_running(cx);
@@ -174,7 +177,7 @@ impl Log {
                     }
                 });
             }
-            cx.background_executor().timer(PAUSE).await;
+            cx.background_executor().timer(PAUSE.max(start.elapsed() * REST)).await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = None;
                 if this.is_outdated {

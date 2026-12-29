@@ -42,7 +42,7 @@ use thedott_core::services::login_problems::LoginProblem;
 use thedott_core::services::tmux::{self, TmuxSession};
 use thedott_core::services::{
     FileService, KeepAwake, LocalFileService, RemoteFileService, Repository, SshConnection, app_paths, file_to_edit,
-    secrets, shell_integration, timeline, worktree_ports,
+    secrets, shell_integration, worktree_ports,
 };
 
 pub use attempt::Attempt;
@@ -636,11 +636,16 @@ impl Session {
     // Lifecycle
 
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(directory) = self.server_directory.take() {
+            self.lost_directory = Some(directory);
+        }
         self.disconnect(cx);
         if let Some(place) = self.kept_program().cloned() {
             return self.resume(place, window, cx);
         }
         self.retrying = None;
+        // The old login may still seem to be there, if the server has only stopped answering.
+        self.end_with_terminal(cx);
         self.dismiss_login_problem(cx);
         self.status = SessionStatus::Connecting;
         self.files_error = None;
@@ -717,9 +722,7 @@ impl Session {
         for transfer in &self.transfers {
             transfer.progress.cancel();
         }
-        if let Some(done) = self.cut_off(cx) {
-            cx.background_executor().spawn(async { timeline::add(done) }).detach();
-        }
+        self.end_with_terminal(cx);
         self.terminal.update(cx, |terminal, _| terminal.stop());
         self.disconnect(cx);
     }

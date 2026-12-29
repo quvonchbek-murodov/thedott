@@ -89,14 +89,8 @@ impl Session {
                         ["exit", "logout"].contains(&finished.command.split(' ').next().unwrap_or_default());
                     note_done(finished, *status != 0 && !is_wanted, cx);
                 }
-                // An agent on a server ends with the connection.
-                let command = command.as_ref().map(|finished| finished.command.as_str()).unwrap_or_default();
-                let agent = coding_agents::agent_in(command);
-                if agent.is_some() {
-                    self.pause_queue();
-                }
-                if let Some(own) = agent.and_then(|agent| agent.resume_command) {
-                    self.proposed_command = Some(coding_agents::as_started(command, own));
+                if let Some(finished) = command {
+                    self.agent_cut_off(&finished.command);
                 }
                 self.ended(*status, window, cx);
                 // A closed local shell has nothing left to show; a server tab stays so the user can reconnect.
@@ -354,6 +348,26 @@ fn normalize(path: &str) -> String {
 }
 
 impl Session {
+    /// Ends the running command with the terminal it is in, and puts it into the timeline.
+    pub(super) fn end_with_terminal(&mut self, cx: &mut App) {
+        let command = self.terminal.read(cx).running_command().map(String::from);
+        if let Some(done) = self.cut_off(cx) {
+            cx.background_executor().spawn(async { timeline::add(done) }).detach();
+        }
+        if let Some(command) = command {
+            self.agent_cut_off(&command);
+        }
+    }
+
+    /// An agent on a server ends with the connection, and can be continued after the next login.
+    fn agent_cut_off(&mut self, command: &str) {
+        let Some(agent) = coding_agents::agent_in(command) else { return };
+        self.pause_queue();
+        if let Some(own) = agent.resume_command {
+            self.proposed_command = Some(coding_agents::as_started(command, own));
+        }
+    }
+
     /// Ends the running command, unless it was handed over, and tells what the timeline is to say about it.
     pub fn cut_off(&mut self, cx: &mut App) -> Option<DoneCommand> {
         let finished = self.terminal.update(cx, |terminal, _| terminal.cut_off())?;

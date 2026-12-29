@@ -197,6 +197,7 @@ impl TerminalView {
         self.emulator = Some(Emulator::start(process, self.emulator.take(), last_prompt, scrollback, palette, sender)?);
         self.hovered_link = None;
         self.awaits_command = false;
+        self.update_statuses(ProgramStatuses::program_ended, cx);
         self.follow(events, cx);
         Ok(())
     }

@@ -67,8 +67,8 @@ impl Entry {
         match self.by {
             By::User { is_cut_off: true, .. } => ("Ended with its terminal or connection".into(), true),
             By::User { seconds, exit_status: Some(status), .. } => ended(status, seconds),
-            By::User { seconds: 0, .. } => ("Ended".into(), false),
-            By::User { seconds, .. } => (format!("Ended after {}", duration(seconds)), false),
+            // The next prompt was the first one of another shell, such as after a login.
+            By::User { .. } => ("Opened a shell".into(), false),
             By::Agent(LentEnd::Unknown) => ("Not finished".into(), false),
             By::Agent(LentEnd::Stopped) => ("Stopped waiting. It may still run there.".into(), true),
             By::Agent(LentEnd::Refused) => ("Not run, because it could change something".into(), true),

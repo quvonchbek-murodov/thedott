@@ -100,7 +100,9 @@ impl DockerPane {
             if let Some(project) = &group[0].project {
                 rows.push(self.project(index, project, group, cx).into_any_element());
             }
-            rows.extend(group.iter().map(|container| self.container(container, cx).into_any_element()));
+            rows.extend(
+                group.iter().map(|container| self.container(container, found.is_elsewhere, cx).into_any_element()),
+            );
         }
         let is_cut = found.is_cut || found.containers.len() > shown.len();
         let note =
@@ -150,7 +152,7 @@ impl DockerPane {
             .child(self.more_button(("project-more", index), more))
     }
 
-    fn container(&self, container: &Container, cx: &App) -> impl IntoElement + use<> {
+    fn container(&self, container: &Container, is_elsewhere: bool, cx: &App) -> impl IntoElement + use<> {
         let id = |name: &str| ElementId::from(SharedString::from(format!("{name}-{}", container.id)));
         let usage = self.monitor.read(cx).usage(&container.id).filter(|_| container.is_up());
         let (start, start_command) = container.start_command();
@@ -193,7 +195,7 @@ impl DockerPane {
                         row.child(small(container.status.clone(), cx).flex_shrink(1.0).min_w_0().truncate())
                     }),
             )
-            .children(self.ports(container, cx))
+            .children(self.ports(container, is_elsewhere, cx))
             .child(self.command_button("Log", id("log"), container.log_command()))
             .when(container.is_up(), |row| {
                 row.child(self.command_button("Shell", id("shell"), container.shell_command()))
@@ -208,10 +210,8 @@ impl DockerPane {
     }
 
     /// The ones that a browser may understand. A database is left out by what it listens on inside.
-    fn ports(&self, container: &Container, cx: &App) -> Vec<AnyElement> {
+    fn ports(&self, container: &Container, is_elsewhere: bool, cx: &App) -> Vec<AnyElement> {
         let ports = container.ports.iter().filter(|port| port.is_tcp && container.is_up() && !port.is_database());
-        // Podman has another variable for this.
-        let is_elsewhere = container.tool == "docker" && self.monitor.read(cx).environment().has_docker_elsewhere();
         let button = |port: u16| {
             // It wouldn’t answer on localhost.
             if is_elsewhere {

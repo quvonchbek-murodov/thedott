@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
@@ -86,17 +86,21 @@ impl SshConnection {
     /// The ports of the server that answer on this Mac.
     pub fn forwards(&self) -> Vec<PortForward> {
         let added = self.added_forwards.lock().unwrap_or_else(PoisonError::into_inner);
-        self.host.forwards.iter().chain(added.iter()).cloned().collect()
+        added.iter().chain(&self.host.forwards).cloned().collect()
     }
 
     /// Makes a port of the server answer on this Mac, under the same number if that is free. Blocks briefly.
     pub fn forward(&self, port: u16) -> Result<PortForward, FileError> {
         let known = self.forwards().into_iter().find(|known| known.port == port && known.address == "localhost");
-        if let Some(known) = known {
+        // If another program had the port already, `ssh` has only warned about that at the login.
+        if let Some(known) = known.filter(|known| self.holds(known.local_port)) {
             return Ok(known);
         }
+        // A browser may try either address first.
+        let addresses = [IpAddr::from(Ipv4Addr::LOCALHOST), Ipv6Addr::LOCALHOST.into()];
+        let is_taken = addresses.into_iter().any(|address| TcpStream::connect((address, port)).is_ok());
         // Ports below 1024 are only for administrators on many computers.
-        let same = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok().filter(|_| port >= 1024);
+        let same = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok().filter(|_| port >= 1024 && !is_taken);
         let free = same.map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)), Ok)?;
         let local_port = free.local_addr()?.port();
         drop(free);
@@ -233,16 +237,36 @@ impl SshConnection {
         arguments
     }
 
+    /// Whether only this login listens to a port of this Mac, also if that can’t be told.
+    fn holds(&self, port: u16) -> bool {
+        // It says `Master running (pid=123)`.
+        let Ok(said) = self.control_command(&["check"]).stderr(Stdio::piped()).output() else { return true };
+        let said = String::from_utf8_lossy(&said.stderr);
+        let Some(process) = said.split_once("pid=").and_then(|(_, rest)| rest.split(')').next()) else { return true };
+        let listening = processes::command("/usr/sbin/lsof")
+            .args(["-nP", "-Fp", "-sTCP:LISTEN", &format!("-iTCP:{port}")])
+            .stdin(Stdio::null())
+            .output();
+        let Ok(listening) = listening else { return true };
+        // Another program can have the port under one address while `ssh` has it under the other.
+        let listening = String::from_utf8_lossy(&listening.stdout);
+        let mut processes = listening.lines().filter_map(|line| line.strip_prefix('p')).peekable();
+        processes.peek().is_some() && processes.all(|listener| listener == process)
+    }
+
     fn control(&self, command: &[&str]) -> bool {
-        processes::command(Self::EXECUTABLE)
+        self.control_command(command).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+    }
+
+    fn control_command(&self, command: &[&str]) -> Command {
+        let mut control = processes::command(Self::EXECUTABLE);
+        control
             // With the user’s config, `cancel` would also end the ports that are opened there.
             .args(["-F", "none", "-o", &self.control_path(), "-O"])
             .args(command)
             .args(self.host_arguments())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+            .stdout(Stdio::null());
+        control
     }
 }

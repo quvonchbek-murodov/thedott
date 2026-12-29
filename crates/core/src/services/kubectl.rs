@@ -131,23 +131,6 @@ impl Environment {
         (&self.docker_host, &self.docker_context) == (&other.docker_host, &other.docker_context)
     }
 
-    /// Whether the Docker of the shell is on another computer, as far as its address tells. The name of a context doesn’t.
-    pub fn has_docker_elsewhere(&self) -> bool {
-        let address = self.docker_host.as_deref().unwrap_or_default();
-        let (kind, rest) = address.split_once("://").unwrap_or(("tcp", address));
-        if !["tcp", "ssh", "http", "https"].contains(&kind) {
-            return false;
-        }
-        let host = rest.split('/').next().unwrap_or_default();
-        let host = host.rsplit('@').next().unwrap_or_default();
-        let host = match host.strip_prefix('[') {
-            Some(host) => host.split(']').next(),
-            None => host.split(':').next(),
-        };
-        let host = host.unwrap_or_default().to_lowercase();
-        !(["", "localhost", "::1", "0.0.0.0"].contains(&&*host) || host.starts_with("127."))
-    }
-
     /// Chooses the same Docker as in the shell. Its folder isn’t needed for that.
     pub(super) fn docker_script(&self) -> String {
         exports(&[("DOCKER_HOST", &self.docker_host), ("DOCKER_CONTEXT", &self.docker_context)])

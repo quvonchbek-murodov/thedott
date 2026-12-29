@@ -395,6 +395,10 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li><kbd>⌘L</kbd> goes to the file that is open in front, and opens the folders above it</li>
 <li><b>Deleted files in the editor</b>: when an agent deletes a file you have open, its tab is crossed out, and <b>Save</b> puts it back. Long names no longer fill the row of tabs</li>
 <li><b>Output can’t pretend to be the shell</b>: a line in a log or a file could end your login to a server or open a file, if somebody had prepared it for that. Now only the shell itself is believed</li>
+<li><b>Ports of a server</b>: if a program on your Mac already uses the same port, the browser opens the one of the server under another number, and never the program on your Mac</li>
+<li><b>Docker on another computer</b>: ports of its containers no longer open an address on this one, also when it was chosen with <code>docker context use</code></li>
+<li><b>Uploads</b>: two files with the same name no longer replace each other, and if it can’t be checked what is in the folder, nothing is replaced</li>
+<li>One saved host that can’t be read no longer hides the others</li>
 </ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>

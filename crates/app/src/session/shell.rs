@@ -291,6 +291,9 @@ impl Session {
             let _ = this.update(cx, |this, cx| {
                 if this.is_at_prompt(cx) {
                     this.terminal.update(cx, |terminal, cx| terminal.insert(&command, cx));
+                } else {
+                    // Something typed during the login is running, so wait for the next prompt.
+                    this.proposed_command = Some(command);
                 }
             });
         }));

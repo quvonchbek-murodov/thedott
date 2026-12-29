@@ -31,7 +31,15 @@ impl HostStore {
         let (hosts, load_error) = match fs::read(&file) {
             Ok(contents) => match serde_json::from_slice(&contents) {
                 Ok(hosts) => (hosts, None),
-                Err(_) => (Vec::new(), Some(unreadable(&file))),
+                // One that a newer version of the app has written must not hide the others.
+                Err(_) => {
+                    let hosts: Vec<_> = app_paths::readable_entries(&contents);
+                    let error = match hosts.len() {
+                        0 => unreadable(&file),
+                        _ => format!("Some saved hosts couldn’t be read from {}.", file.display()),
+                    };
+                    (hosts, Some(error))
+                }
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
             Err(_) => (Vec::new(), Some(unreadable(&file))),

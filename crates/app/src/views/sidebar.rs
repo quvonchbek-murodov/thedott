@@ -91,16 +91,15 @@ pub fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                             },
                         )),
                 )
-                .children(is_empty.then(|| {
-                    match load_error {
-                        Some(error) => div().px_2().py_1().text_color(muted).child(error).into_any_element(),
-                        None => row("add-first-host", IconName::Server, false, cx)
-                            .text_color(muted)
-                            .child("Add a host…")
-                            .on_click(cx.listener(|this, _, window, cx| this.edit_host(SshHost::default(), window, cx)))
-                            .into_any_element(),
-                    }
-                }))
+                .child(match load_error {
+                    Some(error) => div().px_2().py_1().text_color(muted).child(error).into_any_element(),
+                    None if is_empty => row("add-first-host", IconName::Server, false, cx)
+                        .text_color(muted)
+                        .child("Add a host…")
+                        .on_click(cx.listener(|this, _, window, cx| this.edit_host(SshHost::default(), window, cx)))
+                        .into_any_element(),
+                    None => Empty.into_any_element(),
+                })
                 .children(folders.iter().map(|(folder, hosts)| host_folder(folder, hosts, workspace, cx)))
                 .children(loose_hosts.into_iter().map(|host| saved_host(host, workspace, cx)))
                 .when(!config_hosts.is_empty(), |list| {

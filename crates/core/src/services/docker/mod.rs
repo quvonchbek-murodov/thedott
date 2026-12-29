@@ -73,6 +73,8 @@ pub struct Containers {
     pub tool: String,
     /// Which Docker it is, if there are several.
     pub context: String,
+    /// Whether it is on another computer than the shell, where the ports of the containers are too.
+    pub is_elsewhere: bool,
     /// Those that belong together follow each other, and those with a problem come first.
     pub containers: Vec<Container>,
     pub images: Vec<Image>,
@@ -81,12 +83,29 @@ pub struct Containers {
     pub compose_file: Option<String>,
 }
 
+/// Whether an address such as `ssh://admin@web` is on another computer.
+fn is_elsewhere(address: &str) -> bool {
+    let (kind, rest) = address.split_once("://").unwrap_or(("tcp", address));
+    if !["tcp", "ssh", "http", "https"].contains(&kind) {
+        return false;
+    }
+    let host = rest.split('/').next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(host) => host.split(']').next(),
+        None => host.split(':').next(),
+    };
+    let host = host.unwrap_or_default().to_lowercase();
+    !(["", "localhost", "::1", "0.0.0.0"].contains(&&*host) || host.starts_with("127."))
+}
+
 impl Docker {
     /// Lists containers and images. Blocks until done.
     pub fn look(&self) -> Result<Containers, Problem> {
         let script = format!(
             "list=$(\"$tool\" ps -a --no-trunc --format '{{{{.ID}}}}\t{{{{.Names}}}}\t{{{{.Image}}}}\t{{{{.Status}}}}') || return 1\n\
-             printf '%s\\n%s\\n\\002\\n%s\\n\\002\\n' \"${{tool##*/}}\" \"$(\"$tool\" context show 2>/dev/null)\" \"$list\"\n\
+             printf '%s\\n%s\\n%s\\n\\002\\n%s\\n\\002\\n' \"${{tool##*/}}\" \"$(\"$tool\" context show 2>/dev/null)\" \
+             \"$(\"$tool\" context inspect --format '{{{{.Endpoints.docker.Host}}}}' 2>/dev/null)\" \"$list\"\n\
              ids=$(printf '%s\\n' \"$list\" | head -n {MAX_CONTAINERS} | cut -f 1)\n\
              [ -z \"$ids\" ] || \"$tool\" container inspect --format '{DETAILS}' $ids 2>/dev/null\n\
              printf '\\002\\n'\n\
@@ -113,8 +132,16 @@ impl Docker {
             let mut paths = compose.clone();
             paths.any(|path| project.starts_with_file(path))
         });
+        let context = start.next().unwrap_or_default();
+        // Older versions and Podman don’t tell.
+        let address = start.next().filter(|address| address.contains("://"));
+        let is_elsewhere = match address {
+            Some(address) => is_elsewhere(&address),
+            None => tool == "docker" && is_elsewhere(self.environment.docker_host.as_deref().unwrap_or_default()),
+        };
         Ok(Containers {
-            context: start.next().unwrap_or_default(),
+            context,
+            is_elsewhere,
             containers,
             compose_file: compose_file.filter(|_| !is_known),
             is_cut: list.lines().count() > MAX_CONTAINERS,

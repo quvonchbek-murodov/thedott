@@ -58,7 +58,7 @@ impl Entry {
 
     /// How it ended, and whether that deserves a look.
     pub fn result(&self) -> (String, bool) {
-        let ended = |status, seconds| match (status, seconds) {
+        let ended = |status: i32, seconds: u64| match (status, seconds) {
             (0, 0) => ("Done".into(), false),
             (0, seconds) => (format!("Done in {}", duration(seconds)), false),
             (status, 0) => (format!("Exit {status}"), true),
@@ -66,7 +66,9 @@ impl Entry {
         };
         match self.by {
             By::User { is_cut_off: true, .. } => ("Ended with its terminal or connection".into(), true),
-            By::User { seconds, exit_status, .. } => ended(exit_status.unwrap_or(0), seconds),
+            By::User { seconds, exit_status: Some(status), .. } => ended(status, seconds),
+            By::User { seconds: 0, .. } => ("Ended".into(), false),
+            By::User { seconds, .. } => (format!("Ended after {}", duration(seconds)), false),
             By::Agent(LentEnd::Unknown) => ("Not finished".into(), false),
             By::Agent(LentEnd::Stopped) => ("Stopped waiting. It may still run there.".into(), true),
             By::Agent(LentEnd::Refused) => ("Not run, because it could change something".into(), true),

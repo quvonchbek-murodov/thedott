@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use uuid::Uuid;
 
 use crate::models::FileItem;
-use crate::models::file_item::{file_name, join};
+use crate::models::file_item::{file_name, join, parent};
 use crate::services::file_service::{FileError, FileService, LocalFileService, already_exists};
 use crate::services::{SshConnection, script};
 
@@ -107,8 +107,21 @@ impl Upload {
                 is_special: false,
             });
         }
-        let exists = |item: &&FileItem| files.info(&join(&directory, item.name())).is_ok();
-        let conflicts = items.iter().filter(exists).map(|item| item.name().to_string()).collect();
+        let mut conflicts = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let name = item.name();
+            if items[..index].iter().any(|other| other.name() == name) {
+                let message =
+                    format!("Several of these are named “{name}”, and only one of them can be in the folder.");
+                return Err(FileError::Message(message));
+            }
+            match files.info(&join(&directory, name)) {
+                Ok(_) => conflicts.push(name.to_string()),
+                Err(error) if error.is_missing() => {}
+                // Something may be there that would be replaced.
+                Err(error) => return Err(naming(name, error)),
+            }
+        }
         Ok(Self { files, items, directory, conflicts })
     }
 
@@ -184,7 +197,12 @@ pub fn download(
                 has_started = true;
                 continue;
             }
-            if item.is_special || item.is_symlink && files.info(&item.path).is_err() {
+            let is_broken = item.is_symlink && files.info(&item.path).is_err();
+            if is_broken {
+                // With the connection lost, every link seems to lead nowhere.
+                files.info(parent(&item.path))?;
+            }
+            if item.is_special || is_broken {
                 plan.skipped += 1;
                 continue;
             }

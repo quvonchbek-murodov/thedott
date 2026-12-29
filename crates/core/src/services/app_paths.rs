@@ -45,6 +45,11 @@ pub fn read_json<T: DeserializeOwned + Default>(file: &Path) -> T {
     }
 }
 
+/// The entries of a list that can be read.
+pub fn readable_entries<T: DeserializeOwned>(contents: &[u8]) -> Vec<T> {
+    serde_json::from_slice(contents).ok().and_then(readable_part).unwrap_or_default()
+}
+
 /// Leaves out single entries that another version of the app wrote, or a mistake by hand, so that not all are lost.
 fn readable_part<T: DeserializeOwned>(content: Value) -> Option<T> {
     let is_readable = |part| serde_json::from_value::<T>(part).is_ok();

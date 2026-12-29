@@ -10,7 +10,7 @@ use thedott_core::services::agent_sessions::limits::Limit;
 use thedott_core::services::program_resume::ResumeCommand;
 use thedott_core::services::{KeepAwake, ProgramState, ProgramStatus, Repository, coding_agents};
 
-use super::{CommitRequested, Review, Session, SessionEvent, Turn};
+use super::{CommitRequested, Review, Session, SessionEvent, Turn, pause};
 use crate::settings::Settings;
 
 /// A program can report more often than anyone wants to be told.
@@ -211,9 +211,8 @@ impl Session {
         }
         // A newer look replaces one that is still waiting.
         self.measuring = Some(cx.spawn(async move |this, cx| {
-            let mut pause = CONTEXT_PAUSE;
+            cx.background_executor().timer(CONTEXT_PAUSE).await;
             loop {
-                cx.background_executor().timer(pause).await;
                 // It may have begun another conversation by now.
                 let Ok(Some(agent)) = this.read_with(cx, |this, cx| this.local_agent(cx)) else { return };
                 let process = agent.process;
@@ -239,14 +238,15 @@ impl Session {
                     }
                     // The user is told when it can go on.
                     let is_worth_it = is_working || is_used_up || size.is_some();
-                    this.terminal.read(cx).front_process() == Some(process) && is_worth_it
+                    (this.terminal.read(cx).front_process() == Some(process) && is_worth_it).then_some(is_working)
                 });
-                // An error means that the terminal has closed.
-                if !goes_on.unwrap_or(false) {
-                    return;
+                // It grows during a long turn. Otherwise, only the user can change it, such as with `/clear`.
+                match goes_on {
+                    Ok(Some(true)) => cx.background_executor().timer(CONTEXT_INTERVAL).await,
+                    Ok(Some(false)) => pause(CONTEXT_INTERVAL, cx).await,
+                    // An error means that the terminal has closed.
+                    Ok(None) | Err(_) => return,
                 }
-                // It grows during a long turn, and commands of the agent can clear it.
-                pause = CONTEXT_INTERVAL;
             }
         }));
     }

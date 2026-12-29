@@ -114,6 +114,9 @@ impl Workspace {
             loop {
                 pause(LOOK_INTERVAL, cx).await;
                 let looked = this.update_in(cx, |this, window, cx| {
+                    if !window.visibility().is_visible() {
+                        return;
+                    }
                     for session in this.visible() {
                         // Behind another app, only what runs here is likely to change anything.
                         let is_running = session.read(cx).terminal.read(cx).running_command().is_some();

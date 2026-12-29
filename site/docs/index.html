@@ -353,9 +353,14 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <h2>What’s new</h2>
 <p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
 <h3>0.9.7</h3>
-<ul><li>Searching in the terminal marks all matches on screen and says how many there are, also in very long output, without holding up the window.</li>
-<li>In the light look, text that programs print in white can be read.</li>
+<ul><li>The files panel marks what has changed since the last commit: <b>M</b>, <b>A</b> for new files, and a dot on folders.</li>
+<li>The files can be used from the keyboard: <kbd>⌘L</kbd> goes to them, and the arrow keys, <kbd>↩</kbd>, <kbd>F2</kbd> and <kbd>⌘⌫</kbd> do the rest.</li>
+<li>Search in files shows where in the line the match is, and remembers the search, so <kbd>⇧⌘F</kbd>, <kbd>↓</kbd> and <kbd>↩</kbd> go to the next match.</li>
+<li>When a file has changed while you were editing it, <b>Keep both</b> puts your changes into the newer version, if they are in different places.</li>
+<li>What you write for a new agent task or as a next message is still there after closing the dialog by accident.</li>
 <li>Less memory and less work: the app needs about a quarter less memory after it starts, and long output takes less of the processor. The app starts faster. The overview and the Docker pane look less often while you work in another app, which servers notice too.</li>
+<li>Searching in the terminal marks all matches on screen and says how many there are, also in very long output, without holding up the window.</li>
+<li>In the light look, text that programs print in white can be read.</li>
 <li>Names of containers are no longer cut off for their state, “What agents get” names agents without anything in one line, and “Run on several hosts” leads to adding a host while there are none.</li>
 <li><kbd>⇧⌘]</kbd> and <kbd>⇧⌘[</kbd> go to the next and previous terminal, as do <kbd>⌃Tab</kbd> and <kbd>⌃⇧Tab</kbd>. Quick open lists the commands you used last first.</li>
 <li>Searching with several words works in the timeline, recent changes, pull requests and conversations, and quick open leaves out commands that hardly fit.</li>
@@ -367,7 +372,8 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>In a small window, the files take the place of the sidebar, long lists such as the timeline end inside the window, and the review and other panes get more room.</li>
 <li>For agents: messages in the queue go out once you have erased what you had begun to type, a question that follows another one at once is notified too, and the branch in the title is current after each turn. After a restart of the app, an agent that is still at work keeps the Mac awake again.</li>
 <li>Git’s usual refusals, such as in a folder without a project, are explained in plain words.</li>
-<li>Quick open understands <code>main.rs:42</code> and <code>:42</code>.</li><li>The question before risky commands also comes for <code>rc-service</code>, for commands behind <code>xargs --max-args 1</code> and the like, and when you press Control-J. A server keeps its protected contexts and profiles when you change its address.</li>
+<li>Quick open understands <code>main.rs:42</code> and <code>:42</code>.</li>
+<li>The question before risky commands also comes for <code>rc-service</code>, for commands behind <code>xargs --max-args 1</code> and the like, and when you press Control-J. A server keeps its protected contexts and profiles when you change its address.</li>
 <li>The overview shows full ZFS pools and shares, works with old versions of BusyBox, and leaves out <code>sudo</code> wherever you are logged in as root.</li>
 <li>Long logs take less of the processor, and <code>docker ps</code> no longer makes Docker measure its space again.</li>
 <li>Changes name new files that are too large to be included, and work with git before 1.8.5. Your comments on each project stay while you review another, “Discard all” asks again if an agent has gone on meanwhile, and in large projects the list is read less often.</li>
@@ -379,13 +385,8 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>The overview keeps restarting and stopping a container behind <b>…</b>, so there is room for its state. The robot next to one that fails sends what is wrong to an agent.</li>
 <li>After you change how a host is reached, such as its jump host, files that were open can be saved again. Quick open finds hosts by <code>address:port</code>.</li>
 <li>Deleting a worktree asks once, and names the agent that this stops. The suggested commit message is selected, so typing replaces it.</li>
-<li>When a file has changed while you were editing it, <b>Keep both</b> puts your changes into the newer version, if they are in different places.</li>
 <li>An open overview is dimmed while the server isn’t answering, and comes back after reconnecting.</li>
 <li><b>New file</b> and <b>New folder</b> take a path such as <code>docs/notes.md</code>, and create the folders that are missing.</li>
-<li>The files panel marks what has changed since the last commit: <b>M</b>, <b>A</b> for new files, and a dot on folders.</li>
-<li>Search in files shows where in the line the match is, and remembers the search, so <kbd>⇧⌘F</kbd>, <kbd>↓</kbd> and <kbd>↩</kbd> go to the next match.</li>
-<li>The files can be used from the keyboard: <kbd>⌘L</kbd> goes to them, and the arrow keys, <kbd>↩</kbd>, <kbd>F2</kbd> and <kbd>⌘⌫</kbd> do the rest.</li>
-<li>What you write for a new agent task or as a next message is still there after closing the dialog by accident.</li>
 <li>If one value in the saved settings can’t be read, only that one is reset, and not all of them.</li>
 </ul>
 <h3>0.9.6</h3>

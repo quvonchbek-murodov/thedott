@@ -201,7 +201,8 @@ pub struct Session {
     shared_codex: shared_codex::SharedCodex,
     review: Option<Entity<Review>>,
     /// What the user hasn’t finished in the changes that were closed.
-    kept_review: Option<ReviewKept>,
+    /// One for each repository.
+    kept_reviews: Vec<ReviewKept>,
     /// Changes that were closed while files were being discarded, which can only be brought back once that is done.
     changing_review: Option<Entity<Review>>,
     monitor: Option<Entity<Monitor>>,
@@ -299,7 +300,7 @@ impl Session {
             codex: agent_turns::CodexState::default(),
             shared_codex: shared_codex::SharedCodex::default(),
             review: None,
-            kept_review: None,
+            kept_reviews: Vec::new(),
             changing_review: None,
             monitor: None,
             log: None,

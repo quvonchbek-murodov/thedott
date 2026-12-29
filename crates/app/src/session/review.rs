@@ -80,12 +80,16 @@ pub enum Row {
     Draft,
     /// Says how many files aren’t in the list.
     MoreFiles(usize),
+    /// Says which files are left out for their size.
+    TooLarge,
 }
 
 /// What must not be lost when the changes are closed: remarks that haven’t been sent, and what can be brought back.
 pub struct Kept {
+    /// The server of the repository, or `None` for this Mac.
+    server: Option<String>,
     /// The folder of the repository.
-    pub directory: String,
+    directory: String,
     comments: Vec<Comment>,
     /// The place of the comment that was being written, the line there, and the text.
     draft: Option<(Place, String, String)>,
@@ -97,6 +101,10 @@ pub struct Kept {
 }
 
 impl Kept {
+    pub fn is_of(&self, repository: &Repository) -> bool {
+        self.server == repository.server() && self.directory == repository.directory()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.comments.is_empty() && self.draft.is_none() && self.discarded.is_empty() && self.message.is_empty()
     }
@@ -142,6 +150,8 @@ pub struct Review {
     loading: Option<Task<()>>,
     /// Files that other worktrees have changed too, with the names of these.
     elsewhere: HashMap<String, Vec<String>>,
+    /// Whether something may have changed since the files are being read.
+    is_outdated: bool,
     looking_elsewhere: Option<Task<()>>,
     looked_elsewhere: Option<Instant>,
     /// Files are being discarded or brought back.
@@ -229,6 +239,7 @@ impl Review {
             problem: None,
             loading: None,
             elsewhere: HashMap::new(),
+            is_outdated: false,
             looking_elsewhere: None,
             looked_elsewhere: None,
             changing: None,
@@ -266,6 +277,7 @@ impl Review {
         let text = self.input.read(cx).value().to_string();
         let draft = self.draft.take().filter(|_| !text.is_empty());
         Kept {
+            server: self.repository.server(),
             directory: self.repository.directory().into(),
             comments: std::mem::take(&mut self.comments),
             draft: draft.map(|(place, code)| (place, code, text)),
@@ -324,6 +336,12 @@ impl Review {
     /// How many files have changed besides those in the list.
     pub fn more_files(&self) -> usize {
         self.changes.as_ref().map_or(0, |changes| changes.more)
+    }
+
+    /// The new files that a commit would leave out, or the first of them.
+    pub fn too_large(&self) -> &[String] {
+        let changes = self.changes.as_ref().filter(|_| self.base == Base::LastCommit);
+        changes.map_or(&[], |changes| &changes.too_large)
     }
 
     pub fn problem(&self) -> Option<&String> {
@@ -427,6 +445,7 @@ impl Review {
 
     fn compare_with(&mut self, base: Base, cx: &mut Context<Self>) {
         self.base = base;
+        self.loading = None;
         self.is_describing = false;
         self.changes = None;
         self.problem = None;
@@ -444,6 +463,7 @@ impl Review {
             && (Some(state) == self.turn.as_ref() || !is_kept(state))
         {
             self.base = Base::Snapshot(turn.clone());
+            self.loading = None;
         }
         (self.turn, self.turns) = (turn, turns);
         self.refresh(cx);
@@ -453,6 +473,11 @@ impl Review {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         // That ends with reading them.
         if self.changing.is_some() {
+            return;
+        }
+        // What has begun can’t be stopped, so another one at the same time would only make both slower.
+        self.is_outdated = self.loading.is_some();
+        if self.is_outdated {
             return;
         }
         self.looking_elsewhere = None;
@@ -475,10 +500,11 @@ impl Review {
                     Ok(changes) => {
                         this.problem = None;
                         this.leave_out_new(&changes);
-                        let is_same = this
-                            .changes
-                            .as_ref()
-                            .is_some_and(|current| current.more == changes.more && current.files == changes.files);
+                        let is_same = this.changes.as_ref().is_some_and(|current| {
+                            current.more == changes.more
+                                && current.files == changes.files
+                                && current.too_large == changes.too_large
+                        });
                         let is_first = this.changes.is_none();
                         this.changes = Some(changes);
                         if !is_same {
@@ -497,6 +523,9 @@ impl Review {
                         this.update_read(cx);
                         this.update_rows();
                     }
+                }
+                if this.is_outdated {
+                    this.refresh(cx);
                 }
                 cx.notify();
             });
@@ -601,6 +630,9 @@ impl Review {
         }
         if self.more_files() > 0 {
             rows.push(Row::MoreFiles(self.more_files()));
+        }
+        if !self.too_large().is_empty() {
+            rows.insert(0, Row::TooLarge);
         }
         // The lines of these are gone or folded, but the comments may still matter.
         let lost = (0..self.comments.len()).filter(|index| !is_placed[*index]).map(Row::Comment);

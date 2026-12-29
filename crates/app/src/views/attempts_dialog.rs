@@ -245,7 +245,8 @@ impl AttemptsDialog {
 fn outcome(connection: Option<Arc<SshConnection>>, attempt: &Attempt) -> Result<Outcome, FileError> {
     let repository = Repository::new(connection, attempt.path.clone());
     let changes = repository.changes(&Base::Snapshot(attempt.start.clone()))?;
-    let has_uncommitted = !repository.changes(&Base::LastCommit)?.files.is_empty();
+    let uncommitted = repository.changes(&Base::LastCommit)?;
+    let has_uncommitted = !uncommitted.files.is_empty() || !uncommitted.too_large.is_empty();
     let count = |file: ChangedFile| (file.path, (file.added, file.removed));
     Ok(Outcome { files: changes.files.into_iter().map(count).collect(), has_uncommitted })
 }

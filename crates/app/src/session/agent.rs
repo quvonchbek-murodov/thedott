@@ -7,7 +7,6 @@ use thedott_core::models::file_item::file_name;
 use thedott_core::services::agent_sessions::RunningAgent;
 use thedott_core::services::agent_sessions::context::ContextSize;
 use thedott_core::services::agent_sessions::limits::Limit;
-use thedott_core::services::code_changes::Base;
 use thedott_core::services::program_resume::ResumeCommand;
 use thedott_core::services::{KeepAwake, ProgramState, ProgramStatus, Repository, coding_agents};
 
@@ -313,7 +312,7 @@ impl Session {
         self.remembering = None;
         self.counting = None;
         self.check = None;
-        if let Some(kept) = &mut self.kept_review {
+        for kept in &mut self.kept_reviews {
             kept.discarded.clear();
         }
     }
@@ -353,7 +352,7 @@ impl Session {
         let kept = review.update(cx, |review, cx| review.take_kept(cx));
         // Remarks about another project are still to be sent once the user is back there.
         if !kept.is_empty() {
-            self.kept_review = Some(kept);
+            self.kept_reviews.push(kept);
         }
     }
 
@@ -428,8 +427,8 @@ impl Session {
             return self.send_next(cx);
         };
         self.counting = Some(cx.spawn(async move |this, cx| {
-            let changes = cx.background_executor().spawn(async move { repository.changes(&Base::Snapshot(turn)) });
-            let Ok(changes) = changes.await else {
+            let counted = cx.background_executor().spawn(async move { repository.count_since(&turn) });
+            let Ok((files, added, removed)) = counted.await else {
                 // Fails only if the terminal has closed.
                 let _ = this.update(cx, |this, cx| {
                     this.counting = None;
@@ -437,14 +436,10 @@ impl Session {
                 });
                 return;
             };
-            let sum = |count: fn(&thedott_core::services::code_changes::ChangedFile) -> usize| {
-                changes.files.iter().map(count).sum()
-            };
-            let counts = (sum(|file| file.added), sum(|file| file.removed));
             // Fails only if the terminal has closed.
             let _ = this.update(cx, |this, cx| {
                 this.counting = None;
-                this.turn_changes = (!changes.files.is_empty()).then_some(counts);
+                this.turn_changes = (files > 0).then_some((added, removed));
                 if this.turn_changes.is_some() {
                     this.check_turn(cx);
                 }
@@ -475,7 +470,8 @@ impl Session {
                 self.review = Some(review);
                 return cx.notify();
             }
-            let kept = self.kept_review.take_if(|kept| kept.directory == repository.directory());
+            let place = self.kept_reviews.iter().position(|kept| kept.is_of(&repository));
+            let kept = place.map(|place| self.kept_reviews.remove(place));
             let marks = self.stores.read_marks.clone();
             let review = cx.new(|cx| Review::new(repository, turn, turns, kept, marks, window, cx));
             cx.observe(&review, |_, _, cx| cx.notify()).detach();

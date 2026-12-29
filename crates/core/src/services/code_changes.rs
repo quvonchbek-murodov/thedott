@@ -79,8 +79,10 @@ add_all() {
   g ls-files -o --exclude-standard -z > "$STORE/found"
   choose_threshold found
   # Very large new files are most likely not code, and copying them would take long.
-  xargs -0 sh -c 'for f do { [ -r "$f" ] || [ -L "$f" ]; } && printf "./%s\0" "$f"; done; :' sh < "$STORE/found" |
-    xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune \( -type l -o -type f -size -16384 \) -print0' sh |
+  xargs -0 sh -c 'for f do { [ -r "$f" ] || [ -L "$f" ]; } && printf "./%s\0" "$f"; done; :' sh \
+    < "$STORE/found" > "$STORE/readable"
+  xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune -type f ! -size -16384 -print0' sh < "$STORE/readable" > "$STORE/large"
+  xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -prune \( -type l -o -type f -size -16384 \) -print0' sh < "$STORE/readable" |
     g $threshold update-index --add --remove -z --stdin
 }
 said=$(add_all 2>&1) || { use_own_path; said=$(add_all 2>&1); } || { printf '%s\n' "$said" >&2; exit 1; }
@@ -92,8 +94,9 @@ EMPTY=$(g hash-object -w -t tree /dev/null) || exit 1
 /// `AFTER` tells how the files are then, and `problem` what went wrong. Submodules are left alone.
 const PUT_BACK: &str = r#"
 list_changes() {
+  # Versions of git before 1.8.5 don’t know small letters, which leave out a kind.
   g diff-tree -r -z --ignore-submodules=all --name-only --diff-filter=A "$@" > "$STORE/new" || return 1
-  g diff-tree -r -z --ignore-submodules=all --name-only --diff-filter=a "$@" > "$STORE/old" || return 1
+  g diff-tree -r -z --ignore-submodules=all --name-only --diff-filter=DMT "$@" > "$STORE/old" || return 1
   ! g diff-tree -r --diff-filter=T "$@" | grep -Eq '^:(160000|[0-7]+ 160000)' ||
     { echo 'A file has become a repository of its own here, or the other way round. Change that by hand.' >&2; return 1; }
 }
@@ -351,7 +354,7 @@ unset GIT_INDEX_FILE
 export GIT_LITERAL_PATHSPECS=1
 # Hooks may have committed more. Without this, it would look as if that had been taken back.
 "$git" diff-tree -r -z --no-renames --name-only --diff-filter=D "${HEAD_NOW:-$EMPTY}" HEAD -- > "$STORE/gone"
-"$git" diff-tree -r -z --no-renames --name-only --diff-filter=d "${HEAD_NOW:-$EMPTY}" HEAD -- > "$STORE/kept"
+"$git" diff-tree -r -z --no-renames --name-only --diff-filter=AMT "${HEAD_NOW:-$EMPTY}" HEAD -- > "$STORE/kept"
 waited=0
 until take HEAD 2>/dev/null; do
   waited=$((waited + 1))
@@ -498,6 +501,8 @@ pub struct Changes {
     pub files: Vec<ChangedFile>,
     /// How many files have changed besides these.
     pub more: usize,
+    /// New files that are left out because they are very large, or the first of them.
+    pub too_large: Vec<String>,
 }
 
 impl Changes {
@@ -608,13 +613,32 @@ impl Repository {
         // Compared with an earlier state, a file isn’t gone only because git ignores it now.
         let keep = if matches!(base, Base::Snapshot(_)) { "keep_existing 2>/dev/null\n" } else { "" };
         let body = format!(
-            "{SHOW_CHANGES}{PUT_BACK}{KEEP_EXISTING}{}{keep}printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
+            "{SHOW_CHANGES}{PUT_BACK}{KEEP_EXISTING}{}{keep}\
+             tr '\\n\\0' '\\001\\n' < \"$STORE/large\" | sed 's/^\\.\\///' | head -n 20; printf '\\0'\n\
+             printf '%s\\0%s\\0%s\\0' \"$root\" \"$NEW\" \"$HEAD_NOW\"\n\
              show_changes \"$BASE\" \"$NEW\" g",
             set_base(base)?
         );
-        let mut changes = parse(&self.run(&body)?)?;
+        let output = self.run(&body)?;
+        let end = output.iter().position(|byte| *byte == 0).ok_or(FileError::Malformed)?;
+        let mut changes = parse(&output[end + 1..])?;
+        changes.too_large = String::from_utf8_lossy(&output[..end]).lines().map(String::from).collect();
         env_files::mark_missing(&mut changes, self.connection.as_deref());
         Ok(changes)
+    }
+
+    /// How many files have changed since a snapshot, and how many lines were added and removed.
+    pub fn count_since(&self, state: &str) -> Result<(usize, usize, usize), FileError> {
+        let body = format!(
+            "{PUT_BACK}{KEEP_EXISTING}{}keep_existing 2>/dev/null\n\
+             g -c core.bigFileThreshold=16m diff-tree -r -M --numstat \"$BASE\" \"$NEW\" |\n\
+             awk '{{ added += $1; removed += $2 }} END {{ print NR, added + 0, removed + 0 }}'",
+            set_base(&Base::Snapshot(state.into()))?
+        );
+        let output = String::from_utf8_lossy(&self.run(&body)?).into_owned();
+        let mut numbers = output.split_whitespace().map_while(|number| number.parse().ok());
+        let mut next = || numbers.next().ok_or(FileError::Malformed);
+        Ok((next()?, next()?, next()?))
     }
 
     /// What has changed in a file since it had these contents. They are among the copies if this has seen the file then, or
@@ -920,7 +944,7 @@ fn parse(output: &[u8]) -> Result<Changes, FileError> {
     for file in &mut files {
         file.hints = review_hints::hints(file);
     }
-    Ok(Changes { root, state, head, files, more })
+    Ok(Changes { root, state, head, files, more, too_large: Vec::new() })
 }
 
 /// Reads `:100644 100755 <old name> <new name> M`: what a file holds now, and the letter for what happened to it.

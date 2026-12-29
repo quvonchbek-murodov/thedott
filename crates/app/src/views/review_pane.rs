@@ -541,8 +541,21 @@ fn more_commits(review: &Entity<Review>, cx: &App) -> impl IntoElement + use<> {
     )
 }
 
+/// Says which new files a commit doesn’t include.
+fn left_out(files: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let names = files.iter().take(SHOWN).map(|file| without_disguises(file)).collect::<Vec<_>>().join(", ");
+    let more = if files.len() > SHOWN { " and more" } else { "" };
+    format!("Too large to be shown or committed here: {names}{more}. You can add them with git in the terminal.")
+}
+
 fn confirm_discard(review: Entity<Review>, window: &mut Window, cx: &mut App) {
     let count = review.read(cx).files().len() + review.read(cx).more_files();
+    if count == 0 {
+        return;
+    }
+    let state = |review: &Review| (review.base().clone(), review.changes().map(|changes| changes.state.clone()));
+    let asked = state(review.read(cx));
     let question = if count == 1 {
         "Discard the changes in 1 file?".into()
     } else {
@@ -558,12 +571,22 @@ fn confirm_discard(review: Entity<Review>, window: &mut Window, cx: &mut App) {
          project."
     );
     let answer = window.prompt(PromptLevel::Critical, &question, Some(&detail), &answers, cx);
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            cx.update(|cx| review.update(cx, |review, cx| review.discard(None, cx)));
-        }
-    })
-    .detach();
+    window
+        .spawn(cx, async move |cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            // Fails only if the window has closed.
+            let _ = cx.update(|window, cx| {
+                // An agent may have changed the files in the meantime, or begun another turn.
+                if state(review.read(cx)) == asked {
+                    review.update(cx, |review, cx| review.discard(None, cx));
+                } else {
+                    confirm_discard(review, window, cx);
+                }
+            });
+        })
+        .detach();
 }
 
 fn counts(added: usize, removed: usize, cx: &App) -> impl IntoElement + use<> {
@@ -636,6 +659,7 @@ impl Rows {
                 let files = if count == 1 { "1 more file has".into() } else { format!("{count} more files have") };
                 remark_row(format!("{files} changed. That is too much to list here."), cx)
             }
+            Some(ReviewRow::TooLarge) => remark_row(left_out(self.review.read(cx).too_large()), cx),
             None => div().into_any_element(),
         }
     }
@@ -867,6 +891,7 @@ impl RenderOnce for ReviewPane {
             ui::empty_state(IconName::LoaderCircle, "Looking for changes…", "", cx).into_any_element()
         } else if is_empty {
             let detail = match review.base() {
+                Base::LastCommit if !review.too_large().is_empty() => &left_out(review.too_large()),
                 Base::LastCommit => "Every file is as it was in the last commit. Earlier commits are under History.",
                 Base::Branch => "This branch has no changes compared with the main branch.",
                 Base::Commit(_) => "This commit changed no files.",

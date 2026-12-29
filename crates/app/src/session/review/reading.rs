@@ -95,7 +95,7 @@ impl Review {
     fn set_current_row(&mut self, row: usize) {
         let file = |row: &Row| match row {
             Row::File(file) | Row::NoLines(file) | Row::Line(file, _) => Some(*file),
-            Row::Comment(_) | Row::Draft | Row::MoreFiles(_) => None,
+            Row::Comment(_) | Row::Draft | Row::MoreFiles(_) | Row::TooLarge => None,
         };
         let (above, below) = self.rows.split_at(self.rows.len().min(row + 1));
         let file = above.iter().rev().find_map(file).or_else(|| below.iter().find_map(file));

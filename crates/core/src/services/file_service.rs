@@ -121,9 +121,18 @@ pub(crate) fn already_exists(path: &str) -> FileError {
     FileError::Message(format!("“{}” already exists.", file_name(path)))
 }
 
-/// Where a file is kept until all of it has arrived.
+/// Where a file is kept until all of it has arrived. One that a lost connection leaves behind says what made it.
 fn unfinished(path: &str) -> String {
-    join(parent(path), &format!(".{}.part", Uuid::new_v4().simple()))
+    join(parent(path), &format!(".thedott-{}.part", Uuid::new_v4().simple()))
+}
+
+/// The old file may be half overwritten, so the new one stays.
+fn incomplete(path: &str, temporary: &str, error: &FileError) -> FileError {
+    FileError::Message(format!(
+        "“{}” may be incomplete now. The new file is beside it as “{}”. {error}",
+        file_name(path),
+        file_name(temporary)
+    ))
 }
 
 pub struct LocalFileService;
@@ -264,17 +273,28 @@ impl RemoteFileService {
     }
 
     /// Sends the contents to a file beside the one at `path` first, so that a lost connection or a full disk
-    /// doesn’t leave half of it. `None` if there is nothing to lose, or the server can’t copy.
+    /// doesn’t leave half of it. `None` if there is nothing to lose, or the file can’t be changed anyway.
     fn write_safely(&self, path: &str, contents: &[u8]) -> Option<Result<()>> {
         let is_file = |file: Attributes| file.is_file() && file.size > 0;
-        if contents.is_empty() || !self.client.can_copy() || !self.client.attributes(path).is_ok_and(is_file) {
+        if contents.is_empty() || !self.client.attributes(path).is_ok_and(is_file) {
+            return None;
+        }
+        if !self.client.can_copy() && !self.client.can_write(path) {
             return None;
         }
         let temporary = unfinished(path);
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE;
         let sent = self.client.write(&temporary, &mut &*contents, flags, Some(PRIVATE));
         let result = match sent {
-            Ok(()) => self.client.overwrite(path, &temporary, contents.len() as u64),
+            Ok(()) if self.client.can_copy() => self.client.overwrite(path, &temporary, contents.len() as u64),
+            // Older servers can’t copy, so all of it is sent again.
+            Ok(()) => {
+                let flags = OpenFlags::WRITE | OpenFlags::TRUNCATE;
+                if let Err(error) = self.client.write(path, &mut &*contents, flags, None) {
+                    return Some(Err(incomplete(path, &temporary, &error)));
+                }
+                Ok(())
+            }
             // A folder that is closed to the user says so, and then the file itself may still be open to them.
             Err(FileError::Status { code: status::FAILURE, .. }) => Err(FileError::Message(
                 "The server didn’t take all of the text, so the file is as it was. Its disk may be full.".into(),
@@ -407,12 +427,7 @@ impl FileService for RemoteFileService {
         let result = match copied {
             Ok(None) => self.client.replace(&temporary, &target),
             Ok(Some(Err(error))) => {
-                // The old file may be half overwritten, so the new one stays.
-                let name = file_name(&target);
-                return Err(FileError::Message(format!(
-                    "“{name}” may be incomplete now. The new file is beside it as “{}”. {error}",
-                    file_name(&temporary)
-                )));
+                return Err(incomplete(&target, &temporary, &error));
             }
             Ok(Some(Ok(()))) => {
                 let _ = self.client.remove_file(&temporary);

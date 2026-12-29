@@ -156,6 +156,25 @@ impl Workspace {
                 }
             }
             let by_force = contents.has_changes || contents.has_submodules;
+            // Without force, git itself refuses to delete changes that have come up since the question.
+            if by_force && !contents.has_changes {
+                let looked = background.spawn({
+                    let (connection, path) = (connection.clone(), path.clone());
+                    async move { worktrees::contents(connection.as_deref(), &path) }
+                });
+                let problem = match looked.await {
+                    Ok(now) if now.has_changes => Some("It has changes now that aren’t committed.".to_string()),
+                    Ok(_) => None,
+                    Err(error) => Some(error.to_string()),
+                };
+                if let Some(problem) = problem {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.stay_open(cx);
+                        prompt::show_error(NOT_DELETED, &problem, window, cx);
+                    });
+                    return false;
+                }
+            }
             let removed =
                 background.spawn(async move { worktrees::remove(connection.as_deref(), &path, by_force) }).await;
             let is_removed = removed.is_ok();

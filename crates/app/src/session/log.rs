@@ -14,7 +14,7 @@ use crate::terminal::{TerminalView, TerminalViewEvent};
 /// Output can come much faster than anyone reads.
 const PAUSE: Duration = Duration::from_millis(400);
 /// How many times longer than reading the pause is at least, because a long output takes a while each time.
-const REST: u32 = 10;
+const REST: u32 = 20;
 /// After this long without being drawn, it is out of sight.
 const HIDDEN_AFTER: Duration = Duration::from_secs(2);
 const LONGEST_NOTICE: usize = 200;

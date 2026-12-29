@@ -1,10 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
 use thedott_core::models::FileItem;
 use thedott_core::models::file_item::parent;
 use thedott_core::services::FileService;
+
+/// How often a server is asked at least.
+const LONGEST_REST: Duration = Duration::from_secs(15);
 
 /// The folder shown in the file panel and the folders opened inside it.
 #[derive(Default)]
@@ -16,6 +20,9 @@ pub struct FileTree {
     files: Option<Arc<dyn FileService>>,
     /// How many folders are being read.
     loading: usize,
+    looked_at: Option<Instant>,
+    /// When something was different from before, or likely to be.
+    changed_at: Option<Instant>,
 }
 
 /// A line in the file panel.
@@ -55,9 +62,21 @@ impl FileTree {
         }
     }
 
+    /// Looks from time to time. A server where nothing changes is asked less often, because each folder on screen is sent
+    /// again.
+    pub fn look_in_turn(&mut self, cx: &mut Context<Self>) {
+        let is_local = self.files.as_ref().is_none_or(|files| files.is_local());
+        let quiet = self.changed_at.map_or(Duration::ZERO, |time| time.elapsed());
+        let is_due = is_local || self.looked_at.is_none_or(|time| time.elapsed() >= LONGEST_REST.min(quiet / 4));
+        if self.loading == 0 && is_due {
+            self.refresh(cx);
+        }
+    }
+
     /// Shows what other programs have changed. A slow server isn’t asked again before it has answered.
     pub fn look_again(&mut self, cx: &mut Context<Self>) {
         if self.loading == 0 {
+            self.changed_at = Some(Instant::now());
             self.refresh(cx);
         }
     }
@@ -65,6 +84,7 @@ impl FileTree {
     /// Reloads the folders on screen.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
+        self.looked_at = Some(Instant::now());
         let open: Vec<String> = self.expanded.iter().filter(|path| self.is_shown(path, &root)).cloned().collect();
         self.load(root, cx);
         for directory in open {
@@ -137,6 +157,7 @@ impl FileTree {
                         }
                     }
                 }
+                this.changed_at = Some(Instant::now());
                 cx.notify();
             });
         })

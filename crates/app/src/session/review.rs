@@ -171,6 +171,8 @@ pub struct Review {
     /// What to say about the changes in the commit.
     pub message: Entity<InputState>,
     is_describing: bool,
+    /// The files that have been in the list since the user began to describe the commit. `None` before there is one.
+    described: Option<HashSet<String>>,
     /// Files that the user doesn’t want in the commit.
     left_out: HashSet<String>,
     outcome: Option<Outcome>,
@@ -256,6 +258,7 @@ impl Review {
             discarded: Vec::new(),
             message,
             is_describing: false,
+            described: None,
             left_out: HashSet::new(),
             outcome: None,
         };
@@ -730,6 +733,8 @@ impl Review {
             self.set_base(Base::LastCommit, cx);
         }
         self.is_describing = true;
+        let paths = |changes: &Changes| changes.files.iter().map(|file| file.path.clone()).collect();
+        self.described = self.changes.as_ref().map(paths);
         self.left_out.clear();
         self.outcome = None;
         self.message.update(cx, |input, cx| {
@@ -750,12 +755,15 @@ impl Review {
 
     /// A file that comes up while the user describes the commit may go unnoticed.
     fn leave_out_new(&mut self, changes: &Changes) {
-        let Some(shown) = self.changes.as_ref().filter(|_| self.is_describing) else { return };
-        let paths: HashSet<_> = shown.files.iter().map(|file| &file.path).collect();
-        let is_shown = |path: &String| paths.contains(path);
+        if !self.is_describing {
+            return;
+        }
+        let described = self.described.get_or_insert_with(|| changes.files.iter().map(|it| it.path.clone()).collect());
+        let is_shown = |path: &String| described.contains(path);
         let new =
             changes.files.iter().filter(|file| !is_shown(&file.path) && !file.old_path.as_ref().is_some_and(is_shown));
         self.left_out.extend(new.map(|file| file.path.clone()));
+        described.extend(changes.files.iter().map(|file| file.path.clone()));
     }
 
     pub fn is_chosen(&self, file: &ChangedFile) -> bool {

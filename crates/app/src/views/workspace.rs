@@ -102,7 +102,7 @@ impl Workspace {
                 this.mark_seen(cx);
                 for session in this.visible() {
                     session.update(cx, |session, cx| {
-                        session.look_again(window, cx);
+                        session.look_again(false, window, cx);
                         session.mark_changed_files(cx);
                         session.refresh_review(cx);
                     });
@@ -118,7 +118,7 @@ impl Workspace {
                         // Behind another app, only what runs here is likely to change anything.
                         let is_running = session.read(cx).terminal.read(cx).running_command().is_some();
                         if is_running || window.is_window_active() {
-                            session.update(cx, |session, cx| session.look_again(window, cx));
+                            session.update(cx, |session, cx| session.look_again(true, window, cx));
                         }
                     }
                 });

@@ -42,7 +42,7 @@ impl Session {
                     });
                     note_done(finished, false, cx);
                 }
-                self.look_again(window, cx);
+                self.look_again(false, window, cx);
                 self.refresh_review(cx);
                 self.cluster_command_finished(&finished.command, cx);
                 self.offered_help =

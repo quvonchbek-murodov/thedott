@@ -15,7 +15,7 @@ use crate::prompt;
 use crate::saved_state::{Draft, SavedDocument, SavedTerminal};
 use crate::settings::Settings;
 
-/// How long closing a terminal waits for a save. One with `sudo` can wait for a password forever.
+/// How long closing a file or a terminal waits for a save. One with `sudo` can wait for a password forever.
 const SAVING_PATIENCE: Duration = Duration::from_secs(10);
 
 pub(super) struct OpenRequest {
@@ -294,7 +294,8 @@ impl Session {
     }
 
     /// Shows what other programs, such as an agent, have changed in the file in front and in the file panel.
-    pub fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `is_routine` if nothing has happened that is likely to have changed them.
+    pub fn look_again(&mut self, is_routine: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.status != SessionStatus::Running {
             return;
         }
@@ -303,7 +304,7 @@ impl Session {
             self.reload_changed(window, cx);
         }
         if Settings::get(cx).shows_files {
-            self.tree.update(cx, |tree, cx| tree.look_again(cx));
+            self.tree.update(cx, |tree, cx| if is_routine { tree.look_in_turn(cx) } else { tree.look_again(cx) });
             self.follow_changed_files(cx);
         }
         self.look_at_kubeconfig(cx);
@@ -564,9 +565,16 @@ impl Session {
     }
 
     pub fn close(&mut self, document: Entity<Document>, window: &mut Window, cx: &mut Context<Self>) {
-        let confirming = self.confirm_loss(document.clone(), window, cx);
+        let saving = document.read(cx).is_saving().then(|| document.read(cx).saving.clone());
         cx.spawn_in(window, async move |this, cx| {
-            if confirming.await {
+            // It may be all that was to be saved.
+            if let Some(saving) = saving {
+                select(saving.lock(), cx.background_executor().timer(SAVING_PATIENCE)).await;
+            }
+            let confirming = this.update_in(cx, |this, window, cx| this.confirm_loss(document.clone(), window, cx));
+            if let Ok(confirming) = confirming
+                && confirming.await
+            {
                 // Fails only if the window has closed.
                 let _ = this.update_in(cx, |this, window, cx| this.remove(&document, window, cx));
             }
@@ -679,9 +687,9 @@ impl Session {
                             PromptLevel::Critical,
                             &format!("“{name}” is still being saved"),
                             Some("If you close this terminal now, the file may be left incomplete."),
-                            &[PromptButton::cancel("Cancel"), PromptButton::new("Close anyway")],
+                            &[PromptButton::new("Close anyway"), PromptButton::cancel("Cancel")],
                         );
-                        if answer.await != Ok(1) {
+                        if answer.await != Ok(0) {
                             return false;
                         }
                         is_waiting = false;

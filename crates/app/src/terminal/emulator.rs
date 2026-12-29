@@ -544,6 +544,11 @@ impl OutputReader {
         }
     }
 
+    /// Draws what a program has printed as one update without having ended it, because what follows belongs after it.
+    fn finish_update(&mut self, term: &mut Term<Listener>) {
+        self.draw(term, |processor, term| processor.stop_sync(term));
+    }
+
     fn process(&mut self, bytes: &[u8]) {
         let pieces = self.scanner.scan(bytes);
         let shared = self.term.clone();
@@ -568,6 +573,7 @@ impl OutputReader {
                 Piece::Picture(report) => {
                     // Unpacking takes a moment, during which the window has to be able to draw. Only one is unpacked at a
                     // time, because a few bytes can become a very large picture.
+                    self.finish_update(&mut term);
                     drop(term);
                     let events = self.picture_reader.read(&report);
                     term = shared.lock();
@@ -583,6 +589,7 @@ impl OutputReader {
                 }
                 Piece::Event { event, is_server } => {
                     if matches!(event, ShellEvent::Prompt { .. }) {
+                        self.finish_update(&mut term);
                         self.prompt += 1;
                         // The program may have ended in the middle of a picture.
                         self.picture_reader.forget_unfinished();

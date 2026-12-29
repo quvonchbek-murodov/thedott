@@ -302,14 +302,24 @@ impl RemoteFileService {
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE;
         let sent = self.client.write(&temporary, &mut &*contents, flags, Some(PRIVATE));
         let result = match sent {
-            Ok(()) if self.client.can_copy() => self.client.overwrite(path, &temporary, contents.len() as u64),
-            // Older servers can’t copy, so all of it is sent again.
             Ok(()) => {
-                let flags = OpenFlags::WRITE | OpenFlags::TRUNCATE;
-                if let Err(error) = self.client.write(path, &mut &*contents, flags, None) {
-                    return Some(Err(incomplete(path, &temporary, &error)));
+                let send_again = || {
+                    let flags = OpenFlags::WRITE | OpenFlags::TRUNCATE;
+                    self.client.write(path, &mut &*contents, flags, None)
+                };
+                let written = match self.client.can_copy() {
+                    true => match self.client.overwrite(path, &temporary, contents.len() as u64) {
+                        Err(error @ FileError::Status { .. }) if !error.is_denied() => send_again(),
+                        written => written,
+                    },
+                    // Older servers can’t copy.
+                    false => send_again(),
+                };
+                match written {
+                    // The file beside it may be the only whole one now.
+                    Err(error) if !error.is_denied() => return Some(Err(incomplete(path, &temporary, &error))),
+                    written => written,
                 }
-                Ok(())
             }
             // A folder that is closed to the user says so, and then the file itself may still be open to them.
             Err(FileError::Status { code: status::FAILURE, .. }) => Err(FileError::Message(

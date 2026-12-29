@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures::future::{Either, select};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::FileInfo;
@@ -12,6 +14,9 @@ use super::{Document, Session, SessionEvent, SessionStatus};
 use crate::prompt;
 use crate::saved_state::{Draft, SavedDocument, SavedTerminal};
 use crate::settings::Settings;
+
+/// How long closing a terminal waits for a save. One with `sudo` can wait for a password forever.
+const SAVING_PATIENCE: Duration = Duration::from_secs(10);
 
 pub(super) struct OpenRequest {
     path: String,
@@ -176,6 +181,10 @@ impl Session {
                         Ok((info, if info.is_directory { Vec::new() } else { files.read(&path)? }))
                     })
                     .await;
+                // It stays in the list of those to open after the next login.
+                if request.is_restored && matches!(loaded, Err(FileError::Disconnected)) {
+                    continue;
+                }
                 // The text that was never saved is worth more than a file that can’t be read or shown any more.
                 let loaded = match &request.draft {
                     Some(draft) => {
@@ -656,7 +665,29 @@ impl Session {
 
     fn confirm_each(&mut self, asks_about_command: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
+            let mut is_waiting = true;
             loop {
+                // Closing in the middle of a save could leave half of the file. It may also be all that was to be saved.
+                let saving = this.update(cx, |this, cx| {
+                    let document = this.saving_document(cx).filter(|_| is_waiting)?.read(cx);
+                    Some((document.saving.clone(), document.name().to_string()))
+                });
+                if let Ok(Some((saving, name))) = saving {
+                    let patience = cx.background_executor().timer(SAVING_PATIENCE);
+                    if let Either::Right(_) = select(saving.lock(), patience).await {
+                        let answer = cx.prompt(
+                            PromptLevel::Critical,
+                            &format!("“{name}” is still being saved"),
+                            Some("If you close this terminal now, the file may be left incomplete."),
+                            &[PromptButton::cancel("Cancel"), PromptButton::new("Close anyway")],
+                        );
+                        if answer.await != Ok(1) {
+                            return false;
+                        }
+                        is_waiting = false;
+                    }
+                    continue;
+                }
                 let confirming = this.update_in(cx, |this, window, cx| {
                     let document = this.documents.iter().find(|document| document.read(cx).is_undecided())?.clone();
                     this.activate(document.clone(), None, window, cx);

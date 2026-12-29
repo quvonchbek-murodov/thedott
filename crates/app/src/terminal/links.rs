@@ -20,6 +20,8 @@ pub enum Target {
 }
 
 const DELIMITERS: &str = " \t\"'`<>()[]{}|,;│";
+/// What can’t be in an address. It can have some of the others.
+const ADDRESS_DELIMITERS: &str = " \t\"'`<>|│";
 /// On each side of the pointer. A file without line breaks is one line of a million characters.
 const REACH: usize = 4096;
 const SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
@@ -47,8 +49,13 @@ pub fn at(term: &Term<Listener>, point: Point) -> Option<Link> {
 
     let is_spacer =
         |point: Point| grid[point].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
-    let is_part = |&(point, character): &(Point, char)| is_spacer(point) || !DELIMITERS.contains(character);
     let index = text.iter().position(|(position, _)| *position == point)?;
+    let cells: Vec<_> = text.iter().map(|&(point, c)| if is_spacer(point) { None } else { Some(c) }).collect();
+    if let Some((first, last)) = address(&cells, index) {
+        let target = Target::Url(cells[first..last].iter().flatten().collect());
+        return Some(Link { target, start: text[first].0, end: text[last - 1].0 });
+    }
+    let is_part = |&(point, character): &(Point, char)| is_spacer(point) || !DELIMITERS.contains(character);
     if !is_part(&text[index]) {
         return None;
     }
@@ -61,12 +68,43 @@ pub fn at(term: &Term<Listener>, point: Point) -> Option<Link> {
         return None;
     }
     let word: String = text[first..last].iter().filter(|(point, _)| !is_spacer(*point)).map(|(_, c)| c).collect();
-    let target = if SCHEMES.iter().any(|scheme| word.starts_with(scheme)) {
-        Target::Url(word)
-    } else if word.contains(['/', '.']) && word.contains(char::is_alphabetic) && !word.contains("://") {
+    let target = if word.contains(['/', '.']) && word.contains(char::is_alphabetic) && !word.contains("://") {
         Target::Path(word)
     } else {
         return None;
     };
     Some(Link { target, start: text[first].0, end: text[last - 1].0 })
+}
+
+/// Where the address around a place starts and ends. The second half of a wide character is `None`.
+fn address(cells: &[Option<char>], index: usize) -> Option<(usize, usize)> {
+    let is_end = |cell: &Option<char>| cell.is_some_and(|c| ADDRESS_DELIMITERS.contains(c));
+    let starts_at = |place: &usize| {
+        let is_here = |scheme: &str| scheme.chars().map(Some).eq(cells[*place..].iter().copied().take(scheme.len()));
+        SCHEMES.into_iter().any(is_here)
+    };
+    if is_end(cells.get(index)?) {
+        return None;
+    }
+    let begin = cells[..index].iter().rposition(is_end).map_or(0, |end| end + 1);
+    let first = (begin..=index).rev().find(starts_at)?;
+    let end = cells[index..].iter().position(is_end).map_or(cells.len(), |offset| index + offset);
+    // Several can follow each other, separated by commas.
+    let mut last = (index + 1..end).find(starts_at).unwrap_or(end);
+    // What follows the last word of a sentence isn’t part of it, and neither is a bracket that was opened before it.
+    while last > first {
+        let count = |bracket| cells[first..last].iter().filter(|cell| **cell == Some(bracket)).count();
+        let is_after = match cells[last - 1] {
+            Some(')') => count(')') > count('('),
+            Some(']') => count(']') > count('['),
+            Some('}') => count('}') > count('{'),
+            Some(c) => ".:!?,;([{".contains(c),
+            None => false,
+        };
+        if !is_after {
+            break;
+        }
+        last -= 1;
+    }
+    (index < last).then_some((first, last))
 }

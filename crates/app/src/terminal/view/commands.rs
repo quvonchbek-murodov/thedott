@@ -341,6 +341,8 @@ impl TerminalView {
             term.grid_mut().scroll_up(&rows, cursor.line.0 as usize);
             term.goto(0, cursor.column.0);
             term.clear_screen(ClearMode::Saved);
+            // It would stay in its place, over other text.
+            term.selection = None;
             return cx.notify();
         }
         {

@@ -624,11 +624,15 @@ impl Session {
     }
 
     pub fn has_unfinished_files(&self, cx: &App) -> bool {
-        self.has_undecided_files(cx) || self.is_transferring()
+        self.has_undecided_files(cx) || self.is_transferring() || self.saving_document(cx).is_some()
     }
 
     pub fn has_undecided_files(&self, cx: &App) -> bool {
         self.documents.iter().any(|document| document.read(cx).is_undecided())
+    }
+
+    fn saving_document(&self, cx: &App) -> Option<&Entity<Document>> {
+        self.documents.iter().find(|document| document.read(cx).is_saving())
     }
 
     pub fn has_unopened_draft(&self) -> bool {

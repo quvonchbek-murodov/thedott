@@ -211,6 +211,10 @@ impl Document {
     }
 
     /// Whether the user has to say what becomes of the changes before the file is closed.
+    pub fn is_saving(&self) -> bool {
+        self.saving.try_lock().is_none()
+    }
+
     pub fn is_undecided(&self) -> bool {
         self.is_dirty() && self.discarded_revision != Some(self.revision)
     }

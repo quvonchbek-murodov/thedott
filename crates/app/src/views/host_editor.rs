@@ -7,6 +7,7 @@ use gpui_kit::*;
 use thedott_core::models::{HostColor, PortForward, SshHost};
 use thedott_core::services::{HostStore, app_paths};
 
+use crate::settings::Settings;
 use crate::{theme, ui};
 
 #[expect(clippy::large_enum_variant, reason = "there are only ever a few of these")]
@@ -88,6 +89,7 @@ impl HostEditor {
             forwards: forwards.clone().unwrap_or_default(),
             ..self.host.clone()
         };
+        let before = self.host_store.read(cx).hosts().iter().find(|saved| saved.id == host.id).map(SshHost::summary);
         let result = match host.problem().or(forwards.err()) {
             Some(problem) => Err(problem),
             None => self.host_store.update(cx, |store, cx| {
@@ -97,7 +99,13 @@ impl HostEditor {
         };
         self.error = result.err();
         cx.notify();
-        self.error.is_none().then_some(host)
+        if self.error.is_some() {
+            return None;
+        }
+        if let Some(before) = before.filter(|before| *before != host.summary()) {
+            Settings::update(cx, |settings| settings.keep_protection(&before, &host.summary()));
+        }
+        Some(host)
     }
 
     fn choose_identity(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -230,7 +230,8 @@ impl TerminalView {
         let held_text = keystroke.key_char.clone().filter(|_| event.is_held && is_typing);
         let types_letter = keys::types_letter(keystroke, cx.keyboard_layout().id());
         if let Some(bytes) = keys::bytes(keystroke, mode).filter(|_| !types_letter) {
-            if bytes == b"\r"
+            // Shells take Control-J for Return.
+            if matches!(&bytes[..], b"\r" | b"\n")
                 && let Some((command, risk)) = self.risky_line()
             {
                 cx.emit(TerminalViewEvent::Risky { command, risk });

@@ -122,6 +122,16 @@ impl Settings {
         cx.refresh_windows();
     }
 
+    /// A server that is reached in another way still has what the user wants to be asked about. The old address keeps it
+    /// too, because another host may have the same one.
+    pub fn keep_protection(&mut self, before: &str, now: &str) {
+        for protected in [&mut self.protected_contexts, &mut self.protected_profiles] {
+            if let Some(names) = protected.get(before).cloned() {
+                protected.entry(now.into()).or_default().extend(names);
+            }
+        }
+    }
+
     /// The file can be edited by hand.
     fn limited(mut self) -> Self {
         self.font_size = self.font_size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());

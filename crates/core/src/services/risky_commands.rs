@@ -4,7 +4,7 @@ use crate::models::file_item::file_name;
 use crate::services::{cloud_commands, cluster_commands};
 
 /// Run another command, given after their own options.
-const WRAPPERS: [&str; 18] = [
+const WRAPPERS: [&str; 22] = [
     "sudo",
     "doas",
     "env",
@@ -23,6 +23,10 @@ const WRAPPERS: [&str; 18] = [
     "setsid",
     "caffeinate",
     "busybox",
+    "flock",
+    "chroot",
+    "nsenter",
+    "strace",
 ];
 pub(super) const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
 /// Options of `find` that are followed by a command.
@@ -33,6 +37,9 @@ const SSH_OPTIONS: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 const EXEC_OPTIONS: &str = "euw";
 const LONG_EXEC_OPTIONS: [&str; 6] = ["--env", "--env-file", "--user", "--workdir", "--detach-keys", "--index"];
 const LONG_SUDO_OPTIONS: [&str; 6] = ["--user", "--group", "--host", "--prompt", "--chdir", "--chroot"];
+const LONG_XARGS_OPTIONS: [&str; 5] = ["--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file"];
+const LONG_PARALLEL_OPTIONS: [&str; 8] =
+    ["--jobs", "--max-args", "--arg-file", "--colsep", "--delimiter", "--joblog", "--timeout", "--retries"];
 /// Kinds of things that `docker` manages, named before what to do with them.
 const CONTAINER_GROUPS: [&str; 14] = [
     "container",
@@ -255,8 +262,23 @@ pub(super) fn risk_of(words: &[String], depth: usize) -> Option<&'static str> {
         "shutdown" | "reboot" | "halt" | "poweroff" => Some("It turns the server off or restarts it."),
         "init" | "telinit" if matches!(first, "0" | "6") => Some("It turns the server off or restarts it."),
         "systemctl" if has(&["reboot", "poweroff", "halt", "kexec"]) => Some("It turns the server off or restarts it."),
-        "systemctl" if has(&["stop", "restart", "disable", "mask", "kill", "isolate"]) => Some(stops),
-        "service" if has(&["stop", "restart"]) => Some(stops),
+        "systemctl"
+            if has(&[
+                "stop",
+                "restart",
+                "try-restart",
+                "reload-or-restart",
+                "try-reload-or-restart",
+                "disable",
+                "mask",
+                "kill",
+                "isolate",
+            ]) =>
+        {
+            Some(stops)
+        }
+        "service" | "rc-service" if has(&["stop", "restart", "onestop", "onerestart"]) => Some(stops),
+        "rc-update" if matches!(first, "del" | "delete") => Some(stops),
         _ if words[0].contains("/init.d/") && has(&["stop", "restart"]) => Some(stops),
         "launchctl" if matches!(first, "bootout" | "unload" | "remove" | "kill" | "stop") => Some(stops),
         "kill" | "killall" | "pkill" if !has_flag('l') && !has(&["-0"]) && !arguments.is_empty() => Some(stops),
@@ -264,10 +286,10 @@ pub(super) fn risk_of(words: &[String], depth: usize) -> Option<&'static str> {
             Some("It changes who can use many files at once.")
         }
         "git" => git_risk(first, arguments),
-        "apt" | "apt-get" | "dnf" | "yum" | "zypper" | "apk" | "pacman"
+        "apt" | "apt-get" | "dnf" | "yum" | "zypper" | "apk" | "pacman" | "pkg"
             if matches!(
                 first,
-                "remove" | "purge" | "autoremove" | "erase" | "del" | "dist-upgrade" | "full-upgrade"
+                "remove" | "purge" | "autoremove" | "erase" | "del" | "delete" | "dist-upgrade" | "full-upgrade"
             ) =>
         {
             Some("It removes or replaces installed software.")
@@ -310,7 +332,22 @@ fn is_script_option(argument: &str) -> bool {
 pub(super) fn plain_words<'a>(name: &str, arguments: &'a [String]) -> impl Iterator<Item = &'a str> {
     let with_value: &[&str] = match name {
         "git" => &["-C", "-c", "--git-dir", "--work-tree", "--namespace"],
-        "helm" => &["-n", "--namespace", "--kube-context", "--kubeconfig"],
+        "apt" | "apt-get" => &["-t", "--target-release", "--default-release", "-o", "--option", "-c", "--config-file"],
+        "dnf" | "yum" => {
+            &["--enablerepo", "--disablerepo", "--repo", "--releasever", "--installroot", "-c", "--config"]
+        }
+        "helm" => &[
+            "-n",
+            "--namespace",
+            "--kube-context",
+            "--kubeconfig",
+            "--kube-token",
+            "--kube-apiserver",
+            "--kube-as-user",
+            "--kube-as-group",
+            "--kube-ca-file",
+            "--kube-tls-server-name",
+        ],
         "kubectl" => &[
             "-n",
             "--namespace",
@@ -326,6 +363,14 @@ pub(super) fn plain_words<'a>(name: &str, arguments: &'a [String]) -> impl Itera
             "--request-timeout",
             "--cache-dir",
             "-v",
+            "-l",
+            "--selector",
+            "-o",
+            "--output",
+            "--tls-server-name",
+            "--certificate-authority",
+            "--client-certificate",
+            "--client-key",
         ],
         "aws" => &[
             "--profile",
@@ -360,6 +405,10 @@ pub(super) fn plain_words<'a>(name: &str, arguments: &'a [String]) -> impl Itera
             "--parallel",
             "-l",
             "--log-level",
+            "--config",
+            "--tlscacert",
+            "--tlscert",
+            "--tlskey",
         ],
         _ => &[],
     };
@@ -507,28 +556,34 @@ pub(super) fn without_wrappers(mut words: &[String]) -> &[String] {
         if !WRAPPERS.contains(&name) {
             break;
         }
+        // This only says where a program is.
+        if name == "command" && rest.first().is_some_and(|option| matches!(&**option, "-v" | "-V")) {
+            return rest;
+        }
         words = rest;
+        // How long, which lock and which folder.
+        let mut has_own_word = matches!(name, "timeout" | "flock" | "chroot");
         while let Some((option, rest)) = words.split_first() {
             let takes_value = match name {
                 "sudo" | "doas" => takes_next(option, "ughpCDRT", &LONG_SUDO_OPTIONS),
-                "env" => takes_next(option, "uCS", &[]),
-                "nice" | "watch" => takes_next(option, "n", &[]),
-                "ionice" => takes_next(option, "cnp", &[]),
-                "xargs" => takes_next(option, "nPILdasE", &[]),
-                "parallel" => takes_next(option, "jnNaICS", &["--jobs"]),
-                "timeout" => takes_next(option, "ks", &[]),
-                "stdbuf" => takes_next(option, "ioe", &[]),
+                "env" => takes_next(option, "uCS", &["--unset", "--chdir", "--split-string"]),
+                "nice" | "watch" => takes_next(option, "n", &["--adjustment", "--interval"]),
+                "ionice" => takes_next(option, "cnp", &["--class", "--classdata", "--pid"]),
+                "xargs" => takes_next(option, "nPILdasE", &LONG_XARGS_OPTIONS),
+                "parallel" => takes_next(option, "jnNaICS", &LONG_PARALLEL_OPTIONS),
+                "timeout" => takes_next(option, "ks", &["--kill-after", "--signal"]),
+                "stdbuf" => takes_next(option, "ioe", &["--input", "--output", "--error"]),
+                "flock" => takes_next(option, "wE", &["--wait", "--timeout", "--conflict-exit-code"]),
+                "chroot" => takes_next(option, "ugG", &["--userspec", "--groups"]),
+                "nsenter" => takes_next(option, "tSG", &["--target", "--setuid", "--setgid"]),
+                "strace" => takes_next(option, "abeEIoOpPsSuUX", &[]),
                 "caffeinate" => takes_next(option, "tw", &[]),
                 _ => false,
             };
-            let is_duration = name == "timeout" && option.starts_with(|c: char| c.is_ascii_digit());
-            if !option.starts_with('-') && !is_duration {
+            if !option.starts_with('-') && !std::mem::take(&mut has_own_word) {
                 break;
             }
             words = if takes_value { rest.get(1..).unwrap_or_default() } else { rest };
-            if is_duration {
-                break;
-            }
         }
     }
     words

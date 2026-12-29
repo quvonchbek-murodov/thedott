@@ -162,6 +162,6 @@ impl Render for CommandSearch {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.select((this.selected + 1).min(this.matches.len().saturating_sub(1)), cx);
             }))
-            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Put at prompt     ⌘↩ Run", cx))
+            .child(palette::panel(&self.input, &self.scroll, rows, "↩ Put at the prompt     ⌘↩ Run", cx))
     }
 }

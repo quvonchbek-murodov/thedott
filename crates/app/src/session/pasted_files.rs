@@ -29,7 +29,7 @@ impl Session {
                 let info = file.metadata()?;
                 if !info.is_file() || info.len() > LARGEST {
                     let reason =
-                        format!("“{name}” is a folder or larger than 50 MB. Drop it on the file panel to upload it.");
+                        format!("“{name}” is a folder or larger than 50 MB. Drop it on the files panel to upload it.");
                     return Err(FileError::Message(reason));
                 }
                 Ok((name, Box::new(file) as Contents))

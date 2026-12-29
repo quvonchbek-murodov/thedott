@@ -309,9 +309,9 @@ impl Render for SessionSearch {
         let mut rows: Vec<_> = (0..self.matches.len()).filter_map(|index| self.row(index, cx)).collect();
         if rows.is_empty() {
             let text = match &self.sessions {
-                None => "Looking for sessions…",
+                None => "Looking for conversations…",
                 Some(sessions) if sessions.is_empty() => {
-                    "No sessions yet. Start a coding agent on this Mac, and they appear here"
+                    "No conversations yet. Start a coding agent on this Mac, and they appear here"
                 }
                 Some(_) if self.reading.is_some() => "Looking through what was said…",
                 Some(_) => "Nothing matches",

@@ -416,7 +416,7 @@ impl TerminalView {
                 )))
                 .child(
                     // Placed on the prompt but not run, so the user can check it first.
-                    icon_button("insert-command", IconName::CornerDownLeft, "Put at prompt")
+                    icon_button("insert-command", IconName::CornerDownLeft, "Put at the prompt")
                         .disabled(!is_at_prompt)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.focus, cx);

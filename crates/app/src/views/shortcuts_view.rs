@@ -40,6 +40,8 @@ fn commands() -> Vec<Shortcut> {
         ("Next command", Box::new(NextCommand)),
         ("Latest output", Box::new(GoToLatestOutput)),
         ("Copy last output", Box::new(CopyLastOutput)),
+        ("Find next", Box::new(FindNext)),
+        ("Find previous", Box::new(FindPrevious)),
         ("Pick from the screen", Box::new(PickFromScreen)),
         ("Filter output", Box::new(FilterOutput)),
         ("Clear", Box::new(ClearTerminal)),
@@ -65,8 +67,6 @@ fn files() -> Vec<Shortcut> {
     vec![
         ("Quick open", Box::new(ShowQuickOpen)),
         ("Find", Box::new(Search)),
-        ("Find next", Box::new(FindNext)),
-        ("Find previous", Box::new(FindPrevious)),
         ("Find in folder", Box::new(SearchFiles)),
         ("Bookmark this folder", Box::new(ToggleBookmark)),
         ("Save", Box::new(Save)),

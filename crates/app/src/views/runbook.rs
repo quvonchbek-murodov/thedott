@@ -90,7 +90,7 @@ fn buttons(session: &Entity<Session>, block: &CodeBlock, line_height: Pixels, cx
     let commands = commands.into_iter().flatten().map(|command| {
         let (session, text) = (session.clone(), command.text);
         let button = Button::new(("command", command.line))
-            .label("Put at prompt")
+            .label("Put at the prompt")
             .tooltip(format!("Puts “{text}” at the prompt"))
             .on_click(move |_, window, cx| session.update(cx, |session, cx| session.suggest(&text, window, cx)));
         place(command.line, button)

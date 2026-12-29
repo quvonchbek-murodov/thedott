@@ -79,7 +79,7 @@ fn other_words(name: &str) -> &'static str {
         "Review Terraform plan" => "tofu opentofu infrastructure apply",
         "Docker" => "podman containers images volumes compose",
         "Cluster" => "kubernetes kubectl pods k8s",
-        "Overview of this computer" => {
+        "Overview" => {
             "docker containers processes ports services monitor disk memory server status tmux certificates cron timers"
         }
         "What agents get here" => {
@@ -127,6 +127,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("New window", Box::new(NewWindow)),
         ("Split terminal", Box::new(SplitTerminal)),
         ("Separate terminals", Box::new(SeparateTerminals)),
+        ("Go to terminal on this Mac", Box::new(GoToLocalShell)),
         ("New agent task", Box::new(NewAgentTask)),
         ("Compare attempts", Box::new(CompareAttempts)),
         ("Worktrees", Box::new(ShowWorktrees)),
@@ -146,7 +147,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Review Terraform plan", Box::new(ReviewPlan)),
         ("Send to agent", Box::new(SendToAgent)),
         ("Next messages for the agent", Box::new(QueueMessage)),
-        ("Overview of this computer", Box::new(ToggleOverview)),
+        ("Overview", Box::new(ToggleOverview)),
         ("Docker", Box::new(ShowDocker)),
         ("Cluster", Box::new(ShowCluster)),
         ("Run on several hosts", Box::new(RunOnHosts)),
@@ -158,6 +159,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Find in folder", Box::new(SearchFiles)),
         ("Bookmark this folder", Box::new(ToggleBookmark)),
         ("Copy last output", Box::new(CopyLastOutput)),
+        ("Latest output", Box::new(GoToLatestOutput)),
         ("Pick from the screen", Box::new(PickFromScreen)),
         ("Copy last answer", Box::new(CopyLastAnswer)),
         ("Filter output", Box::new(FilterOutput)),
@@ -166,8 +168,12 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Toggle sidebar", Box::new(ToggleSidebar)),
         ("Toggle files", Box::new(ToggleFiles)),
         ("Toggle hidden files", Box::new(ToggleHiddenFiles)),
+        ("Show editor", Box::new(ShowEditor)),
+        ("Show terminal", Box::new(ShowTerminal)),
+        ("Go to files", Box::new(ShowFiles)),
         ("Bigger text", Box::new(BiggerText)),
         ("Smaller text", Box::new(SmallerText)),
+        ("Default text size", Box::new(DefaultTextSize)),
         ("Settings", Box::new(ShowSettings)),
         ("Keyboard shortcuts", Box::new(ShowShortcuts)),
     ]

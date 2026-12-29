@@ -31,7 +31,7 @@ pub fn problem_notice(
             .child(
                 Button::new("problem-command")
                     .with_size(Size::Small)
-                    .label("Put at prompt")
+                    .label("Put at the prompt")
                     .on_click(move |_, window, cx| on_command(&command, window, cx)),
             )
     });

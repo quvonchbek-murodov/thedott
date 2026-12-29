@@ -238,7 +238,7 @@ impl Render for HostEditor {
             ))
             .child(Self::option(
                 "Ask before risky commands",
-                "Such as deleting folders or stopping services. Needs command tracking.",
+                "Such as deleting folders or stopping services. Needs “Track commands”.",
                 ui::switch("protect")
                     .checked(self.host.is_protected && self.host.shell_integration)
                     .disabled(!self.host.shell_integration)

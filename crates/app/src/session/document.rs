@@ -72,6 +72,8 @@ pub struct Unsaved {
     pub contents: Vec<u8>,
     /// What the file held when it was opened or last saved. `None` if that isn’t what the text was made from.
     opened: Option<Vec<u8>>,
+    /// The same as text.
+    opened_text: Option<SharedString>,
     text: SharedString,
     revision: usize,
 }
@@ -81,6 +83,20 @@ impl Unsaved {
     /// the last byte, or when a branch is switched there and back.
     pub fn is_unchanged(&self, current: &[u8]) -> bool {
         self.opened.as_deref() == Some(current) || current == self.contents
+    }
+
+    /// A newer version of the file with the unsaved changes in it, if they are in different places than what is new.
+    pub fn merged_into(&self, newer: &[u8]) -> Option<String> {
+        let newer = decoded(newer.to_vec()).0;
+        // Which lines end in which way would be forgotten.
+        if newer.contains("\r\n") && !has_crlf(&newer) {
+            return None;
+        }
+        // Lines typed in the editor end differently than the others.
+        let unified = |text: &str| text.replace("\r\n", "\n");
+        let merged =
+            unsaved_changes::merged(&unified(self.opened_text.as_ref()?), &unified(&self.text), &unified(&newer))?;
+        Some(if has_crlf(&newer) { merged.replace('\n', "\r\n") } else { merged })
     }
 }
 
@@ -208,7 +224,8 @@ impl Document {
         let text = self.editor.read(cx).value();
         let contents = self.encoded(&text)?;
         let opened = if self.is_outdated { None } else { Some(self.encoded(&self.saved_text)?) };
-        Ok(Unsaved { contents, opened, text, revision: self.revision })
+        let opened_text = opened.is_some().then(|| self.saved_text.clone());
+        Ok(Unsaved { contents, opened, opened_text, text, revision: self.revision })
     }
 
     fn encoded(&self, text: &str) -> Result<Vec<u8>, FileError> {
@@ -328,6 +345,19 @@ impl Document {
         cx.notify();
     }
 
+    /// Goes on with the newer version of the file and the unsaved changes in it, and shows what a save would change.
+    pub fn keep_both(&mut self, newer: Vec<u8>, info: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
+        // Something may have been typed since this was offered.
+        let merged = self.unsaved(cx).ok().and_then(|unsaved| unsaved.merged_into(&newer));
+        let Some(merged) = merged else { return self.compare_with(newer, window, cx) };
+        let cursor = self.editor.read(cx).cursor_position();
+        self.reload(newer, info, window, cx);
+        self.set_text(merged.into(), window, cx);
+        // Its line may be shorter in the newer version.
+        self.editor.update(cx, |editor, cx| editor.set_cursor_position(cursor, window, cx));
+        self.toggle_changes(window, cx);
+    }
+
     fn hide_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The keyboard would be left without a place otherwise.
         if self.changes.take().is_some_and(|changes| changes.focus_handle(cx).is_focused(window)) {
@@ -355,18 +385,22 @@ impl Document {
             } else {
                 self.read(text.clone(), window, cx);
             }
-            let focused = window.focused(cx);
-            self.editor.update(cx, |editor, cx| {
-                let (cursor, offset) = (editor.cursor_position(), editor.scroll_offset());
-                editor.set_value(text, window, cx);
-                editor.set_cursor_position(cursor, window, cx);
-                editor.set_scroll_offset(offset, cx);
-            });
-            if let Some(focused) = focused {
-                window.focus(&focused, cx);
-            }
+            self.set_text(text, window, cx);
         }
         cx.notify();
+    }
+
+    fn set_text(&self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = window.focused(cx);
+        self.editor.update(cx, |editor, cx| {
+            let (cursor, offset) = (editor.cursor_position(), editor.scroll_offset());
+            editor.set_value(text, window, cx);
+            editor.set_cursor_position(cursor, window, cx);
+            editor.set_scroll_offset(offset, cx);
+        });
+        if let Some(focused) = focused {
+            window.focus(&focused, cx);
+        }
     }
 
     /// Moves the text after the cursor to a line of its own, with the indentation it had. The editor itself would take the

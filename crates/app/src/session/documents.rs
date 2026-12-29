@@ -411,27 +411,45 @@ impl Session {
                     });
                     let current = current.await;
                     if current.as_ref().is_ok_and(|current| *current != opened_info) {
-                        let newer = background.spawn({
+                        let comparing = background.spawn({
                             let (files, path) = (files.clone(), path.clone());
-                            async move { files.read(&path).ok() }
+                            async move {
+                                let newer = files.read(&path).ok();
+                                let is_unchanged = newer.as_ref().is_some_and(|newer| unsaved.is_unchanged(newer));
+                                let wanted = newer.as_ref().filter(|_| !is_unchanged);
+                                let can_keep_both = wanted.is_some_and(|newer| unsaved.merged_into(newer).is_some());
+                                (newer, is_unchanged, can_keep_both, unsaved)
+                            }
                         });
-                        let newer = newer.await;
-                        if !newer.as_ref().is_some_and(|newer| unsaved.is_unchanged(newer)) {
+                        let (newer, is_unchanged, can_keep_both);
+                        (newer, is_unchanged, can_keep_both, unsaved) = comparing.await;
+                        if !is_unchanged {
                             let mut buttons = vec![PromptButton::new("Save anyway"), PromptButton::cancel("Cancel")];
                             buttons.extend(newer.is_some().then(|| PromptButton::new("Compare")));
+                            buttons.extend(can_keep_both.then(|| PromptButton::new("Keep both")));
+                            let detail = match can_keep_both {
+                                true => {
+                                    "Saving replaces the newer version with yours. The changes are in different places, \
+                                     so you can also keep both."
+                                }
+                                false => "Saving replaces the newer version with yours.",
+                            };
                             let answer = cx.prompt(
                                 PromptLevel::Critical,
                                 &format!("“{name}” has changed since you opened it"),
-                                Some("Saving replaces the newer version with yours."),
+                                Some(detail),
                                 &buttons,
                             );
                             match (answer.await, newer) {
                                 (Ok(0), _) => {}
-                                (Ok(2), Some(newer)) => {
+                                (Ok(answer @ (2 | 3)), Some(newer)) => {
                                     // Fails only if the window has closed.
                                     let _ = this.update_in(cx, |this, window, cx| {
                                         this.activate(document.clone(), None, window, cx);
-                                        document.update(cx, |document, cx| document.compare_with(newer, window, cx));
+                                        document.update(cx, |document, cx| match current {
+                                            Ok(info) if answer == 3 => document.keep_both(newer, info, window, cx),
+                                            _ => document.compare_with(newer, window, cx),
+                                        });
                                     });
                                     return false;
                                 }

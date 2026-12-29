@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use futures::lock::Mutex;
@@ -48,6 +49,8 @@ pub struct Document {
     /// The text was typed before a newer version of the file was opened.
     is_outdated: bool,
     is_latin1: bool,
+    /// Its lines end as on Windows. The editor doesn’t type that.
+    has_crlf: bool,
     /// One save at a time, or the second would take the file that the first has just written for a newer version.
     pub saving: Arc<Mutex<()>>,
     /// Counts changes, to notice typing that happens while a save is running.
@@ -102,6 +105,7 @@ impl Document {
             return Err(FileError::Message(message));
         }
         let (text, is_latin1) = decoded(contents);
+        let has_crlf = has_crlf(&text);
         let text = SharedString::from(text);
         let (language, language_name) = match picture {
             Some(_) => ("text", "Picture"),
@@ -139,6 +143,7 @@ impl Document {
                 saved_text: text,
                 is_outdated: false,
                 is_latin1,
+                has_crlf,
                 saving: Arc::default(),
                 revision: 0,
                 saved_revision: 0,
@@ -207,6 +212,8 @@ impl Document {
     }
 
     fn encoded(&self, text: &str) -> Result<Vec<u8>, FileError> {
+        let text =
+            if self.has_crlf { Cow::from(text.replace("\r\n", "\n").replace('\n', "\r\n")) } else { Cow::from(text) };
         if !self.is_latin1 {
             return Ok(text.as_bytes().to_vec());
         }
@@ -337,6 +344,7 @@ impl Document {
             *picture = Arc::new(Image::from_bytes(picture.format(), contents));
         } else {
             let (text, is_latin1) = decoded(contents);
+            self.has_crlf = has_crlf(&text);
             let text = SharedString::from(text);
             self.is_latin1 = is_latin1;
             self.saved_text = text.clone();
@@ -429,6 +437,11 @@ impl Document {
             editor.set_cursor_position(Position::new(line.saturating_sub(1) as u32, 0), window, cx);
         });
     }
+}
+
+/// Whether every line ends as on Windows.
+fn has_crlf(text: &str) -> bool {
+    text.contains('\n') && text.matches('\n').count() == text.matches("\r\n").count()
 }
 
 /// The text, and whether it is Latin-1. That maps every byte to a character, so files in other encodings survive

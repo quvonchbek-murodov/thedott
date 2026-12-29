@@ -7,6 +7,7 @@ use crate::services::code_changes::{ChangeKind, ChangedFile, ChangedLine, LineKi
 use crate::services::infrastructure_hints;
 use crate::services::migration_hints;
 use crate::services::package_files::packages;
+use crate::services::pattern::built_in;
 use crate::services::plain_text::one_line;
 use crate::services::workflow_hints;
 
@@ -17,30 +18,30 @@ const ASKED_FILES: usize = 30;
 const LONGEST_PATH: usize = 300;
 
 static TEST_FILE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) (^|/)(tests?|__tests__|specs?)/ | (^|/)test_[^/]+\.py$ | [_.](test|spec)\.\w+$
         | (Tests?|Spec)\.(java|kt|cs|swift|scala|php)$",
     )
 });
 static TEST: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r#"(?x)^\s*( func\ Test\w*\( | \#\[(\w+::)?test\b | (async\ )?def\ test_ | (it|test)(\.\w+)*\(\s*["'`]
         | @(Parameterized)?Test\b | func\ test\w*\( | (it|specify)\ ["'] )"#,
     )
 });
 static TEST_TABLE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"\b(it|test|describe)(\.\w+)*\.each\b|\bparametrize\b|\bt\.Run\(|#\[(rstest|case|test_case)\b|@ParameterizedTest\b",
     )
 });
 static SKIPPED_TEST: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) \b(it|test|describe|context|suite)\.(skip|only|todo|fixme)\b | \bx(it|test|describe)\( | \bt\.Skip(f|Now)?\(
         | \bpytest\.(mark\.)?(skip|xfail) | @(unittest\.)?skip(If|Unless)?\b | \#\[ignore\b | @(Disabled|Ignore)\b | \bXCTSkip",
     )
 });
 static ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x)^\s*(await\s+)?( expect\w*[(!] | assert\w*(\.\w+)*\s*[(!] | assert\s | require\.\w+\( | XCTAssert\w*\( | \#expect\(
         | self\.assert\w+\( | (\$this->|self::|static::)assert\w+\( | Assert(ions)?\.\w+\( | t\.(is|deepEqual|equal|true|truthy)\(
         | (is_expected|expect\ ?\{) )",
@@ -48,7 +49,7 @@ static ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// These only say that there is something, and not what.
 static LOOSE_ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) \.(toBeTruthy|toBeDefined|toBeFalsy|toHaveBeenCalled|toBeCalled)\(\) | \.not\.(toBeNull|toBeUndefined|toThrow)\(\)
         | \b(assert)?(NotNull|NotNone|IsNotNone|NotNil|NotEmpty|isNotNull|isNotEmpty|isDefined)\(\S* | \bXCTAssertNotNil\(
         | \bt\.truthy\( | \bassert!\([^=<>]*\.(is_some|is_ok)\(\) | ^\s*assert\s+[\w.()\[\]]+(\s+is\s+not\s+None)?\s*(\#.*)?$
@@ -56,18 +57,18 @@ static LOOSE_ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static SILENCED: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) \beslint-disable | @ts-(ignore|nocheck|expect-error)\b | \#\s*noqa\b | \#\s*type:\s*ignore\b
         | \b(pylint|rubocop|swiftlint):\s*disable | //\s*nolint\b | \#!?\[allow\( | @SuppressWarnings\b
         | \bshellcheck\ disable= | \#\s*nosec\b | \b(tfsec|trivy):ignore: | \bcheckov:skip= | \bbiome-ignore\b",
     )
 });
 static CI_FILE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^\.github/(workflows|actions)/|^\.gitlab-ci\.yml$|^\.circleci/|(^|/)(Jenkinsfile|azure-pipelines\.yml)$")
+    built_in(r"^\.github/(workflows|actions)/|^\.gitlab-ci\.yml$|^\.circleci/|(^|/)(Jenkinsfile|azure-pipelines\.yml)$")
 });
 /// Where coding agents look up what they are allowed to do, and what they run or connect to by themselves.
 static AGENT_FILE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) (^|/)( \.claude/(settings(\.local)?\.json|hooks/.+) | \.mcp\.json | \.codex/(config\.toml|hooks\.json|rules/.+)
         | \.(gemini|qwen)/settings\.json | opencode\.jsonc? | \.opencode/(opencode\.jsonc?|plugins?/.+)
         | \.cursor/(hooks|mcp|cli)\.json | \.vscode/mcp\.json | \.github/(hooks/.+|mcp\.json|copilot/settings(\.local)?\.json) )$",
@@ -75,17 +76,13 @@ static AGENT_FILE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// These run commands when somebody opens the folder or commits.
 static RUNS_ITSELF: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) (^|/)( \.envrc | \.husky/[^_][^/]* | \.githooks/.+ | \.pre-commit-config\.yaml | \.?lefthook\.ya?ml
         | \.vscode/tasks\.json | \.devcontainer/(.+/)?devcontainer\.json | \.devcontainer\.json )$",
     )
 });
 static IGNORED_FAILURE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"\b(continue-on-error|allow_failure):\s*true\b|\|\|\s*true\b"));
-
-pub(super) fn pattern(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("the built-in pattern is valid")
-}
+    LazyLock::new(|| built_in(r"\b(continue-on-error|allow_failure):\s*true\b|\|\|\s*true\b"));
 
 /// What to look at twice, because it is easily missed and agents do it to get done: tests that are gone or skipped,
 /// warnings that are silenced, servers that are opened up, agents that get more freedom, and packages that nobody asked

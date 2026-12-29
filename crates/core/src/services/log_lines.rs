@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::services::pattern::built_in;
 use crate::services::plain_text::without_disguises;
 
 /// In rising order, so that levels can be compared.
@@ -60,37 +61,33 @@ const SUMMARY_MORE: usize = 25;
 const LONGEST_LINE: usize = 2000;
 
 static SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^(?:\[((?:pod|container)/[^\]]+)\]|([\w./-]+)\s+\|) ?(.*)$"));
+    LazyLock::new(|| built_in(r"^(?:\[((?:pod|container)/[^\]]+)\]|([\w./-]+)\s+\|) ?(.*)$"));
 /// The container on a server, behind the name of the server, when the logs of several servers are followed together.
 static INNER_SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^(?:\[((?:pod|container)/[^\]]+)\]|([\w./-]+[-_]\d+)\s+\|) ?(.*)$"));
+    LazyLock::new(|| built_in(r"^(?:\[((?:pod|container)/[^\]]+)\]|([\w./-]+[-_]\d+)\s+\|) ?(.*)$"));
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"^\[?(?:\d{4}[-/]\d\d[-/]\d\d[T ]|[A-Z][a-z]{2} [ \d]\d )?(\d\d:\d\d:\d\d(?:[.,]\d{1,3})?)\d*(?:Z| ?[+-]\d\d:?\d\d)?\]?\s*(.*)$",
     )
 });
 /// How Kubernetes and other Go programs write: `E1224 13:05:01.123456       1 controller.go:12] message`.
 static KLOG: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^([IWEF])\d{4} (\d\d:\d\d:\d\d(?:\.\d{1,3})?)\d*\s+\d+ ([^\]\s]+)\] (.*)$"));
-static PAIR: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)"#));
+    LazyLock::new(|| built_in(r"^([IWEF])\d{4} (\d\d:\d\d:\d\d(?:\.\d{1,3})?)\d*\s+\d+ ([^\]\s]+)\] (.*)$"));
+static PAIR: LazyLock<Regex> = LazyLock::new(|| built_in(r#"([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)"#));
 /// How web servers write: `203.0.113.5 - - [24/Dec/2026:13:05:01 +0100] "GET /cart?id=1 HTTP/1.1" 200 512 "…" "curl/8"`.
 /// Some put the name of the site before it, and what was asked for can be anything.
 static ACCESS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r#"^(?:(\S+:\d+) )?(\S+) \S+ (\S.*?) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ](\d\d:\d\d:\d\d)(?: [+-]\d{4})?\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "([^"]*)" "((?:[^"\\]|\\.)*)")?"#,
     )
 });
 /// A request as many frameworks write it: `"GET /cart HTTP/1.1" 200`.
-static REQUEST: LazyLock<Regex> = LazyLock::new(|| pattern(r#""([A-Z]+) (\S+) HTTP/[\d.]+" (\d{3})\b"#));
+static REQUEST: LazyLock<Regex> = LazyLock::new(|| built_in(r#""([A-Z]+) (\S+) HTTP/[\d.]+" (\d{3})\b"#));
 static VARYING: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b|\b0x[0-9a-fA-F]+\b|\b[0-9a-f]{12,}\b|\d+(?:[.:]\d+)*",
     )
 });
-
-fn pattern(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("the pattern is fixed")
-}
 
 /// What a program prints about where it failed.
 #[derive(Clone, Copy, PartialEq)]

@@ -4,12 +4,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::services::code_changes::{ChangeKind, ChangedFile, LineKind};
-use crate::services::review_hints::{gained, pattern};
+use crate::services::pattern::built_in;
+use crate::services::review_hints::gained;
 
 /// With a number, date or hash in the name, as the usual tools for migrations have it. The others in such a folder are
 /// meant to be changed, such as `schema.rb` and the repeatable ones of Flyway.
 static FILE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) (^|/)( (?i:migrations?|migrate|changesets?|changelogs?|drizzle)/([^/]+/)*?[VU]?\d[^/]*
         ( /(migration|up|down)\.sql | \.(sql|py|rb|php|[cm]?[jt]s|go|exs|cs|ya?ml|xml) )
         | versions/([0-9a-f]{10,}|\d+)_[^/]+\.py )$",
@@ -17,29 +18,29 @@ static FILE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Undoes a migration, so it has to delete things.
 static DOWN_FILE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"([._-]|/)(down|undo|rollback)\.\w+$|(^|/)U\d[^/]*\.sql$"));
+    LazyLock::new(|| built_in(r"([._-]|/)(down|undo|rollback)\.\w+$|(^|/)U\d[^/]*\.sql$"));
 /// Where the part begins that undoes the migration, in files with both.
 static DOWN: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?xi) ^\s*--\s*(\+(goose|migrate)\s+down|migrate:down)\b | ^\s*def\s+(self\.)?(down|downgrade)\b
         | \b(function|void)\s+down\s*\( | \bfunc\s+down\w*\( | \b(exports\.|const\s+|async\s+|public\s+)down\b
         | ^\s*down\s*[:(] | \bdir(ection)?\.down\b | \breverse_sql\b | <rollback\s*> | ^\s*(-\s*)?rollback\s*:",
     )
 });
 static UP: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?xi) ^\s*--\s*(\+(goose|migrate)\s+up|migrate:up|changeset)\b | ^\s*def\s+(self\.)?(up|upgrade|change)\b
         | \b(function|void)\s+up\s*\( | \bfunc\s+up\w*\( | \b(exports\.|const\s+|async\s+|public\s+)up\b
         | ^\s*up\s*[:(] | \bdir(ection)?\.up\b | \bmigrations\.\w+\( | </rollback> | <changeset\b | ^\s*-\s*changeset\s*:",
     )
 });
-static COMMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(--|\#|//|\*|/\*([^*]|\*+[^*/])*(\*+/\s*)?$)"));
+static COMMENT: LazyLock<Regex> = LazyLock::new(|| built_in(r"^\s*(--|\#|//|\*|/\*([^*]|\*+[^*/])*(\*+/\s*)?$)"));
 /// Ecto takes what undoes a command as a second text.
-static FIRST_TEXT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*execute[\s(]+"(?:[^"\\]|\\.)*","#));
+static FIRST_TEXT: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*execute[\s(]+"(?:[^"\\]|\\.)*","#));
 /// In SQL, and in what Alembic, Django, Rails, Laravel, Knex, Sequelize, TypeORM, Ecto, Liquibase and Entity Framework
 /// call it.
 static DROPS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) (?i:\bdrop(_if_exists)?\s+(table|column|schema|database)\b)
         | \b(\w+_)?op\.drop_(table|column)\( | \bmigrations\.(RemoveField|DeleteModel)\(
         | \b(drop_table|drop_join_table|remove_columns?|remove_reference|remove_belongs_to|remove_timestamps)[\s(]+[:\x22']
@@ -50,20 +51,23 @@ static DROPS: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// It is also the name of a right on a table, and of an event.
 static TRUNCATES: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"(?i)(?:^|[;"'`(])\s*truncate\s+(?:table\s+)?["`\[]?(\w+)"#));
-static ALTERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\balter\s+table\b[^;]*"));
+    LazyLock::new(|| built_in(r#"(?i)(?:^|[;"'`(])\s*truncate\s+(?:table\s+)?["`\[]?([\w\p{L}]+)"#));
+static ALTERS: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?i)\balter\s+table\b[^;]*"));
 /// `COLUMN` can be left out in some databases.
-static DROPPED_PART: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\bdrop\s+(?:if\s+exists\s+)?["`\[]?(\w+)"#));
+static DROPPED_PART: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r#"(?i)\bdrop\s+(?:if\s+exists\s+)?["`\[]?([\w\p{L}]+)"#));
 /// Parts of a table that hold no data.
 const WITHOUT_DATA: [&str; 11] =
     ["constraint", "index", "key", "primary", "foreign", "unique", "check", "default", "not", "identity", "expression"];
-static DROPPED_TABLE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"(?i)\bdrop\s+table\s+(?:if\s+exists\s+)?(?:["`\[]?\w+["`\]]?\.)?["`\[]?(\w+)"#));
+static DROPPED_TABLE: LazyLock<Regex> = LazyLock::new(|| {
+    built_in(r#"(?i)\bdrop\s+table\s+(?:if\s+exists\s+)?(?:["`\[]?[\w\p{L}]+["`\]]?\.)?["`\[]?([\w\p{L}]+)"#)
+});
 static NEW_NAME: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"(?i)(?:\brename\s+to\s+["`\[]?|\bsp_rename\s+N?'[^']*'\s*,\s*N?')(\w+)"#));
+    LazyLock::new(|| built_in(r#"(?i)(?:\brename\s+to\s+["`\[]?|\bsp_rename\s+N?'[^']*'\s*,\s*N?')([\w\p{L}]+)"#));
 /// Only if all of it is on one line. A longer one can have its condition further down.
-static ALL_ROWS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\b(delete\s+from\s+\S+|update\s+\S+\s+set\s[^;]*);"));
-static CONDITION: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\bwhere\b"));
+static ALL_ROWS: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r"(?i)\b(delete\s+from\s+\S+|update\s+\S+\s+set\s[^;]*);"));
+static CONDITION: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?i)\bwhere\b"));
 
 /// What can lose data in a migration of a database, or keep it from running where an earlier one has run.
 pub(super) fn hints(file: &ChangedFile) -> Vec<String> {

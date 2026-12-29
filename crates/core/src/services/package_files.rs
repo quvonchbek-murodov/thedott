@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::services::code_changes::{ChangedLine, LineKind};
-use crate::services::review_hints::pattern;
+use crate::services::pattern::built_in;
 
 /// Where a line is in a file. Only the lines around a change are known, so often it can’t be told.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,23 +19,23 @@ enum Part {
 /// These look like packages in `package.json`, but say something about the project itself.
 const OWN_WORDS: [&str; 7] = ["version", "homepage", "url", "node", "npm", "pnpm", "yarn"];
 
-static JSON_PART: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*"([^"]+)":\s*[{\[]\s*$"#));
-static JSON_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*"(@?[\w./-]+)":\s*"([^"]*)"#));
+static JSON_PART: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*"([^"]+)":\s*[{\[]\s*$"#));
+static JSON_NAME: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*"(@?[\w./-]+)":\s*"([^"]*)"#));
 static JSON_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^(?:[\^~<>=*]|v?\d+\.\d|npm:|git[+:@]|github:|file:|link:|workspace:|catalog:|latest$)")
+    built_in(r"^(?:[\^~<>=*]|v?\d+\.\d|npm:|git[+:@]|github:|file:|link:|workspace:|catalog:|latest$)")
 });
-static TOML_PART: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*\[+([^\]]+)\]+\s*(?:#.*)?$"));
+static TOML_PART: LazyLock<Regex> = LazyLock::new(|| built_in(r"^\s*\[+([^\]]+)\]+\s*(?:#.*)?$"));
 static TOML_NAME: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"^\s*"?([A-Za-z][\w-]*)"?\s*(?:\.\s*\w+\s*)?=\s*(.*)$"#));
+    LazyLock::new(|| built_in(r#"^\s*"?([A-Za-z][\w-]*)"?\s*(?:\.\s*\w+\s*)?=\s*(.*)$"#));
 /// A package in TOML that can hardly be anything else.
 static TOML_PACKAGE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^\s*[\w-]+\s*=\s*\{.*\b(?:version|git|path|workspace)\s*="));
+    LazyLock::new(|| built_in(r"^\s*[\w-]+\s*=\s*\{.*\b(?:version|git|path|workspace)\s*="));
 static QUOTED: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"["']([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*([<>=~!@;][^"']*)?["']"#));
-static GO: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:require\s+)?([\w-]+\.[\w./~-]+)\s+v\d[^/]*$"));
-static GEM: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*gem\s+["']([\w-]+)"#));
+    LazyLock::new(|| built_in(r#"["']([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*([<>=~!@;][^"']*)?["']"#));
+static GO: LazyLock<Regex> = LazyLock::new(|| built_in(r"^\s*(?:require\s+)?([\w-]+\.[\w./~-]+)\s+v\d[^/]*$"));
+static GEM: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*gem\s+["']([\w-]+)"#));
 static REQUIREMENT: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*(?:[<>=~!;@#].*)?$"));
+    LazyLock::new(|| built_in(r"^([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*(?:[<>=~!;@#].*)?$"));
 
 /// The packages that a file says a project needs in lines that were added, or in those that were removed. Nothing for
 /// other files.

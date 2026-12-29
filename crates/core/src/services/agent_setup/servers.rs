@@ -9,6 +9,7 @@ use super::exposed::{self, Secret};
 use super::place::Place;
 use crate::models::file_item::join;
 use crate::services::kubectl::Environment;
+use crate::services::pattern::built_in;
 use crate::services::plain_text::is_hidden;
 use crate::services::shell_integration::quoted;
 use crate::services::{FileService, secrets};
@@ -247,7 +248,7 @@ fn without_secrets(words: &[String]) -> Vec<String> {
 
 static SECRET_NAME: LazyLock<Regex> = LazyLock::new(|| {
     let names = r"(?i)key|token|secret|pass|pwd|\bpw|auth|header|cred|bearer|cookie|session|signature";
-    Regex::new(names).expect("the built-in pattern is valid")
+    built_in(names)
 });
 
 /// Whether this is a port, or several as Docker takes them.

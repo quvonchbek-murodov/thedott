@@ -4,11 +4,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::services::code_changes::{ChangedFile, ChangedLine, LineKind};
-use crate::services::review_hints::{gained, pattern};
+use crate::services::pattern::built_in;
+use crate::services::review_hints::gained;
 
 /// Files that say how servers, clusters and clouds are set up.
 static FILE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?i)\.(tf|tofu|tfvars|hcl|ya?ml|json|bicep)$|(^|/)(Dockerfile|Containerfile)[^/]*$|\.(Dockerfile|Containerfile)$",
     )
 });
@@ -17,7 +18,7 @@ static FILE: LazyLock<Regex> = LazyLock::new(|| {
 static OPENS: LazyLock<[(Regex, &str); 8]> = LazyLock::new(|| {
     [
         (
-            pattern(
+            built_in(
                 r#"(?xi) \bpublicly_accessible["']?\s*[=:]\s*true
                 | \bacl["']?\s*[=:]\s*["']?public-read | \bprincipals?["']?\s*[=:]\s*["']\*["']
                 | \b(block_public_(acls|policy)|restrict_public_buckets|ignore_public_acls)["']?\s*=\s*false"#,
@@ -25,14 +26,14 @@ static OPENS: LazyLock<[(Regex, &str); 8]> = LazyLock::new(|| {
             TO_EVERYONE,
         ),
         (
-            pattern(
+            built_in(
                 r#"(?xi) \b(actions?|verbs)["']?\s*[=:]\s*(\[[^\]]*)?["']\*["']
                 | \bcluster-admin\b | \bAdministratorAccess\b | \broles/(owner|editor)\b"#,
             ),
             EVERYTHING,
         ),
         (
-            pattern(
+            built_in(
                 r#"(?xi) \b(privileged|allowPrivilegeEscalation|hostNetwork|hostPID|hostIPC)["']?\s*[=:]\s*true\b
                 | \brunAsNonRoot["']?\s*[=:]\s*false\b | \brunAsUser["']?\s*[=:]\s*0\b | \bSYS_ADMIN\b
                 | ^\s*USER\s+(root|0)\s*$ | /var/run/docker\.sock"#,
@@ -40,37 +41,37 @@ static OPENS: LazyLock<[(Regex, &str); 8]> = LazyLock::new(|| {
             "Gives a container more rights",
         ),
         (
-            pattern(
+            built_in(
                 r#"(?xi) \b(prevent_destroy|deletion_protection(_enabled)?|DeletionProtection)["']?\s*[=:]\s*false\b
                 | \b(force_destroy|skip_final_snapshot|SkipFinalSnapshot)["']?\s*[=:]\s*true\b"#,
             ),
             UNPROTECTED,
         ),
         (
-            pattern(
+            built_in(
                 r#"(?i)^\s*(-\s+)?image["']?\s*[=:]\s*["']?[\w./-]+(:\d+/[\w./-]+)?:latest\b|^\s*FROM\s+(--\S+\s+)*[\w./:-]+:latest\b"#,
             ),
             "Image without a fixed version",
         ),
         (
             // Compose files publish a port to the whole network unless an address is before it.
-            pattern(r#"(?x) ^\s*-\s+["']?\d+:(1433|3306|5432|6379|9042|9200|11211|27017)(/tcp)?["']?\s*$"#),
+            built_in(r#"(?x) ^\s*-\s+["']?\d+:(1433|3306|5432|6379|9042|9200|11211|27017)(/tcp)?["']?\s*$"#),
             "Opens a database to the network",
         ),
         (
-            pattern(
+            built_in(
                 r#"(?i)^\s*(ENV|ARG)\s+\w*(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)(=|\s+)["']?[^\s"'$]"#,
             ),
             SECRET_IN_IMAGE,
         ),
         (
-            pattern(r"(?i)^\s*(COPY|ADD)\s+(\S+\s+)*(\S*/)?(\.env|\.npmrc|\.netrc|\.pypirc|id_rsa|id_ed25519)\s"),
+            built_in(r"(?i)^\s*(COPY|ADD)\s+(\S+\s+)*(\S*/)?(\.env|\.npmrc|\.netrc|\.pypirc|id_rsa|id_ed25519)\s"),
             SECRET_IN_IMAGE,
         ),
     ]
 });
 static PROTECTS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r#"(?i)\b(prevent_destroy|deletion_protection(_enabled)?|DeletionProtection)["']?\s*[=:]\s*true\b"#)
+    built_in(r#"(?i)\b(prevent_destroy|deletion_protection(_enabled)?|DeletionProtection)["']?\s*[=:]\s*true\b"#)
 });
 const TO_EVERYONE: &str = "Opens something to everyone";
 const EVERYTHING: &str = "Allows everything";
@@ -79,7 +80,7 @@ const UNPROTECTED: &str = "Less protection against deletion";
 
 /// Agents do this in any language to get past an error.
 static UNCHECKED: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r#"(?x) \bInsecureSkipVerify\s*[:=]\s*true\b | \brejectUnauthorized["']?\s*:\s*false\b | \bverify\s*=\s*False\b
         | \bNODE_TLS_REJECT_UNAUTHORIZED["'\]]*\s*[:=]\s*["']?0\b | \bdanger_accept_invalid_certs\(true\) | \bCERT_NONE\b
         | \b(insecure|insecure_ssl|skip_tls_verify|insecure-skip-tls-verify|insecureSkipVerify)["']?\s*[=:]\s*["']?true\b
@@ -88,25 +89,25 @@ static UNCHECKED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// All addresses there are.
-static EVERYWHERE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(^|["'\s])(0\.0\.0\.0|::)/0\b"#));
+static EVERYWHERE: LazyLock<Regex> = LazyLock::new(|| built_in(r#"(^|["'\s])(0\.0\.0\.0|::)/0\b"#));
 /// What tells whether it is about who may come in or, in the group, about where something may go.
 static DIRECTION: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r#"(?i)\b(?:\w*ingress\w*|from|source_ranges|loadBalancerSourceRanges)\b|(\b(?:\w*egress\w*|to|\w*route\w*)["']?\s*[:={"])"#,
     )
 });
-static GOES_OUT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\btype["']?\s*[=:]\s*["']?egress"#));
+static GOES_OUT: LazyLock<Regex> = LazyLock::new(|| built_in(r#"(?i)\btype["']?\s*[=:]\s*["']?egress"#));
 /// How far away that is looked for, in lines.
 const NEAR: usize = 15;
 
-static DENIES: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\beffect["']?\s*[=:]\s*["']?deny\b"#));
-static WILDCARD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*-\s*["']\*["']\s*$"#));
+static DENIES: LazyLock<Regex> = LazyLock::new(|| built_in(r#"(?i)\beffect["']?\s*[=:]\s*["']?deny\b"#));
+static WILDCARD: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*-\s*["']\*["']\s*$"#));
 /// A word in a list, but not the first line of a group.
 static LIST_ITEM: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"^\s*(-\s+("[^"]*"|'[^']*'|[^\s:"']+(:[^\s:]+)*)\s*)?$"#));
-static ALLOWED: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)^\s*(-\s+)?["']?(verbs|actions?)["']?\s*:\s*$"#));
+    LazyLock::new(|| built_in(r#"^\s*(-\s+("[^"]*"|'[^']*'|[^\s:"']+(:[^\s:]+)*)\s*)?$"#));
+static ALLOWED: LazyLock<Regex> = LazyLock::new(|| built_in(r#"(?i)^\s*(-\s+)?["']?(verbs|actions?)["']?\s*:\s*$"#));
 /// These only talk about it.
-static TALK: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)^\s*(#|//|\*)|\b(example|description)s?["']?\s*[=:]"#));
+static TALK: LazyLock<Regex> = LazyLock::new(|| built_in(r#"(?i)^\s*(#|//|\*)|\b(example|description)s?["']?\s*[=:]"#));
 
 /// What a change opens up or protects less.
 pub(super) fn hints(file: &ChangedFile) -> Vec<String> {

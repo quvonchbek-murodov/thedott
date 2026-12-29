@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::models::FileItem;
 use crate::models::file_item::join;
 use crate::services::FileService;
+use crate::services::pattern::built_in;
 use crate::services::shell_integration::quoted;
 
 /// Longer files are most likely written by a tool.
@@ -103,16 +104,11 @@ pub fn find(files: &dyn FileService, folder: &str) -> Vec<ProjectCommand> {
 }
 
 /// Names that need no quotes, and aren’t rules for many files.
-static TARGET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^([A-Za-z0-9][\w./-]*)[ \t]*::?(?:[^=:]|$)").expect("the built-in pattern is valid")
-});
+static TARGET: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?m)^([A-Za-z0-9][\w./-]*)[ \t]*::?(?:[^=:]|$)"));
 /// A recipe that needs nothing after its name.
-static RECIPE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^@?([A-Za-z][\w-]*)[ \t]*:(?:[^=]|$)").expect("the built-in pattern is valid"));
+static RECIPE: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?m)^@?([A-Za-z][\w-]*)[ \t]*:(?:[^=]|$)"));
 
-static KEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^( +)["']?([A-Za-z0-9](?:[\w./:-]*[\w])?)["']?:(?:\s|$)"#).expect("the built-in pattern is valid")
-});
+static KEY: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^( +)["']?([A-Za-z0-9](?:[\w./:-]*[\w])?)["']?:(?:\s|$)"#));
 
 /// The names right below a part of a YAML file, as people usually write it. Those that would need quotes are left out.
 fn keys_in<'a>(file: &'a str, part: &'a str) -> impl Iterator<Item = &'a str> {

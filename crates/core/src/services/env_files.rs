@@ -5,7 +5,7 @@ use regex::Regex;
 
 use crate::models::file_item::file_name;
 use crate::services::code_changes::{ChangedFile, Changes, LineKind};
-use crate::services::review_hints::pattern;
+use crate::services::pattern::built_in;
 use crate::services::shell_integration::quoted;
 use crate::services::{SshConnection, script};
 
@@ -16,8 +16,8 @@ const SHOWN_NAMES: usize = 3;
 const MOST_EXAMPLES: usize = 20;
 const MOST_NAMES: usize = 200;
 
-static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(\.env(?:\.\w+)?)\.(?:example|sample|template|dist)$"));
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="));
+static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| built_in(r"^(\.env(?:\.\w+)?)\.(?:example|sample|template|dist)$"));
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| built_in(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="));
 
 /// Prints which of some names a file has, and nothing else of it.
 const FIND_NAMES: &str = r#"

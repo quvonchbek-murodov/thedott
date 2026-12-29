@@ -9,6 +9,7 @@ use std::time::Duration;
 use regex::Regex;
 
 use super::agent_sessions::codex;
+use super::pattern::built_in;
 use super::shell_integration::quoted;
 use super::{app_paths, processes, script};
 
@@ -108,8 +109,7 @@ impl Store {
 }
 
 fn is_version(name: &str) -> bool {
-    static VERSION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\A\d+(?:\.\d+)+[\w.+@-]*\z").expect("the built-in pattern is valid"));
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| built_in(r"\A\d+(?:\.\d+)+[\w.+@-]*\z"));
     VERSION.is_match(name)
 }
 

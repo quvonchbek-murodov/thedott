@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::services::pattern::built_in;
 use crate::services::plain_text::{cut, is_hidden};
 use crate::services::secrets;
 
@@ -16,16 +17,13 @@ const SENT_CHARACTERS: usize = 12_000;
 
 /// Colors and the like. `gh` writes the Escape character as `^[`.
 static CODES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+    built_in(
         r"(?:\x1b|\^\[)(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b^]*(?:\x07|\^G|(?:\x1b|\^\[)\\)?)|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[ -/]*[0-~]",
     )
-    .expect("the built-in pattern is valid")
 });
 /// GitLab adds a number for the stream and a sign for lines that go on.
-static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z(?: \d\d[OE][+ ]?)? ?")
-        .expect("the built-in pattern is valid")
-});
+static TIME: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z(?: \d\d[OE][+ ]?)? ?"));
 
 /// The end of a job’s log, with what went wrong first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

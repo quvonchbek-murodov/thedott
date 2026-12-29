@@ -52,6 +52,7 @@ pub mod old_versions;
 pub mod open_requests;
 pub mod overview;
 mod package_files;
+mod pattern;
 pub mod pipeline;
 pub mod plain_text;
 mod processes;

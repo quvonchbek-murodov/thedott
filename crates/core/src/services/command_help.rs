@@ -4,8 +4,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use regex::Regex;
 
 use crate::models::file_item::file_name;
+use crate::services::pattern::built_in;
 use crate::services::plain_text::one_line;
-use crate::services::review_hints::pattern;
 use crate::services::shell_integration::quoted;
 use crate::services::{cluster_commands, timestamp};
 
@@ -14,16 +14,16 @@ const LONGEST_NAME: usize = 100;
 const LAST_LINES: usize = 60;
 
 static TAKEN_PORT: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)address already in use|EADDRINUSE|port is already allocated|\bport \d+ is (already )?in use\b")
+    built_in(r"(?i)address already in use|EADDRINUSE|port is already allocated|\bport \d+ is (already )?in use\b")
 });
 /// Times look similar, so there has to be an address or a space before the colon.
 static PORT: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)(?:(?:\d+\.){3}\d+|\]|\*|::|\blocalhost|\s):(\d{2,5})\b|\bport (\d{2,5})\b|', (\d{2,5})\)")
+    built_in(r"(?i)(?:(?:\d+\.){3}\d+|\]|\*|::|\blocalhost|\s):(\d{2,5})\b|\bport (\d{2,5})\b|', (\d{2,5})\)")
 });
 
 /// The port is one of another computer or a container.
 static RUNS_ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) \b(ssh|mosh|kubectl|vagrant|multipass|ansible|ansible-playbook)\b | \bDOCKER_(HOST|CONTEXT)=
         | \b(docker|podman)\b.*\s(exec|logs|attach|-H|--host|--context)\b",
     )
@@ -31,29 +31,29 @@ static RUNS_ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Git says how a new branch is pushed for the first time.
 static UPSTREAM: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?m)^\s*(git push --set-upstream [\w.][\w./-]* [\w.][\w./#+@-]*)\s*$"));
-static BROKEN_SERVICE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^Job for ([\w][\w@.:-]*) failed"));
+    LazyLock::new(|| built_in(r"(?m)^\s*(git push --set-upstream [\w.][\w./-]* [\w\p{L}.][\w\p{L}./#+@-]*)\s*$"));
+static BROKEN_SERVICE: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?m)^Job for ([\w][\w@.:-]*) failed"));
 static PACKAGE_LOCK: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"Could not get lock /var/lib/\S+ It is held by process (\d+)(?: \(([\w.-]+)\))?"));
+    LazyLock::new(|| built_in(r"Could not get lock /var/lib/\S+ It is held by process (\d+)(?: \(([\w.-]+)\))?"));
 /// Older versions of git say it in another way.
 static OTHER_WORKTREE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?m)^fatal: '([^'\n]+)' is already (?:used by worktree|checked out) at '(/[^'\n]*)'"));
+    LazyLock::new(|| built_in(r"(?m)^fatal: '([^'\n]+)' is already (?:used by worktree|checked out) at '(/[^'\n]*)'"));
 /// Git says itself how to trust a folder.
 static OTHER_OWNER: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?m)^\s*(git config --global --add safe\.directory (?:'/[^'\n]+'|/[\w./@+-]+))\s*$"));
+    LazyLock::new(|| built_in(r"(?m)^\s*(git config --global --add safe\.directory (?:'/[^'\n]+'|/[\w./@+-]+))\s*$"));
 static STOPPED_DOCKER: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)(?:cannot connect to the docker daemon|failed to connect to the docker API) at unix://(/[^\s;]+)")
+    built_in(r"(?i)(?:cannot connect to the docker daemon|failed to connect to the docker API) at unix://(/[^\s;]+)")
 });
 static AWS_SIGN_IN: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"The SSO session associated with this profile has expired|Token has expired and refresh failed|Error loading SSO Token",
     )
 });
 static AWS_PROFILE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?:\bAWS_PROFILE=|\baws\b.*\s--profile[ =])([\w.@+-]+)(?:\s|$)"));
+    LazyLock::new(|| built_in(r"(?:\bAWS_PROFILE=|\baws\b.*\s--profile[ =])([\w.@+-]+)(?:\s|$)"));
 /// The tools of Google and Azure say themselves how to sign in.
 static CLOUD_SIGN_IN: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?m)^\s*(?:\$ )?((?:gcloud auth(?: application-default)? login|az login)(?: --[a-z-]+ [\w.:/-]+)*)\s*$")
+    built_in(r"(?m)^\s*(?:\$ )?((?:gcloud auth(?: application-default)? login|az login)(?: --[a-z-]+ [\w.:/-]+)*)\s*$")
 });
 /// It looks there if it knows no cluster at all.
 const NO_CLUSTER: &str = "The connection to the server localhost:8080 was refused";

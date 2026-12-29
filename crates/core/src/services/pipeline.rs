@@ -5,6 +5,7 @@ use std::time::Duration;
 use regex::Regex;
 
 use crate::services::ci_log::{Log, name, quote};
+use crate::services::pattern::built_in;
 use crate::services::plain_text::cut;
 use crate::services::user_tool::{Failure, Problem, Question, message};
 use crate::services::{github, gitlab};
@@ -261,8 +262,9 @@ impl<'a> Place<'a> {
 /// The host and path in the address of a remote, such as `git@github.com:owner/name.git`.
 fn address(url: &str) -> Option<(String, String)> {
     static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:https?|ssh|git|git\+ssh)://(?:[^@/]*@)?([\w.-]+)(?::\d+)?/|(?:[^@/:]*@)?([\w.-]+):)/?(.+?)(?:\.git)?/?$")
-            .expect("the built-in pattern is valid")
+        built_in(
+            r"^(?:(?:https?|ssh|git|git\+ssh)://(?:[^@/]*@)?([\w.-]+)(?::\d+)?/|(?:[^@/:]*@)?([\w.-]+):)/?(.+?)(?:\.git)?/?$",
+        )
     });
     let found = ADDRESS.captures(url.trim())?;
     let host = found.get(1).or(found.get(2))?.as_str().to_lowercase();

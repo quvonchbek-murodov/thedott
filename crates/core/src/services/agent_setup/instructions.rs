@@ -11,6 +11,7 @@ use super::servers::LONGEST_PATTERN;
 use crate::models::file_item::{file_name, join, parent};
 use crate::services::FileService;
 use crate::services::kubectl::Environment;
+use crate::services::pattern::built_in;
 use crate::services::plain_text::one_line;
 use crate::services::shell_integration::quoted;
 
@@ -100,8 +101,7 @@ fn front(text: &str) -> &str {
     text.find("\n---").map_or("", |end| &text[..=end])
 }
 
-static PATHS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A---\n(?:[^\n]*\n)*?paths:").expect("the built-in pattern is valid"));
+static PATHS: LazyLock<Regex> = LazyLock::new(|| built_in(r"\A---\n(?:[^\n]*\n)*?paths:"));
 
 /// <https://code.claude.com/docs/en/memory>
 fn claude(place: &Place) -> Instructions {
@@ -148,10 +148,8 @@ fn claude(place: &Place) -> Instructions {
 }
 
 /// `@path` in a text, but not in an address of a person.
-static IMPORT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|\s)@((?:[^\s\\]|\\ )+)").expect("the built-in pattern is valid"));
-static CODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)```.*?(?:```|\z)|`[^`\n]*`").expect("the built-in pattern is valid"));
+static IMPORT: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?:^|\s)@((?:[^\s\\]|\\ )+)"));
+static CODE: LazyLock<Regex> = LazyLock::new(|| built_in(r"(?s)```.*?(?:```|\z)|`[^`\n]*`"));
 
 /// Puts what a file imports behind it. Not all agents take in every path, which depends on the file, the path as it is
 /// written there and where that is.
@@ -262,13 +260,11 @@ fn is_for_all_files(rule: &InstructionFile) -> bool {
     rule.path.ends_with(".instructions.md") && !NOT_FOR_AGENTS.is_match(front(&rule.text)) && pattern.is_none_or(is_all)
 }
 
-static NOT_FOR_AGENTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\A---\r?\n(?:[^\n]*\n)*?excludeAgent:\s*["']?cloud-agent"#).expect("the built-in pattern is valid")
-});
+static NOT_FOR_AGENTS: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r#"\A---\r?\n(?:[^\n]*\n)*?excludeAgent:\s*["']?cloud-agent"#));
 
-static APPLY_TO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\A---\r?\n(?:[^\n]*\n)*?applyTo:\s*["']?([^"'\n\r]*)"#).expect("the built-in pattern is valid")
-});
+static APPLY_TO: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r#"\A---\r?\n(?:[^\n]*\n)*?applyTo:\s*["']?([^"'\n\r]*)"#));
 
 /// <https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/gemini-md.md>
 fn gemini(place: &Place) -> Instructions {

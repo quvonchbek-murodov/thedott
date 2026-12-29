@@ -7,6 +7,7 @@ use super::exposed::{self, Secret};
 use super::place::{COPILOT, Place};
 use crate::models::file_item::{file_name, join, parent};
 use crate::services::kubectl::Environment;
+use crate::services::pattern::built_in;
 use crate::services::plain_text::one_line;
 use crate::services::{FileService, risky_commands, secrets};
 
@@ -320,17 +321,15 @@ fn codex(place: &Place) -> AgentRights {
 fn prefix_rules(text: &str, source: &Source) -> Vec<Rule> {
     static RULE: LazyLock<Regex> = LazyLock::new(|| {
         let pattern = r#"(?m)^\s*prefix_rule\(((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|#[^\n]*|[^"'#)])*)\)"#;
-        Regex::new(pattern).expect("the built-in pattern is valid")
+        built_in(pattern)
     });
     static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         let pattern = r#"\bpattern\s*=\s*\[((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[[^\]]*\]|[^"'\[\]])*)\]"#;
-        Regex::new(pattern).expect("the built-in pattern is valid")
+        built_in(pattern)
     });
-    static WORD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(\[[^\]]*\])|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'"#).expect("the built-in pattern is valid")
-    });
-    static DECISION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\bdecision\s*=\s*["'](\w+)["']"#).expect("the built-in pattern is valid"));
+    static WORD: LazyLock<Regex> =
+        LazyLock::new(|| built_in(r#"(\[[^\]]*\])|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'"#));
+    static DECISION: LazyLock<Regex> = LazyLock::new(|| built_in(r#"\bdecision\s*=\s*["'](\w+)["']"#));
     // Any of the words in brackets fits.
     let words = |text: &str| -> Vec<Vec<String>> {
         let words = WORD.captures_iter(text).map(|word| match word.get(1) {
@@ -471,8 +470,7 @@ fn gemini_policy(policy: &Value, source: &Source) -> Vec<Rule> {
 
 /// The plain words that a pattern for commands begins with. `None` if it begins with something that has to be worked out.
 fn beginning(pattern: &str) -> Option<String> {
-    static SPACE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\[sb][+*]?").expect("the built-in pattern is valid"));
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| built_in(r"\\[sb][+*]?"));
     let pattern = pattern.trim_start_matches('^').trim_start_matches(r#""command":""#);
     let pattern = SPACE.replace_all(pattern, " ").replace('?', "");
     let end = pattern.find(['.', '*', '+', '(', '[', '{', '|', '$', '\\', '"']).unwrap_or(pattern.len());

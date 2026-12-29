@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::services::ci_log::{Log, clean, name};
+use crate::services::pattern::built_in;
 use crate::services::pipeline::{
     Check, CheckState, Comment, LogPlace, Pipeline, Place, Request, RequestState, Review, Service, is_logged_out,
     problem, question,
@@ -26,12 +27,10 @@ const THREADS: &str = "query($owner: String!, $name: String!, $number: Int!) { r
      pullRequest(number: $number) { reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved isOutdated \
      path line originalLine comments(first: 20) { nodes { author { login } body } } } } } } }";
 
-pub(crate) static PULL_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^https://([\w.-]+)/([\w.-]+)/([\w.-]+)/pull/\d+$").expect("the built-in pattern is valid")
-});
+pub(crate) static PULL_REQUEST: LazyLock<Regex> =
+    LazyLock::new(|| built_in(r"^https://([\w.-]+)/([\w.-]+)/([\w.-]+)/pull/\d+$"));
 static RUN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^https://([\w.-]+/[\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/attempts/\d+)?(?:/jobs?/(\d+))?")
-        .expect("the built-in pattern is valid")
+    built_in(r"^https://([\w.-]+/[\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/attempts/\d+)?(?:/jobs?/(\d+))?")
 });
 
 #[derive(Deserialize)]

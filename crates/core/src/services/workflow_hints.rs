@@ -4,21 +4,23 @@ use regex::{Captures, Regex};
 
 use crate::services::code_changes::{ChangedFile, ChangedLine, LineKind};
 use crate::services::infrastructure_hints::columns;
-use crate::services::review_hints::{gained, pattern};
+use crate::services::pattern::built_in;
+use crate::services::review_hints::gained;
 
-static FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\.github/(workflows|actions)/.+\.ya?ml$"));
+static FILE: LazyLock<Regex> = LazyLock::new(|| built_in(r"^\.github/(workflows|actions)/.+\.ya?ml$"));
 
 /// Such runs have the secrets and may write, even if the pull request is from somebody unknown.
-static FOR_ANYBODY: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"^\s*(-\s*)?["']?pull_request_target\b|^["']?on["']?\s*:[^#]*\bpull_request_target\b"#));
-static MAY_WRITE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*permissions\s*:\s*["']?write-all\b"#));
+static FOR_ANYBODY: LazyLock<Regex> = LazyLock::new(|| {
+    built_in(r#"^\s*(-\s*)?["']?pull_request_target\b|^["']?on["']?\s*:[^#]*\bpull_request_target\b"#)
+});
+static MAY_WRITE: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*permissions\s*:\s*["']?write-all\b"#));
 /// Whoever owns the action can change what is behind the name of a branch.
 static MOVING_ACTION: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r#"^\s*(-\s*)?uses\s*:\s*["']?[\w.-]+/[\w./-]+@(main|master|develop|dev|trunk|latest|HEAD)\b"#)
+    built_in(r#"^\s*(-\s*)?uses\s*:\s*["']?[\w.-]+/[\w./-]+@(main|master|develop|dev|trunk|latest|HEAD)\b"#)
 });
 /// What anybody can write: titles, texts and the names of branches.
 static FROM_ANYBODY: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
+    built_in(
         r"(?x) \$\{\{ (?:[^}]|\}[^}])* \bgithub\.( head_ref | event\.( (issue|pull_request|discussion)\.(title|body)
         | (comment|review|review_comment)\.body | pages[^}\s]*\.page_name
         | (commits[^}\s]*|(workflow_run\.)?head_commit)\.(message|author\.(name|email))
@@ -27,8 +29,8 @@ static FROM_ANYBODY: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Begins a text with several lines.
 static BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r#"^\s*(?:-\s+)?["']?([\w-]+)["']?\s*:\s*[|>][-+\d]*\s*(?:#.*)?$"#));
-static KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^\s*(?:-\s+)?["']?([\w-]+)["']?\s*:(?:\s|$)"#));
+    LazyLock::new(|| built_in(r#"^\s*(?:-\s+)?["']?([\w-]+)["']?\s*:\s*[|>][-+\d]*\s*(?:#.*)?$"#));
+static KEY: LazyLock<Regex> = LazyLock::new(|| built_in(r#"^\s*(?:-\s+)?["']?([\w-]+)["']?\s*:(?:\s|$)"#));
 /// Their value is run.
 const SCRIPTS: [&str; 2] = ["run", "script"];
 /// What is in these is passed on and not run.

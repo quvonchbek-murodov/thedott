@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::pattern::built_in;
+
 const HIDDEN: &str = "[hidden]";
 /// Of a variable with its default value, more than anybody writes.
 const LONGEST_VARIABLE: usize = 200;
@@ -57,7 +59,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = format!(
         r#"(?i)\s(?:-H|--header)[ =]?(\\?["']|\$')?(?:[\w-]*{GIVEN_NAMES}[\w-]*|(?:proxy-)?authorization|cookie){kind}"#
     );
-    Regex::new(&pattern).expect("the built-in pattern is valid")
+    built_in(&pattern)
 });
 
 /// How programs are given passwords in a command. Each ends where the password begins.
@@ -93,8 +95,7 @@ static GIVEN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ])
 });
 
-static PORTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A(?:[\d.]+:)?\d+:\d+(?:/\w+)?(?:\s|\z)").expect("the built-in pattern is valid"));
+static PORTS: LazyLock<Regex> = LazyLock::new(|| built_in(r"\A(?:[\d.]+:)?\d+:\d+(?:/\w+)?(?:\s|\z)"));
 
 /// In addresses, where what comes after the password tells that it is one.
 static IN_ADDRESS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -102,7 +103,7 @@ static IN_ADDRESS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 
 fn compile(patterns: Vec<String>) -> Vec<Regex> {
-    patterns.iter().map(|pattern| Regex::new(pattern).expect("the built-in patterns are valid")).collect()
+    patterns.iter().map(|pattern| built_in(pattern)).collect()
 }
 
 /// Where a text seems to hold passwords or keys. This finds the common kinds, not all of them.
@@ -121,19 +122,14 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
 pub fn is_likely_in(path: &str, text: &str) -> bool {
     static PLACES: LazyLock<Regex> = LazyLock::new(|| {
         let names = r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.env|\.netrc|\.pgpass|\.npmrc|\.pypirc|id_[a-z0-9]+|\.kube/config|kubeconfig|\.docker/config\.json|g?shadow-?|wp-config[^/]*|wpa_supplicant[^/]*)$";
-        Regex::new(&format!(
-            r"{names}|(?i)(?:secret|credential|password|vault)[^/]*$|\.(?:pem|key|p12|tfvars|htpasswd)$"
-        ))
-        .expect("a valid pattern")
+        built_in(&format!(r"{names}|(?i)(?:secret|credential|password|vault)[^/]*$|\.(?:pem|key|p12|tfvars|htpasswd)$"))
     });
     // Code is full of these names, but settings only have them with a value.
     static SETTINGS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:\.(?:ya?ml|json|toml|ini|conf|cnf|cfg|properties|txt|service|sh|php|env[^/]*)|/\.?[^/.]+)$")
-            .expect("a valid pattern")
+        built_in(r"(?i)(?:\.(?:ya?ml|json|toml|ini|conf|cnf|cfg|properties|txt|service|sh|php|env[^/]*)|/\.?[^/.]+)$")
     });
     static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(r#"(?i)(?:{NAMES}|\b(?:auth|psk)\b)[\w-]*["']?\s*(?:=|:|,|\s)\s*["']?[^\s"'{{\[]"#))
-            .expect("a valid pattern")
+        built_in(&format!(r#"(?i)(?:{NAMES}|\b(?:auth|psk)\b)[\w-]*["']?\s*(?:=|:|,|\s)\s*["']?[^\s"'{{\[]"#))
     });
     PLACES.is_match(path) || !find(text).is_empty() || SETTINGS.is_match(path) && VALUE.is_match(text)
 }

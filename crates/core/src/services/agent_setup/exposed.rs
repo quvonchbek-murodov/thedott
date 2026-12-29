@@ -26,7 +26,13 @@ for path; do
   ask() { git -c core.fsmonitor=false -C "${folder:-/}" "$@" >/dev/null 2>&1 </dev/null; }
   if ! command -v git >/dev/null 2>&1; then state=unknown
   elif ask ls-files --error-unmatch -- "./$name"; then state=tracked
-  elif ! ask rev-parse --is-inside-work-tree || ask check-ignore -q -- "./$name"; then state=apart
+  elif ! ask rev-parse --is-inside-work-tree; then
+    # It also refuses to look at a repository of somebody else.
+    case $(LC_ALL=C git -C "${folder:-/}" rev-parse --is-inside-work-tree 2>&1 </dev/null) in
+      *'not a git repository'*) state=apart ;;
+      *) state=unknown ;;
+    esac
+  elif ask check-ignore -q -- "./$name"; then state=apart
   else state=new
   fi
   printf '%s %s %s\n' "$number" "$state" "$file"

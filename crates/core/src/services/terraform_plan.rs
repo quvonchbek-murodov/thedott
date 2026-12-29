@@ -19,6 +19,8 @@ const SENT_ATTRIBUTES: usize = 12;
 pub struct TerraformPlan {
     pub changes: Vec<PlannedChange>,
     pub outputs: Vec<AttributeChange>,
+    /// The names of the actions that are run, such as starting a function.
+    pub actions: Vec<String>,
     /// What the user should know before applying it.
     pub notes: Vec<String>,
     pub can_apply: bool,
@@ -82,6 +84,8 @@ struct Plan {
     deferred_changes: Vec<serde::de::IgnoredAny>,
     #[serde(default)]
     output_changes: BTreeMap<String, Change>,
+    #[serde(default)]
+    action_invocations: Vec<ActionInvocation>,
     /// Missing in older versions, like the next two.
     applyable: Option<bool>,
     complete: Option<bool>,
@@ -98,6 +102,11 @@ struct ResourceChange {
     deposed: Option<String>,
     change: Change,
     action_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActionInvocation {
+    address: String,
 }
 
 impl TerraformPlan {
@@ -143,8 +152,12 @@ impl TerraformPlan {
         if plan.complete == Some(false) && !plan.errored && plan.deferred_changes.is_empty() {
             notes.push("This plan doesn’t do everything. Another one is needed after it.".into());
         }
-        let has_changes = !changes.is_empty() || !outputs.is_empty();
-        Ok(Self { changes, outputs, notes, can_apply: !plan.errored && plan.applyable.unwrap_or(has_changes) })
+        let actions: Vec<_> = plan.action_invocations.iter().map(|action| name(&action.address)).collect();
+        if !actions.is_empty() {
+            notes.push(format!("Applying it runs {}.", actions.join(", ")));
+        }
+        let has_changes = !changes.is_empty() || !outputs.is_empty() || !actions.is_empty();
+        Ok(Self { changes, outputs, actions, notes, can_apply: !plan.errored && plan.applyable.unwrap_or(has_changes) })
     }
 
     pub fn count(&self, kind: PlanKind) -> usize {
@@ -169,7 +182,17 @@ impl TerraformPlan {
             1 => parts.push("1 output changes".into()),
             count => parts.push(format!("{count} outputs change")),
         }
-        if parts.is_empty() { "Nothing changes".into() } else { parts.join(", ") }
+        match self.actions.len() {
+            0 => {}
+            1 => parts.push("1 action to run".into()),
+            count => parts.push(format!("{count} actions to run")),
+        }
+        match parts.is_empty() {
+            // Such as what Terraform has noted about resources that were changed elsewhere.
+            true if self.can_apply => "No resource changes, but there is something to apply".into(),
+            true => "Nothing changes".into(),
+            false => parts.join(", "),
+        }
     }
 
     /// What to tell an agent about the plan. It holds the names of what changes, but no values.

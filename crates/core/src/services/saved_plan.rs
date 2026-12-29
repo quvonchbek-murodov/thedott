@@ -20,7 +20,7 @@ const READING_TIME: Duration = Duration::from_secs(180);
 const FIND: &str = r##"
 for file in ./* ./.*; do
   [ -f "$file" ] && [ -r "$file" ] || continue
-  case $file in *.tf|*.tf.json|*.tfvars|*.tfstate|*.tfstate.*|*.hcl|*[[:cntrl:]]*) continue ;; esac
+  case $file in *.tf|*.tf.json|*.tofu|*.tofu.json|*.tfvars|*.tfvars.json|*.tfstate|*.tfstate.*|*.hcl|*[[:cntrl:]]*) continue ;; esac
   start=$(head -c 36 "$file" 2>/dev/null | LC_ALL=C tr -dc '[:print:]')
   case $start in
     PK*tfplan) kind=local ;;
@@ -29,10 +29,10 @@ for file in ./* ./.*; do
     *) continue ;;
   esac
   time=$(stat -c %Y "$file" 2>/dev/null || stat -f %m "$file" 2>/dev/null) || continue
-  newer=$(find . -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tfvars' \) -newer "$file" 2>/dev/null | head -n 1)
+  newer=$(find . -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' -o -name '*.tofu.json' -o -name '*.tfvars' -o -name '*.tfvars.json' \) -newer "$file" 2>/dev/null | head -n 1)
   printf '%s\t%s\t%s\t%s\n' "$time" "$kind" "${newer:+changed}" "${file#./}"
 done
-config=$(find . -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' \) 2>/dev/null | head -n 1)
+config=$(find . -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' -o -name '*.tofu.json' \) 2>/dev/null | head -n 1)
 [ -z "$config" ] || printf 'config\n'
 "##;
 

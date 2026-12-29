@@ -166,7 +166,9 @@ impl ToolServer {
         };
         Some(match (&self.kind, agent) {
             (Kind::Program(_), CLAUDE) => {
-                let variables = variables("--env", '"');
+                // It fills them in itself. The settings of a project are shared, so the values must not be in them.
+                let variables = self.variables.iter().map(|name| format!("--env '{name}=${{{name}}}' "));
+                let variables = variables.collect::<String>();
                 format!("claude mcp add {variables}--scope {scope} {name} -- {}", words.join(" "))
             }
             (Kind::Program(_), CODEX) => {

@@ -390,6 +390,9 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>An open overview is dimmed while the server isn’t answering, and comes back after reconnecting.</li>
 <li><b>New file</b> and <b>New folder</b> take a path such as <code>docs/notes.md</code>, and create the folders that are missing.</li>
 <li>If one value in the saved settings can’t be read, only that one is reset, and not all of them.</li>
+<li><b>Fewer wrong “all is well”</b>: GitLab pipelines that start another one show whether that has failed, and “What has changed here” says what couldn’t be read. A saved plan also names the actions it runs, and tells when an OpenTofu file has changed since</li>
+<li><b>Project servers for Claude Code</b>: when you take one over from another agent, only the names of its variables get into the shared settings, never a key</li>
+<li><kbd>⌘L</kbd> goes to the file that is open in front, and opens the folders above it</li>
 </ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>

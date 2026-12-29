@@ -24,8 +24,12 @@ const LOOK: &str = r#"
 LC_ALL=C; export LC_ALL
 part() { printf '\001%s\n' "$1"; }
 wait=; timeout 6 true 2>/dev/null && wait="timeout 6"
+stopped() { [ "$1" = 124 ] || [ "$1" = 143 ]; }
 changed() {
-  if [ -r /proc/stat ]; then $wait find "$@" -type f -mtime -30 -exec stat -c '%Y %U %n' {} + 2>/dev/null
+  if [ -r /proc/stat ]; then
+    $wait find "$@" -type f -mtime -30 -exec stat -c '%Y %U %n' {} + 2>/dev/null
+    # The largest number, so that it isn’t cut off below.
+    stopped $? && echo '99999999999 unread'
   else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | uniq | head -n 2000
 }
 part now; date +%s; date +%z
@@ -47,16 +51,21 @@ if [ -r /proc/stat ]; then
   cat /var/log/dpkg.log.1 /var/log/dpkg.log 2>/dev/null | grep -E '^[^ ]+ [^ ]+ (install|upgrade|remove|purge) ' | tail -n 3000
   grep -E '\[ALPM\] (installed|upgraded|downgraded|removed) ' /var/log/pacman.log 2>/dev/null | tail -n 3000
   part rpm
-  command -v rpm >/dev/null 2>&1 &&
-    $wait rpm -qa --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}\n' 2>/dev/null | sort -rn | head -n 3000
+  command -v rpm >/dev/null 2>&1 && {
+    $wait rpm -qa --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}\n' 2>/dev/null
+    stopped $? && echo '99999999999 unread'
+  } | sort -rn | head -n 3000
   part services
-  $wait systemctl show '*.service' --no-pager -p Id,SubState,ActiveEnterTimestampMonotonic 2>/dev/null | head -n 9000
+  { $wait systemctl show '*.service' --no-pager -p Id,SubState,ActiveEnterTimestampMonotonic 2>/dev/null
+    stopped $? && printf '\n\nunread\n'; } | head -n 9000
   part containers
+  state=
   for tool in docker podman; do
-    command -v $tool >/dev/null 2>&1 &&
+    command -v $tool >/dev/null 2>&1 && state=unread &&
       created=$($wait $tool ps --format '{{.CreatedAt}}	{{.Names}}	{{.Image}}' 2>/dev/null) &&
-      { printf '%s\n' "$created" | head -n 500; break; }
+      { printf '%s\n' "$created" | head -n 500; state=; break; }
   done
+  echo "$state"
   part logins; { last -F -w -n 1000 || last -F -n 1000; } 2>/dev/null
 else
   part start; sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\).*/\1/p'
@@ -109,9 +118,17 @@ pub enum Next {
     Run(String),
 }
 
-/// What has changed on this Mac or a server in the last 30 days, the latest first. Blocks until done. `None` if it
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentChanges {
+    /// The latest first.
+    pub list: Vec<Change>,
+    /// What there is, but couldn’t be looked at.
+    pub unread: Vec<&'static str>,
+}
+
+/// What has changed on this Mac or a server in the last 30 days. Blocks until done. `None` if it
 /// took too long or was cancelled.
-pub fn read(connection: Option<&SshConnection>, is_cancelled: &AtomicBool) -> Result<Option<Vec<Change>>, FileError> {
+pub fn read(connection: Option<&SshConnection>, is_cancelled: &AtomicBool) -> Result<Option<RecentChanges>, FileError> {
     let output = script::run_within(connection, &format!("{PATHS}{LOOK}"), LIMIT, PATIENCE, is_cancelled)?;
     Ok(output.map(|output| changes(&String::from_utf8_lossy(&output))))
 }
@@ -131,7 +148,7 @@ pub fn message(server: Option<&str>, changes: &[&Change]) -> String {
     )
 }
 
-fn changes(output: &str) -> Vec<Change> {
+fn changes(output: &str) -> RecentChanges {
     let part = |name: &str| {
         let mut parts = output.split('\u{1}').filter_map(|part| part.split_once('\n'));
         parts.find(|(title, _)| *title == name).map(|(_, text)| text).unwrap_or_default()
@@ -155,7 +172,10 @@ fn changes(output: &str) -> Vec<Change> {
     changes.extend(logins(part("logins"), zone));
     changes.retain(|change| change.at + KEPT >= now);
     changes.sort_by_key(|change| std::cmp::Reverse(change.at));
-    changes
+    let parts = [("files", "files"), ("rpm", "packages"), ("services", "services"), ("containers", "containers")];
+    let is_unread = |name: &str| part(name).lines().any(|line| ["unread", "99999999999 unread"].contains(&line));
+    let unread = parts.into_iter().filter(|(name, _)| is_unread(name)).map(|(_, title)| title).collect();
+    RecentChanges { list: changes, unread }
 }
 
 /// Reads `+0530`.
@@ -256,7 +276,7 @@ fn packages(log: &str, rpm: &str, brew: &str, zone: i64) -> Vec<Change> {
         Some((action.to_string(), time, name))
     });
     let known = rpm.lines().filter_map(|line| {
-        let (time, name) = line.split_once(' ')?;
+        let (time, name) = line.split_once(' ').filter(|(_, name)| *name != "unread")?;
         Some(("Installed or updated".to_string(), time.parse().ok()?, name))
     });
     let poured = brew.lines().filter_map(|line| {

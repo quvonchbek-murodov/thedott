@@ -31,7 +31,7 @@ pub struct RecentChanges {
     server: Option<String>,
     hours: u64,
     /// Missing until read.
-    changes: Option<Result<Vec<Change>, String>>,
+    changes: Option<Result<recent_changes::RecentChanges, String>>,
     input: Entity<InputState>,
     /// Places in the list.
     matches: Vec<usize>,
@@ -83,7 +83,13 @@ impl RecentChanges {
     }
 
     fn all(&self) -> &[Change] {
-        self.changes.as_ref().and_then(|changes| changes.as_deref().ok()).unwrap_or_default()
+        self.changes.as_ref().and_then(|changes| changes.as_ref().ok()).map_or(&[], |changes| &changes.list)
+    }
+
+    /// Says what is missing in the list.
+    fn unread(&self) -> Option<String> {
+        let changes = self.changes.as_ref()?.as_ref().ok().filter(|changes| !changes.unread.is_empty())?;
+        Some(format!("Couldn’t be read: {}", changes.unread.join(", ")))
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
@@ -180,7 +186,7 @@ impl Render for RecentChanges {
                 this.hours = hours;
                 this.update_matches(cx);
             }))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().px_2().truncate().children(self.unread()))
             .child(send);
         let hint = "↩ Open the file, or put the command for the log at the prompt";
         palette::backdrop(cx)

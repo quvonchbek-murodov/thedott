@@ -141,6 +141,14 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
                 return Ok(pipeline);
             }
         };
+        // Those that start another pipeline and wait for it are listed on their own.
+        let triggers = ask_at::<Vec<Job>>(place, &format!("projects/{project}/pipelines/{}/bridges", latest.id));
+        let triggers = triggers.unwrap_or_else(|failure| {
+            pipeline
+                .notes
+                .push(format!("Other pipelines that this one starts couldn’t be read. {}", explain(failure).detail));
+            Vec::new()
+        });
         if jobs.len() == PAGE {
             pipeline.notes.push(format!("Only the last {PAGE} jobs are shown."));
         }
@@ -153,6 +161,8 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
         let commands: Vec<_> = failed.take(MAX_RERUNS).map(|job| retry(job.id)).collect();
         pipeline.rerun_command = (!commands.is_empty()).then(|| commands.join(" && "));
         pipeline.checks = jobs.into_iter().map(|job| check(job, &project)).collect();
+        // They have no log themselves.
+        pipeline.checks.extend(triggers.into_iter().map(|job| Check { log: None, ..check(job, &project) }));
         pipeline.checks.sort_by_key(|check| check.state);
     }
     Ok(pipeline)

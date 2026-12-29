@@ -1,5 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::models::Bookmark;
 use thedott_core::services::app_paths;
 
 use super::Workspace;
@@ -24,11 +25,12 @@ impl Workspace {
             let detail = "Go to a folder in a git repository on this Mac first.";
             return prompt::show_error("There is no branch here", detail, window, cx);
         };
+        let place = current.bookmark(current.directory().unwrap_or(&folder).into());
         let dialog = cx.new(|cx| PipelineDialog::new(session.clone(), folder, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &PipelineDialogEvent, window, cx| {
             this.dismiss(window, cx);
             if let PipelineDialogEvent::Propose(command) = event {
-                this.propose_in(&session, command.clone(), window, cx);
+                this.propose_in(&session, &place, command.clone(), window, cx);
             }
         })
         .detach();
@@ -67,21 +69,35 @@ impl Workspace {
             let detail = "The shell hasn’t said yet which folder it is in. Go to the folder with your .tf files.";
             return prompt::show_error("The folder isn’t known", detail, window, cx);
         };
+        let place = current.bookmark(folder.clone());
         let dialog = cx.new(|cx| PlanDialog::new(session.clone(), connection, folder, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &PlanDialogEvent, window, cx| {
             this.dismiss(window, cx);
             if let PlanDialogEvent::Propose(command) = event {
-                this.propose_in(&session, command.clone(), window, cx);
+                this.propose_in(&session, &place, command.clone(), window, cx);
             }
         })
         .detach();
         self.show_dialog(dialog, cx);
     }
 
-    /// Another terminal may be in front by now, where the command would be about something else.
-    fn propose_in(&mut self, origin: &Entity<Session>, command: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Another terminal may be in front by now, or this one somewhere else, where the command would be about something
+    /// else.
+    fn propose_in(
+        &mut self,
+        origin: &Entity<Session>,
+        place: &Bookmark,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(index) = self.sessions.iter().position(|open| open == origin) else { return };
         self.show(index, window, cx);
-        self.propose_command(command, window, cx);
+        let current = origin.read(cx);
+        if current.directory().is_none_or(|directory| current.bookmark(directory.into()) == *place) {
+            return self.propose_command(command, window, cx);
+        }
+        let session = self.open_at(place.clone(), index + 1, window, cx);
+        session.update(cx, |session, _| session.propose_at_start(command));
     }
 }

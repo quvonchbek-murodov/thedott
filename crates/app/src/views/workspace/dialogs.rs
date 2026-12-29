@@ -209,6 +209,12 @@ impl Workspace {
             cx.new(|cx| QuickOpen::new(others, hosts, bookmarks, recent.unwrap_or_default(), folder, window, cx));
         let snippets = self.stores.snippets.read(cx).snippets().to_vec();
         quick_open.update(cx, |quick_open, cx| quick_open.add_snippets(&snippets, cx));
+        if let Some(document) = self.session().and_then(|session| session.read(cx).active_document()).cloned()
+            && document.read(cx).picture.is_none()
+        {
+            let name = document.read(cx).name().to_string();
+            quick_open.update(cx, |quick_open, _| quick_open.add_open_file(&name));
+        }
         // They run where the terminal is, and the file panel may show another folder.
         if let Some(session) = self.session().map(|session| session.read(cx))
             && let Some((files, directory)) = session.files().cloned().zip(session.directory().map(String::from))
@@ -220,7 +226,9 @@ impl Workspace {
         cx.subscribe_in(&quick_open, window, move |this, _, event: &QuickOpenEvent, window, cx| {
             this.dismiss(window, cx);
             let QuickOpenEvent::Choose(choice) = event else { return };
-            if matches!(&**choice, Choice::File(_) | Choice::ProjectCommand(_)) && this.session() != searched.as_ref() {
+            if matches!(&**choice, Choice::File(..) | Choice::Line(_) | Choice::ProjectCommand(_))
+                && this.session() != searched.as_ref()
+            {
                 let index = this.sessions.iter().position(|open| Some(open) == searched.as_ref());
                 let Some(index) = index else { return };
                 this.show(index, window, cx);
@@ -232,9 +240,16 @@ impl Workspace {
                     }
                 }
                 Choice::Host(host) => this.open(SessionKind::Ssh(host.clone()), window, cx),
-                Choice::File(path) => {
+                Choice::File(path, line) => {
                     if let Some(session) = this.session().cloned() {
-                        session.update(cx, |session, cx| session.open(path.clone(), None, window, cx));
+                        session.update(cx, |session, cx| session.open(path.clone(), *line, window, cx));
+                    }
+                }
+                Choice::Line(line) => {
+                    if let Some(session) = this.session().cloned()
+                        && let Some(document) = session.read(cx).active_document().cloned()
+                    {
+                        session.update(cx, |session, cx| session.activate(document, Some(*line), window, cx));
                     }
                 }
                 Choice::Bookmark(bookmark) => {

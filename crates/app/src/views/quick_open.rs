@@ -24,7 +24,10 @@ const RECENT_COMMANDS: usize = 5;
 pub enum Choice {
     Terminal(Entity<Session>),
     Host(SshHost),
-    File(String),
+    /// With the line to go to, counted from 1.
+    File(String, Option<usize>),
+    /// A line in the file that is open already.
+    Line(usize),
     Bookmark(Bookmark),
     /// Something the menus offer too.
     Command(Box<dyn Action>),
@@ -162,7 +165,17 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
 }
 
 fn is_only_searched(choice: &Choice) -> bool {
-    matches!(choice, Choice::File(_) | Choice::ProjectCommand(_) | Choice::Snippet(_))
+    matches!(choice, Choice::File(..) | Choice::ProjectCommand(_) | Choice::Snippet(_))
+}
+
+/// Splits `main.rs:42`, as compilers and agents write it, into the name and the line. A column after that is left out.
+fn split_line(query: &str) -> (&str, Option<usize>) {
+    match query.split_once(':') {
+        Some((name, place)) if place.chars().all(|character| character.is_ascii_digit() || character == ':') => {
+            (name, place.split(':').next().and_then(|line| line.parse().ok()))
+        }
+        _ => (query, None),
+    }
 }
 
 impl EventEmitter<QuickOpenEvent> for QuickOpen {}
@@ -242,6 +255,12 @@ impl QuickOpen {
         this
     }
 
+    /// Lets the user go to a line of the file that is open.
+    pub fn add_open_file(&mut self, name: &str) {
+        let detail = format!("In {name}");
+        self.candidates.push(Candidate::new(Choice::Line(1), IconName::File, "Go to line".into(), detail, ""));
+    }
+
     /// Adds the commands and messages the user has kept.
     pub fn add_snippets(&mut self, snippets: &[Snippet], cx: &mut Context<Self>) {
         self.candidates.extend(snippets.iter().map(|snippet| {
@@ -292,7 +311,7 @@ impl QuickOpen {
                         let relative = path.strip_prefix(&prefix).unwrap_or(&path).to_string();
                         let name = file_name(&path).to_string();
                         let detail = if relative.contains('/') { parent(&relative).to_string() } else { String::new() };
-                        Candidate::new(Choice::File(path), IconName::File, name, detail, &relative)
+                        Candidate::new(Choice::File(path, None), IconName::File, name, detail, &relative)
                     }));
                     this.update_matches(cx);
                 });
@@ -310,16 +329,22 @@ impl QuickOpen {
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_lowercase();
+        let (query, line) = split_line(query.trim());
         let chosen = self.matches.get(self.selected).copied();
         let mut ranked: Vec<_> = self
             .candidates
             .iter()
             .enumerate()
             // These are only worth listing once there is something to look for.
-            .filter(|(_, candidate)| !query.trim().is_empty() || !is_only_searched(&candidate.choice))
+            .filter(|(_, candidate)| match (&candidate.choice, line) {
+                (Choice::Line(_), line) => line.is_some() && query.is_empty(),
+                (Choice::File(..), Some(_)) => !query.is_empty(),
+                (_, Some(_)) => false,
+                (choice, None) => !query.is_empty() || !is_only_searched(choice),
+            })
             .filter_map(|(index, candidate)| {
-                let rank = quick_match::rank(&query, &candidate.name_key, &candidate.path_key)?;
-                let is_file = matches!(candidate.choice, Choice::File(_));
+                let rank = quick_match::rank(query, &candidate.name_key, &candidate.path_key)?;
+                let is_file = matches!(candidate.choice, Choice::File(..));
                 Some((rank, is_file, if is_file { candidate.path_key.len() } else { 0 }, index))
             })
             .collect();
@@ -341,6 +366,7 @@ impl QuickOpen {
 
     fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.matches.get(index) {
+            let (_, line) = split_line(self.input.read(cx).value().trim());
             let candidate = &self.candidates[*index];
             if let Choice::Command(_) = &candidate.choice {
                 let name = candidate.name.clone();
@@ -353,7 +379,8 @@ impl QuickOpen {
             let choice = match &self.candidates[*index].choice {
                 Choice::Terminal(session) => Choice::Terminal(session.clone()),
                 Choice::Host(host) => Choice::Host(host.clone()),
-                Choice::File(path) => Choice::File(path.clone()),
+                Choice::File(path, _) => Choice::File(path.clone(), line),
+                Choice::Line(first) => Choice::Line(line.unwrap_or(*first)),
                 Choice::Bookmark(bookmark) => Choice::Bookmark(bookmark.clone()),
                 Choice::Command(action) => Choice::Command(action.boxed_clone()),
                 Choice::ProjectCommand(command) => Choice::ProjectCommand(command.clone()),

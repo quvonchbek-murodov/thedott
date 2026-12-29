@@ -59,7 +59,7 @@
 <h2>Terminal</h2>
 <p>thedott.dev runs the shell you already use, with your own settings. Tab completion, prompts and programs such as vim and tmux work as they do elsewhere.</p>
 <ul><li><kbd>⌘T</kbd> opens a terminal, <kbd>⌘D</kbd> a second one beside it. <kbd>⌘1</kbd> to <kbd>⌘9</kbd> go to a terminal by its place in the sidebar.</li>
-<li><kbd>⌘P</kbd> finds files, folders, terminals and hosts, and actions such as Review changes.</li>
+<li><kbd>⌘P</kbd> finds files, folders, terminals and hosts, and actions such as Review changes. <code>main.rs:42</code> opens a file at a line, and <code>:42</code> goes there in the file that is open.</li>
 <li><kbd>⌘R</kbd> searches the last 5,000 commands you ran. Return puts one at the prompt, and <kbd>⌘↩</kbd> runs it. Pin the ones you often need.</li>
 <li><kbd>⇧⌘S</kbd> opens your saved commands and messages.</li>
 <li>While you type, an earlier command may appear in gray. Press → to take it.</li>
@@ -355,7 +355,8 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>In the light look, text that programs print in white can be read.</li>
 <li>Less memory and less work: the app needs about a quarter less memory after it starts, and long output takes less of the processor.</li>
 <li>Names of containers are no longer cut off for their state, “What agents get” names agents without anything in one line, and “Run on several hosts” leads to adding a host while there are none.</li>
-<li><kbd>⇧⌘]</kbd> and <kbd>⇧⌘[</kbd> go to the next and previous terminal, as do <kbd>⌃Tab</kbd> and <kbd>⌃⇧Tab</kbd>. Quick open lists the commands you used last first.</li></ul>
+<li><kbd>⇧⌘]</kbd> and <kbd>⇧⌘[</kbd> go to the next and previous terminal, as do <kbd>⌃Tab</kbd> and <kbd>⌃⇧Tab</kbd>. Quick open lists the commands you used last first.</li>
+<li>Quick open understands <code>main.rs:42</code> and <code>:42</code>.</li></ul>
 <h3>0.9.6</h3>
 <ul><li>Text in the editor that you haven’t saved is still there after a crash or a restart, also for files on a server.</li>
 <li>After some failures, a button offers the next step: a port that is taken, a service that doesn’t start, a branch that isn’t on the server yet or is open in another worktree, Docker that isn’t running, an expired sign-in at a cloud, a full disk, a locked Terraform state, a Helm release that hangs, or an image without a shell.</li>

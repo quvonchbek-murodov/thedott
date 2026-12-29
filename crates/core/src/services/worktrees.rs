@@ -208,6 +208,8 @@ pub struct Contents {
     /// Missing if none is checked out.
     pub branch: Option<String>,
     pub has_changes: bool,
+    /// Whether submodules have been fetched into it. Git then only deletes it by force.
+    pub has_submodules: bool,
     /// Files and folders that git leaves out, or the first of them if there are many.
     pub ignored: Vec<String>,
 }
@@ -221,14 +223,17 @@ pub fn contents(connection: Option<&SshConnection>, path: &str) -> Result<Conten
          [ ! -f \"$f\" ] || [ -L \"$f\" ] ||\n\
          [ \"$(git hash-object -- \"$f\")\" = \"$(git rev-parse \":$f\")\" ] || echo yes; done' sh | head -n 1)\n\
          branch=$(git symbolic-ref -q --short HEAD)\n\
-         printf '%s\\0%s\\0' \"$branch\" \"${changes:+yes}\"\n\
+         submodules=; [ ! -d \"$(git rev-parse --git-dir)/modules\" ] || submodules=yes\n\
+         printf '%s\\0%s\\0%s\\0' \"$branch\" \"${changes:+yes}\" \"$submodules\"\n\
          git ls-files -z -o -i --exclude-standard --directory | head -c 4000";
     // The last name may be cut in the middle of a letter.
     let output = String::from_utf8_lossy(&run(connection, path, script)?).into_owned();
     let mut parts = output.split_terminator('\0').map(String::from);
-    let (branch, changes) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let mut next = || parts.next().unwrap_or_default();
+    let (branch, changes, submodules) = (next(), next(), next());
     let branch = Some(branch).filter(|branch| !branch.is_empty());
-    Ok(Contents { branch, has_changes: !changes.is_empty(), ignored: parts.collect() })
+    let (has_changes, has_submodules) = (!changes.is_empty(), !submodules.is_empty());
+    Ok(Contents { branch, has_changes, has_submodules, ignored: parts.collect() })
 }
 
 /// The worktrees of the repository around `directory`, the ones with the latest commits first.
@@ -307,8 +312,8 @@ pub fn resolved(connection: Option<&SshConnection>, paths: &[String]) -> Result<
 }
 
 /// Deletes the folder. Its branch stays.
-pub fn remove(connection: Option<&SshConnection>, path: &str, with_changes: bool) -> Result<(), FileError> {
-    let option = if with_changes { "--force" } else { "" };
+pub fn remove(connection: Option<&SshConnection>, path: &str, by_force: bool) -> Result<(), FileError> {
+    let option = if by_force { "--force" } else { "" };
     run(connection, path, &format!("{REMOVE} {option} -- {}", quoted(path))).map(drop)
 }
 

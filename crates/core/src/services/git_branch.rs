@@ -118,7 +118,16 @@ fn unfinished(files: &dyn FileService, git: &str) -> Option<(Unfinished, Option<
 fn linked(files: &dyn FileService, git: &str, folder: &str) -> Option<String> {
     let link = text(files, git)?;
     let target = link.strip_prefix("gitdir:")?.trim();
-    Some(if target.starts_with('/') { target.into() } else { join(folder, target) })
+    if target.starts_with('/') {
+        return Some(target.into());
+    }
+    // The path is compared with others, so it can’t have `..` in it.
+    let mut path = folder;
+    let mut rest = target;
+    while let Some(after) = rest.strip_prefix("../") {
+        (path, rest) = (parent(path), after);
+    }
+    Some(join(path, rest.trim_start_matches("./")))
 }
 
 fn text(files: &dyn FileService, path: &str) -> Option<String> {

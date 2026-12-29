@@ -90,11 +90,12 @@ impl Workspace {
     pub fn delete_worktree(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let current = session.read(cx);
         let Some(path) = current.worktree().map(String::from) else { return };
-        let connection = current.connection().cloned();
+        let (place, connection) = (current.bookmark(path.clone()), current.connection().cloned());
         if current.host().is_some() && connection.is_none() {
             return prompt::show_disconnected(window, cx);
         }
-        self.delete_folder(path, connection, Task::ready(vec![session]), window, cx).detach();
+        let sessions = self.sessions_in(&place, connection.clone(), cx);
+        self.delete_folder(path, connection, sessions, window, cx).detach();
     }
 
     /// Deletes a worktree and closes the terminals in it, after asking. The branch stays. Gives whether it is gone.
@@ -145,9 +146,9 @@ impl Workspace {
                     return false;
                 }
             }
-            let has_changes = contents.has_changes;
+            let by_force = contents.has_changes || contents.has_submodules;
             let removed =
-                background.spawn(async move { worktrees::remove(connection.as_deref(), &path, has_changes) }).await;
+                background.spawn(async move { worktrees::remove(connection.as_deref(), &path, by_force) }).await;
             let is_removed = removed.is_ok();
             let _ = this.update_in(cx, |this, window, cx| match removed {
                 Ok(()) => {
@@ -178,6 +179,9 @@ fn losses(contents: &Contents, terminals: usize) -> String {
         None => "It isn’t on a branch, so commits that are only here will be lost too.".into(),
     };
     let mut text = format!("{changes} {branch}");
+    if contents.has_submodules {
+        text += " Its submodules are deleted too, with commits in them that you haven’t pushed.";
+    }
     if !contents.ignored.is_empty() {
         let shown = contents.ignored.iter().take(IGNORED_SHOWN).map(String::as_str).collect::<Vec<_>>().join(", ");
         let more = if contents.ignored.len() > IGNORED_SHOWN { " and more" } else { "" };

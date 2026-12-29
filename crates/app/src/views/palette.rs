@@ -27,6 +27,7 @@ pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyEle
     ui::popup(cx)
         .w(px(600.0))
         .max_w_full()
+        .min_h_0()
         .max_h(px(440.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
@@ -64,7 +65,17 @@ pub fn panel(input: &Entity<InputState>, scroll: &ScrollHandle, rows: Vec<AnyEle
 
 /// Dims the window behind a palette.
 pub fn backdrop(cx: &App) -> Div {
-    div().absolute().inset_0().flex().flex_col().items_center().pt(px(88.0)).bg(cx.theme().overlay).occlude()
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(px(88.0))
+        .px_4()
+        .pb_4()
+        .bg(cx.theme().overlay)
+        .occlude()
 }
 
 pub fn row(index: usize, is_selected: bool, cx: &App) -> Stateful<Div> {

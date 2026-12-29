@@ -165,6 +165,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let (aws_profile, unfinished_git) = (aws_profile(session, cx), unfinished_git(session, cx));
+        let shows_sidebar = Self::shows_sidebar(window_width, cx);
         let session = session.read(cx);
         let (context_size, queued) = (session.context_size(cx), session.queued().len());
         let is_working = session.program_status(cx).is_some_and(|status| status.state == ProgramState::Working);
@@ -197,7 +198,7 @@ impl Workspace {
         // Ports that answer on this Mac while the terminal is connected.
         let forwards = session.connection().map(|login| login.forwards()).unwrap_or_default();
         let document = session.active_document().cloned();
-        let sidebar_label = if Settings::get(cx).shows_sidebar { "Hide sidebar" } else { "Show sidebar" };
+        let sidebar_label = if shows_sidebar { "Hide sidebar" } else { "Show sidebar" };
         let files_label = if Settings::get(cx).shows_files { "Hide files" } else { "Show files" };
         let content = div()
             // The component would grow with the path of the folder, and push the buttons out of a narrow window.

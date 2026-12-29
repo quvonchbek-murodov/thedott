@@ -47,6 +47,8 @@ const LOOK_INTERVAL: Duration = Duration::from_secs(3);
 const SIDEBAR_WIDTH: Pixels = px(248.0);
 const CENTER_MIN_WIDTH: Pixels = px(320.0);
 const FILES_WIDTH: Pixels = px(264.0);
+/// In a narrower window, only the sidebar or the files are shown beside the terminal.
+const WIDTH_FOR_ALL: Pixels = px(832.0);
 
 /// A window with its terminals. One of them is shown at a time, or two side by side.
 pub struct Workspace {
@@ -172,6 +174,21 @@ impl Workspace {
             layout.insert_panel(Some(width), None, cx);
         }
         layout
+    }
+
+    /// In a narrow window, the files take the place of the sidebar.
+    fn shows_sidebar(window_width: Pixels, cx: &App) -> bool {
+        let settings = Settings::get(cx);
+        settings.shows_sidebar && (!settings.shows_files || window_width >= WIDTH_FOR_ALL)
+    }
+
+    fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        let width = window.viewport_size().width;
+        let shows = !Self::shows_sidebar(width, cx);
+        Settings::update(cx, |settings| {
+            settings.shows_sidebar = shows;
+            settings.shows_files &= !shows || width >= WIDTH_FOR_ALL;
+        });
     }
 
     /// `keeps_drafts` as in `Session::saved`.
@@ -634,7 +651,7 @@ impl Render for Workspace {
             .with_handle_appearance(ui::resize_line())
             .child(
                 resizable_panel()
-                    .visible(settings.shows_sidebar)
+                    .visible(Self::shows_sidebar(window.viewport_size().width, cx))
                     .size(SIDEBAR_WIDTH)
                     .size_range(px(200.0)..px(420.0))
                     .fixed()
@@ -673,6 +690,7 @@ impl Render for Workspace {
             .line_height(px(18.0))
             .on_action(cx.listener(|this, _: &NewTerminal, window, cx| this.open(SessionKind::Local, window, cx)))
             .on_action(cx.listener(Self::close_current))
+            .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::show_shortcuts))
             .on_action(cx.listener(Self::show_quick_open))

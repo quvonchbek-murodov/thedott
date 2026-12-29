@@ -62,6 +62,8 @@ pub struct Workspace {
     layout: Entity<ResizableState>,
     dialog: Option<AnyView>,
     last_file_search: LastSearch,
+    /// What was written for a new agent before the dialog was closed.
+    unsent_task: String,
     shown_question: Option<ShownQuestion>,
     is_close_confirmed: bool,
     /// Stays as it was saved until the window is shown.
@@ -140,6 +142,7 @@ impl Workspace {
             layout: cx.new(Self::layout),
             dialog: None,
             last_file_search: LastSearch::default(),
+            unsent_task: String::new(),
             shown_question: None,
             is_close_confirmed: false,
             frame: saved.as_ref().and_then(|saved| saved.frame.clone()),

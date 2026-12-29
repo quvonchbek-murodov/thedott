@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, Position};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
@@ -112,6 +112,12 @@ pub fn shortcut(action: &dyn Action, window: &Window) -> Option<String> {
     let context = KeyContext::parse("Terminal").ok()?;
     let binding = window.highest_precedence_binding_for_action_in_context(action, context)?;
     Some(binding.keystrokes().iter().map(|keystroke| Kbd::format(keystroke.inner())).collect())
+}
+
+/// Where one goes on writing.
+pub fn end_of(text: &str) -> Position {
+    let last = text.rsplit('\n').next().unwrap_or_default();
+    Position::new(text.matches('\n').count() as u32, last.encode_utf16().count() as u32)
 }
 
 /// Shows changes in color, one below the other.

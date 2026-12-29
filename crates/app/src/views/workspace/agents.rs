@@ -299,7 +299,7 @@ impl Workspace {
 
     /// Asks what an agent should do in the folder of the terminal in front.
     pub(super) fn new_agent_task(&mut self, _: &NewAgentTask, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_agent(Purpose::Task, window, cx);
+        self.ask_agent(Purpose::Task(self.unsent_task.clone()), window, cx);
     }
 
     /// Offers to have another agent look at the changes that are shown.
@@ -327,10 +327,18 @@ impl Workspace {
         }
         let running = session.terminal.read(cx).running_command().and_then(coding_agents::agent_in);
         let place = Place { connection, directory, project: session.project(), running };
+        let is_task = matches!(purpose, Purpose::Task(_));
         let dialog = cx.new(|cx| AgentDialog::new(place, purpose, window, cx));
         cx.subscribe_in(&dialog, window, move |this, _, event: &AgentDialogEvent, window, cx| {
+            if let AgentDialogEvent::Write(task) = event {
+                this.unsent_task.clone_from(task);
+                return;
+            }
             this.dismiss(window, cx);
             let AgentDialogEvent::Start(agents) = event else { return };
+            if is_task {
+                this.unsent_task.clear();
+            }
             for agent in agents {
                 let place = Bookmark { host: host.clone(), path: agent.directory.clone() };
                 let session = this.open_last(place, Some(agent.command.clone()), window, cx);

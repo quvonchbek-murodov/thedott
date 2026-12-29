@@ -42,17 +42,28 @@ impl EventEmitter<QueueDialogEvent> for QueueDialog {}
 
 impl QueueDialog {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let unsent = session.read(cx).unsent_message().to_string();
         let message = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(3, 10).placeholder("What should it do when it is done?")
+            TextareaState::new(window, cx)
+                .auto_grow(3, 10)
+                .placeholder("What should it do when it is done?")
+                .default_value(unsent.clone())
         });
-        cx.subscribe_in(&message, window, |this, _, event: &InputEvent, window, cx| match event {
+        cx.subscribe_in(&message, window, |this, input, event: &InputEvent, window, cx| match event {
             // Return alone starts a new line.
             InputEvent::PressEnter { secondary: true, .. } => this.add(window, cx),
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => {
+                let message = input.read(cx).value().to_string();
+                this.session.update(cx, |session, _| session.keep_unsent_message(message));
+                cx.notify();
+            }
             _ => {}
         })
         .detach();
-        message.update(cx, |input, cx| input.focus(window, cx));
+        message.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_cursor_position(ui::end_of(&unsent), window, cx);
+        });
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         Self { session, message }
     }
@@ -61,7 +72,10 @@ impl QueueDialog {
         let message = self.message.read(cx).value().trim().to_string();
         if !message.is_empty() {
             self.message.update(cx, |input, cx| input.set_value("", window, cx));
-            self.session.update(cx, |session, cx| session.queue_message(message, cx));
+            self.session.update(cx, |session, cx| {
+                session.keep_unsent_message(String::new());
+                session.queue_message(message, cx);
+            });
         }
     }
 

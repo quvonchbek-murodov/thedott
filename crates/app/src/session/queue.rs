@@ -16,6 +16,8 @@ const DRAFT_PAUSE: Duration = Duration::from_secs(3);
 #[derive(Default)]
 pub struct Queue {
     messages: VecDeque<String>,
+    /// What was written for the agent before the dialog was closed.
+    unsent: String,
     /// The agent hasn’t started on the last message yet, so it only seems to be done.
     awaits_start: bool,
     /// Something went differently than planned, so the user goes on first.
@@ -43,6 +45,14 @@ pub enum Hold {
 impl Session {
     pub fn queued(&self) -> &VecDeque<String> {
         &self.queue.messages
+    }
+
+    pub fn unsent_message(&self) -> &str {
+        &self.queue.unsent
+    }
+
+    pub fn keep_unsent_message(&mut self, message: String) {
+        self.queue.unsent = message;
     }
 
     pub fn queue_message(&mut self, message: String, cx: &mut Context<Self>) {

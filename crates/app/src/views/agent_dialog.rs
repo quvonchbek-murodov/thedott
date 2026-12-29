@@ -19,6 +19,8 @@ pub enum AgentDialogEvent {
     Close,
     /// Agents are to be started, each in a new terminal.
     Start(Vec<NewAgent>),
+    /// This has been written so far.
+    Write(String),
 }
 
 pub struct NewAgent {
@@ -45,7 +47,8 @@ pub struct Place {
 
 /// What the agent is started for. The later ones come with a request, which the user can change.
 pub enum Purpose {
-    Task,
+    /// With what the user wrote before closing the dialog.
+    Task(String),
     /// To do something about what is shown in the app, such as problems of a server.
     Sent(String),
     /// To look at the work of another agent.
@@ -81,22 +84,24 @@ impl AgentDialog {
         let settings = Settings::get(cx);
         let follows_other = matches!(purpose, Purpose::Review(_) | Purpose::HandOver(_));
         // A copy would only have what is committed.
-        let has_own_folder = place.project.is_some() && matches!(purpose, Purpose::Task);
+        let has_own_folder = place.project.is_some() && matches!(purpose, Purpose::Task(_));
+        let is_task = matches!(purpose, Purpose::Task(_));
         let has_own_port = place.project.as_ref().is_some_and(|project| settings.port_projects.contains(project));
         let (title, text, command) = match purpose {
-            Purpose::Task => ("New agent task", None, settings.agent_command.clone()),
-            Purpose::Sent(request) => ("New agent task", Some(request), settings.agent_command.clone()),
-            Purpose::Review(request) => ("Second opinion", Some(request), settings.reviewer_command.clone()),
+            Purpose::Task(request) | Purpose::Sent(request) => {
+                ("New agent task", request, settings.agent_command.clone())
+            }
+            Purpose::Review(request) => ("Second opinion", request, settings.reviewer_command.clone()),
             Purpose::HandOver(request) => {
                 let command = other_command(&settings.reviewer_command, place.running);
-                ("Go on with another agent", Some(request), command)
+                ("Go on with another agent", request, command)
             }
         };
         let request = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
                 .placeholder("What should it do? You can also tell it later.")
-                .default_value(text.unwrap_or_default())
+                .default_value(text.clone())
         });
         let command = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_AGENT).default_value(command));
         let branch = cx.new(|cx| InputState::new(window, cx).placeholder("Name of the new branch"));
@@ -104,12 +109,15 @@ impl AgentDialog {
         let setup = setup.cloned().unwrap_or_default();
         let setup =
             cx.new(|cx| InputState::new(window, cx).placeholder("Run first, such as npm install").default_value(setup));
-        cx.subscribe_in(&request, window, |this, _, event: &InputEvent, window, cx| match event {
+        cx.subscribe_in(&request, window, move |this, input, event: &InputEvent, window, cx| match event {
             // Return alone starts a new line.
             InputEvent::PressEnter { secondary: true, .. } => this.start(cx),
             InputEvent::Change => {
                 this.suggest_branch(window, cx);
                 this.forget_error(cx);
+                if is_task {
+                    cx.emit(AgentDialogEvent::Write(input.read(cx).value().to_string()));
+                }
             }
             _ => {}
         })
@@ -122,8 +130,13 @@ impl AgentDialog {
             })
             .detach();
         }
-        request.update(cx, |input, cx| input.focus(window, cx));
-        Self {
+        request.update(cx, |input, cx| {
+            input.focus(window, cx);
+            if is_task {
+                input.set_cursor_position(ui::end_of(&text), window, cx);
+            }
+        });
+        let mut this = Self {
             place,
             request,
             command,
@@ -136,7 +149,9 @@ impl AgentDialog {
             has_own_port,
             error: None,
             is_creating: false,
-        }
+        };
+        this.suggest_branch(window, cx);
+        this
     }
 
     fn suggest_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {

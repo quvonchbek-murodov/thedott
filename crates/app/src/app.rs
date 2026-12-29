@@ -428,7 +428,7 @@ fn open_window(saved: Option<SavedWindow>, cx: &mut App) {
         window_min_size: Some(window_frame::MIN_SIZE),
         display_id,
         titlebar: Some(TitlebarOptions {
-            title: Some("thedott.dev".into()),
+            title: Some("TheDott".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(16.0), px(15.0))),
         }),
@@ -465,7 +465,7 @@ async fn asks_to_keep(windows: &[OpenWindow], cx: &mut AsyncApp) -> Option<bool>
         [program] => (format!("Keep “{program}” running?"), "Stop it"),
         _ => (format!("Keep {} programs running?", programs.len()), "Stop them"),
     };
-    let detail = "Your terminals go on without the app and are there again the next time you open thedott.dev. Logging \
+    let detail = "Your terminals go on without the app and are there again the next time you open TheDott. Logging \
                   out or restarting your Mac stops them.";
     let answers = [PromptButton::ok("Keep running"), PromptButton::cancel("Cancel"), PromptButton::new(stop)];
     let front = cx.update(|cx| cx.active_window()).or(windows.first().map(|(window, _)| *window))?;

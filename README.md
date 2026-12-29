@@ -1,4 +1,4 @@
-# thedott.dev
+# TheDott
 
 A free Mac terminal for people who work with coding agents and servers. It shows what your agents are doing and what
 they changed, and keeps your servers and their files in the same window.
@@ -55,7 +55,7 @@ make install  # Copies it to /Applications
 
 | Command | What it makes |
 | --- | --- |
-| `make build` | The app, in `build/thedott.dev.app` |
+| `make build` | The app, in `build/TheDott.app` |
 | `make dist` | A disk image with its checksum |
 | `make site` | The website with the disk image, ready to upload |
 

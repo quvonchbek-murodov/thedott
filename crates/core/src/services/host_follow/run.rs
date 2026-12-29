@@ -33,7 +33,7 @@ static RUNNING: Mutex<Option<Vec<Child>>> = Mutex::new(Some(Vec::new()));
 /// Control-C. The arguments are the command and the names. Returns the exit status.
 pub fn run(arguments: &[String]) -> i32 {
     let Some((command, names)) = arguments.split_first().filter(|(_, names)| !names.is_empty()) else {
-        eprintln!("Use “Run on several hosts” in thedott.dev to get this command.");
+        eprintln!("Use “Run on several hosts” in TheDott to get this command.");
         return 2;
     };
     if names.len() > MOST_HOSTS {

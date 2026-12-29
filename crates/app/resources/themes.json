@@ -1,6 +1,6 @@
 {
   "light": {
-    "name": "thedott Light",
+    "name": "TheDott Light",
     "mode": "light",
     "radius": 8,
     "radius.lg": 12,
@@ -154,7 +154,7 @@
     }
   },
   "dark": {
-    "name": "thedott Dark",
+    "name": "TheDott Dark",
     "mode": "dark",
     "radius": 8,
     "radius.lg": 12,

@@ -6,7 +6,7 @@ use crate::services::{terminal_capabilities, terminal_pictures};
 
 /// What the shell reports through its integration script.
 ///
-/// Prompts and output are marked with the common OSC 133 sequences. OSC 7717 is thedott.dev's own:
+/// Prompts and output are marked with the common OSC 133 sequences. OSC 7717 is TheDott's own:
 /// `<scope>;<event>;<key>;<value>`, where the scope is `local` for the shell on this Mac and `server` for one reached by
 /// `ssh`. Without the key, a line in a log could say that a login has ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

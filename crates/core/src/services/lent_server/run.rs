@@ -61,7 +61,7 @@ pub fn run(arguments: &[String]) -> i32 {
         }
         // It stays like this if the agent stops waiting.
         note(LentEnd::Unanswered);
-        eprintln!("Waiting until the user allows this in thedott.dev…");
+        eprintln!("Waiting until the user allows this in TheDott…");
         match asking::ask(id, &command) {
             Answer::Yes => {}
             Answer::No => {
@@ -71,7 +71,7 @@ pub fn run(arguments: &[String]) -> i32 {
             Answer::Nobody => {
                 return refuse(&format!(
                     "Not run on {name}: this could change something, and the user can’t be asked now, because \
-                     thedott.dev isn’t open or shows many questions already. Tell the user the command."
+                     TheDott isn’t open or shows many questions already. Tell the user the command."
                 ));
             }
         }

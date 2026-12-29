@@ -1,5 +1,5 @@
 // Claude Code tells its mods how much of the plan is used, and how large the context of the conversation can get. This
-// one writes that down for thedott.dev, and nothing else.
+// one writes that down for TheDott, and nothing else.
 export function register(on) {
   on('session.measure', async ($, e, next) => {
     // Numbers that haven’t changed may be older than what another conversation has written.

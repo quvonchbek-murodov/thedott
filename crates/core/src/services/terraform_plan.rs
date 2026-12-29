@@ -120,7 +120,7 @@ impl TerraformPlan {
         match plan.format_version.as_deref().map(|version| version.split('.').next().unwrap_or_default()) {
             Some("0" | "1") => {}
             Some(_) => {
-                return Err("This plan has a newer format than thedott.dev knows. Read it in the terminal.".into());
+                return Err("This plan has a newer format than TheDott knows. Read it in the terminal.".into());
             }
             None => return Err("This isn’t a plan. It may be a state file.".into()),
         }

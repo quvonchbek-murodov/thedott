@@ -1,7 +1,7 @@
-APP := build/thedott.dev.app
+APP := build/TheDott.app
 PROFILE ?= release
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
-IMAGE := build/thedott-$(VERSION).dmg
+IMAGE := build/TheDott-$(VERSION).dmg
 
 # Leaves the user’s name out of the paths that end up in the program.
 export RUSTFLAGS := --remap-path-prefix=$(HOME)=~
@@ -21,9 +21,9 @@ build:
 dist: build
 	rm -rf build/image $(IMAGE)
 	mkdir -p build/image
-	ditto $(APP) build/image/thedott.dev.app
+	ditto $(APP) build/image/TheDott.app
 	ln -s /Applications build/image/Applications
-	hdiutil create -quiet -volname thedott.dev -srcfolder build/image -format ULFO $(IMAGE)
+	hdiutil create -quiet -volname TheDott -srcfolder build/image -format ULFO $(IMAGE)
 	rm -rf build/image
 	cd build && shasum -a 256 $(notdir $(IMAGE)) > $(notdir $(IMAGE)).sha256
 
@@ -45,7 +45,7 @@ run: build
 	open $(APP)
 
 install: build
-	ditto $(APP) /Applications/thedott.dev.app
+	ditto $(APP) /Applications/TheDott.app
 
 # A throwaway SSH server to connect to while developing. Needs `cp .env.sample .env` first.
 docker-up:

@@ -76,7 +76,7 @@ pub fn terminal_environment() -> HashMap<String, String> {
     let mut environment: HashMap<String, String> = env::vars().filter(|(key, _)| !belongs_to_launcher(key)).collect();
     environment.insert("TERM".into(), "xterm-256color".into());
     environment.insert("COLORTERM".into(), "truecolor".into());
-    environment.insert("TERM_PROGRAM".into(), "thedott.dev".into());
+    environment.insert("TERM_PROGRAM".into(), "TheDott".into());
     environment.insert("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into());
     // Finder starts apps without a locale, and many tools then print "?" for non-ASCII text.
     environment.entry("LANG".into()).or_insert_with(|| "en_US.UTF-8".into());

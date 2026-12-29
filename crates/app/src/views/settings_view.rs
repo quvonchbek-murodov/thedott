@@ -184,11 +184,11 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .child(Self::group("General", cx))
-            .child(Self::setting("Start at login", "Opens thedott.dev when you log in to your Mac.", login, cx))
+            .child(Self::setting("Start at login", "Opens TheDott when you log in to your Mac.", login, cx))
             .children(needs_approval.then(|| {
                 Self::setting(
                     "Waiting for approval",
-                    "Allow thedott.dev in System Settings to finish turning this on.",
+                    "Allow TheDott in System Settings to finish turning this on.",
                     Button::new("open-login-items")
                         .small()
                         .label("Open login items…")
@@ -201,7 +201,7 @@ impl Render for SettingsView {
                 if Settings::get(cx).global_shortcut.is_taken() {
                     "Another app has taken these keys. Choose different ones."
                 } else {
-                    "Keys that bring thedott.dev to the front, and hide it again. They stop working in other apps."
+                    "Keys that bring TheDott to the front, and hide it again. They stop working in other apps."
                 },
                 Self::global_shortcut(cx),
                 cx,
@@ -267,7 +267,7 @@ impl Render for SettingsView {
             .child(Self::setting(
                 "Claude Code plan limits",
                 "Shows how much of your plan is used and how full the context is. Claude Code loads a small plugin from \
-                 thedott.dev for this, in terminals you open from now on.",
+                 TheDott for this, in terminals you open from now on.",
                 Self::switch("claude-limits", settings.shows_claude_limits, |settings, is_on| {
                     settings.shows_claude_limits = is_on;
                 }),

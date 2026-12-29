@@ -99,7 +99,7 @@ pub fn run(arguments: &[String]) -> i32 {
             Ok(opened) => waiting.push(opened),
             Err(_) if waiting.is_empty() => {
                 let error = Command::new(OTHER_EDITOR).args(arguments).exec();
-                eprintln!("thedott.dev can’t be reached, and {OTHER_EDITOR} didn’t start: {error}");
+                eprintln!("TheDott can’t be reached, and {OTHER_EDITOR} didn’t start: {error}");
                 return 1;
             }
             Err(_) => return 1,
@@ -108,7 +108,7 @@ pub fn run(arguments: &[String]) -> i32 {
     if waiting.into_iter().all(|(connection, message)| is_done(connection, &message)) {
         return 0;
     }
-    eprintln!("The file wasn’t finished in thedott.dev.");
+    eprintln!("The file wasn’t finished in TheDott.");
     1
 }
 

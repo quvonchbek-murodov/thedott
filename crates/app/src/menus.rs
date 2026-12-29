@@ -6,18 +6,18 @@ use crate::actions::*;
 pub fn set_menus(cx: &mut App) {
     let terminals = (0..9).map(|index| MenuItem::action(format!("Terminal {}", index + 1), GoToTerminal(index)));
     cx.set_menus([
-        Menu::new("thedott.dev").items([
-            MenuItem::action("About thedott.dev", About),
+        Menu::new("TheDott").items([
+            MenuItem::action("About TheDott", About),
             MenuItem::separator(),
             MenuItem::action("Settings…", ShowSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Hide thedott.dev", Hide),
+            MenuItem::action("Hide TheDott", Hide),
             MenuItem::action("Hide Others", HideOthers),
             MenuItem::action("Show All", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit thedott.dev", Quit),
+            MenuItem::action("Quit TheDott", Quit),
         ]),
         Menu::new("File").items([
             MenuItem::action("New Terminal", NewTerminal),

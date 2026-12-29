@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>thedott.dev: a Mac terminal for coding agents and servers</title>
+<title>TheDott: a Mac terminal for coding agents and servers</title>
 <meta name="description" content="A free terminal for the Mac. See which coding agent needs you, read what it changed, and work on your servers and their files in the same window.">
-<meta property="og:title" content="thedott.dev">
+<meta property="og:title" content="TheDott">
 <meta property="og:description" content="A free Mac terminal for coding agents and servers.">
-<meta property="og:image" content="images/share.png">
+<meta property="og:url" content="https://thedott.dev/">
+<meta property="og:image" content="https://thedott.dev/images/share.png">
 <link rel="icon" href="images/icon.png">
 <link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/lilex.woff" as="font" type="font/woff" crossorigin>
@@ -17,7 +18,7 @@
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar"><div>
-  <a class="name" href="./"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>thedott.dev</a>
+  <a class="name" href="./"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>TheDott</a>
   <nav aria-label="Main">
     <a href="#agents">Agents</a>
     <a href="#servers">Servers</a>
@@ -41,7 +42,7 @@
   <button type="button" data-state="waiting" aria-pressed="false"><b>Needs permission</b> Run go get?</button>
   <button type="button" data-state="done" aria-pressed="false"><b>Done</b> Discount limited, tests pass</button>
 </div>
-<div class="view"><img src="images/window.webp" width="2480" height="1520" alt="The thedott.dev window. The sidebar lists three agents: one is done, one needs permission, one is working. The changes of the first are open above its terminal."></div>
+<div class="view"><img src="images/window.webp" width="2480" height="1520" alt="The TheDott window. The sidebar lists three agents: one is done, one needs permission, one is working. The changes of the first are open above its terminal."></div>
 
 <section class="intro" id="agents">
   <h2>Whichever agent you use</h2>
@@ -84,7 +85,7 @@
   <h2>Your servers, without a second app</h2>
   <p>Save hosts in folders and give production a color you can’t overlook. Browse and edit files on the server like local ones. If the connection drops, the app connects again and takes you back to your folder.</p>
 </section>
-<div class="view"><img src="images/server.webp" width="2480" height="1520" loading="lazy" alt="A server in thedott.dev. An nginx configuration is open in the editor, the server’s files are on the right and its terminal is below."></div>
+<div class="view"><img src="images/server.webp" width="2480" height="1520" loading="lazy" alt="A server in TheDott. An nginx configuration is open in the editor, the server’s files are on the right and its terminal is below."></div>
 
 <section class="intro">
   <h2>What broke, and since when?</h2>
@@ -94,7 +95,7 @@
   <details name="broke" open>
     <summary>See when it began</summary>
     <div class="said"><p>Any output reads like a log: with levels, times and the errors marked. Count what comes most, such as the pages that fail.</p><p>Then look at what changed on the server around that time: a restart, an update, a settings file, a login. Afterwards, the timeline has everything that you and your agents ran, for the report.</p></div>
-    <div class="plate crop"><img src="images/logs.webp" width="2480" height="1520" loading="lazy" alt="The log of a web server in thedott.dev, with only its errors. They are counted by page, /api/orders first, and bars show that all of them came within a few minutes."></div>
+    <div class="plate crop"><img src="images/logs.webp" width="2480" height="1520" loading="lazy" alt="The log of a web server in TheDott, with only its errors. They are counted by page, /api/orders first, and bars show that all of them came within a few minutes."></div>
   </details>
   <details name="broke">
     <summary>Docker, without the detective work</summary>
@@ -177,7 +178,7 @@
   <h2>Install it</h2>
   <p class="get"><a class="button" href="@DOWNLOAD@" download>Download for Mac</a><span>Version @VERSION@, @SIZE@.<br>Needs a Mac with Apple silicon and macOS 26.</span></p>
   <ol>
-    <li>Open the disk image and drag thedott.dev to Applications.</li>
+    <li>Open the disk image and drag TheDott to Applications.</li>
     <li>Open it. macOS will refuse the first time, because the app isn’t registered with Apple yet.</li>
     <li>Go to System Settings, Privacy &amp; Security, and click <b>Open Anyway</b>. You do this once for each version you install.</li>
   </ol>
@@ -190,7 +191,7 @@
 </main>
 
 <footer>
-  <p>thedott.dev is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
+  <p>TheDott is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
   <p><a href="docs/">Documentation</a> <a href="docs/#shortcuts">Keyboard shortcuts</a> <a href="docs/#problems">Problems</a> <a href="docs/#new">What’s new</a></p>
 </footer>
 </body>

@@ -52,7 +52,7 @@ def main():
             if "MIT" in package["license"]:
                 texts.setdefault(f"Copyright (c) {authors}\n\n{MIT}", []).append(title)
     line = "\n\n" + "-" * 80 + "\n\n"
-    parts = ["thedott.dev is built from the following software.\n\n" + "\n".join(sections)]
+    parts = ["TheDott is built from the following software.\n\n" + "\n".join(sections)]
     parts += [f"For {', '.join(titles)}:\n\n{text}" for text, titles in texts.items()]
     pathlib.Path(sys.argv[1]).write_text(line.join(parts) + "\n")
 

@@ -54,7 +54,7 @@ const LEAVE_PROGRAM: &[u8] =
       \x1b7\x1b[r\x1b[?6l\x1b8\x1b[?6l\x0f\x1b(B\x1b[0m\x1b]8;;\x07\r\n";
 
 /// Says which terminal this is, also to programs on a server, which don’t get `TERM_PROGRAM`.
-const NAME_REPLY: &str = concat!("\x1bP>|thedott.dev ", env!("CARGO_PKG_VERSION"), "\x1b\\");
+const NAME_REPLY: &str = concat!("\x1bP>|TheDott ", env!("CARGO_PKG_VERSION"), "\x1b\\");
 /// Nobody tells how a program ended that isn’t a child of the app. For `ssh`, this makes the app look whether the
 /// connection is still there.
 const UNKNOWN_STATUS: u32 = 255;

@@ -838,7 +838,7 @@ impl Render for Workspace {
             })
             .on_action(|_: &About, window, cx| {
                 let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
-                drop(window.prompt(PromptLevel::Info, "thedott.dev", Some(&version), &["OK"], cx));
+                drop(window.prompt(PromptLevel::Info, "TheDott", Some(&version), &["OK"], cx));
             })
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())

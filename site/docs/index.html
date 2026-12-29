@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Documentation: thedott.dev</title>
-<meta name="description" content="How to install and use thedott.dev, a Mac terminal for coding agents and servers.">
+<title>Documentation: TheDott</title>
+<meta name="description" content="How to install and use TheDott, a Mac terminal for coding agents and servers.">
 <link rel="icon" href="../images/icon.png">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
@@ -12,7 +12,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar"><div>
-  <a class="name" href="../"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>thedott.dev</a>
+  <a class="name" href="../"><svg viewBox="0 0 38 46" aria-hidden="true"><circle cx="15" cy="30" r="15"/><rect x="31" y="3" width="7" height="42" rx="2"/></svg>TheDott</a>
   <nav aria-label="Main">
     <a href="./" aria-current="page">Documentation</a>
     <a class="button small" href="../#download">Download</a>
@@ -48,7 +48,7 @@
 <section id="start">
 <h2>Install</h2>
 <p>You need a Mac with Apple silicon and macOS 26.</p>
-<ol><li><a href="../@DOWNLOAD@" download>Download version @VERSION@</a> and open the disk image.</li><li>Drag thedott.dev to Applications, then open it from there.</li><li>macOS refuses the first time. Open System Settings, Privacy &amp; Security, scroll to Security, and click Open Anyway.</li></ol>
+<ol><li><a href="../@DOWNLOAD@" download>Download version @VERSION@</a> and open the disk image.</li><li>Drag TheDott to Applications, then open it from there.</li><li>macOS refuses the first time. Open System Settings, Privacy &amp; Security, scroll to Security, and click Open Anyway.</li></ol>
 <p>The third step is needed because the app isn’t registered with Apple yet. Before you allow it, check that the file is the one from this site. Run the first line in the folder you downloaded it to. It should print the second:</p>
 <pre tabindex="0"><code>shasum -a 256 @FILE@
 @SHA256@  @FILE@</code></pre>
@@ -57,7 +57,7 @@
 
 <section id="terminal">
 <h2>Terminal</h2>
-<p>thedott.dev runs the shell you already use, with your own settings. Tab completion, prompts and programs such as vim and tmux work as they do elsewhere.</p>
+<p>TheDott runs the shell you already use, with your own settings. Tab completion, prompts and programs such as vim and tmux work as they do elsewhere.</p>
 <ul><li><kbd>⌘T</kbd> opens a terminal, <kbd>⌘D</kbd> a second one beside it. <kbd>⌘1</kbd> to <kbd>⌘9</kbd> go to a terminal by its place in the sidebar.</li>
 <li><kbd>⌘P</kbd> finds files, folders, terminals and hosts, and actions such as Review changes. <code>main.rs:42</code> opens a file at a line, and <code>:42</code> goes there in the file that is open.</li>
 <li><kbd>⌘R</kbd> searches the last 5,000 commands you ran. Return puts one at the prompt, and <kbd>⌘↩</kbd> runs it. Pin the ones you often need.</li>
@@ -73,7 +73,7 @@
 <h3>Saved commands and messages</h3><p>Save a command, or a message you often send to agents, under a name. Write a blank as <code>{{name}}</code>, as in <code>kubectl logs -f {{pod}}</code>, and you are asked for it each time. Commands go to the prompt and messages to the agent, and you press Return yourself. If one seems to hold a password or key, you are warned before you save it.</p>
 <h3>Find text</h3><p><kbd>⌘F</kbd> searches everything the terminal still has. All matches on screen are marked, and you see which of how many you are at. <kbd>↩</kbd> or <kbd>⇧⌘G</kbd> goes to the one above, <kbd>⇧↩</kbd> or <kbd>⌘G</kbd> to the one below.</p>
 <h3>Timeline</h3><p><b>Terminal › Timeline…</b> lists what was run in all your terminals in the last 30 days, with the computer, the folder, the time, how long it took and how it ended, also if it was cut off with its connection. What agents ran on your servers through this app is there too. Choose how far back it goes and search for a server or a command. <b>Copy as Markdown</b> writes down everything that is found in order, for example for the report about an incident. Commands that seem to hold a password or key are left out, and so are those of shells that don’t report their commands.</p>
-<h3>Open a folder</h3><p>Drop a folder on the app’s icon in the Dock to open a terminal there, or run <code>open -a thedott.dev .</code> in another terminal.</p>
+<h3>Open a folder</h3><p>Drop a folder on the app’s icon in the Dock to open a terminal there, or run <code>open -a TheDott .</code> in another terminal.</p>
 <h3>Project commands</h3><p>Press <kbd>⌘P</kbd> and type the name of a script from <code>package.json</code>, a target from the <code>Makefile</code>, a recipe from the <code>justfile</code>, a task from the <code>Taskfile</code> or a service from the Compose file. In a folder with Terraform files, a Helm chart or a kustomization, you also find <code>terraform plan</code>, <code>helm template</code> or <code>kubectl diff</code>. The command is put at the prompt, and Return runs it. If an agent keeps this terminal busy, the command goes to one beside it.</p>
 <h3>Find a tool</h3><p>The button with four squares at the top right lists most of what the app can show for this terminal: changes, pull requests, worktrees, past conversations, the overview, Docker, the cluster and more. <kbd>⌘P</kbd> finds these by name, and also the rest, such as the recap of a session or a Terraform plan.</p>
 <h3>Quit without stopping your programs</h3><p>If something is running when you quit, choose <b>Keep running</b>. Agents, commands and connections to servers go on in the background. When you open the app again, for example after an update, everything is there as you left it, with what was printed in the meantime. What the terminals show stays in memory and is never written to disk. Logging out or restarting your Mac stops the programs. If your Mac sleeps, they sleep too.</p>
@@ -123,7 +123,7 @@
 <li>After a minute, the sidebar also shows how long the agent has been working or waiting.</li>
 <li><b>Agent › Usage…</b> adds up the tokens of Claude Code, Codex, Gemini CLI, OpenCode and Qwen Code on this Mac by project and model. These are counts, not prices.</li>
 <li>While an agent works on this Mac, the Mac doesn’t go to sleep on its own. You can turn this off in Settings.</li></ul>
-<h3>Limits of your plan</h3><p><b>Agent › Usage…</b> shows how much of your Codex plan is used and when it resets, from the files that Codex writes. For Claude Code, turn on “Claude Code plan limits” in Settings first. It then loads a small plugin from thedott.dev in terminals you open from then on, which passes on these numbers and how full the context is, and nothing else. It needs Claude Code 2.1.287 or later, and the numbers appear after its first answer. From 50% on, the title bar shows the limit too. It turns orange at 80% and red at 95%. If the limit is used up while an agent waits in a terminal, you get a notification when it has reset and you are in another app.</p>
+<h3>Limits of your plan</h3><p><b>Agent › Usage…</b> shows how much of your Codex plan is used and when it resets, from the files that Codex writes. For Claude Code, turn on “Claude Code plan limits” in Settings first. It then loads a small plugin from TheDott in terminals you open from then on, which passes on these numbers and how full the context is, and nothing else. It needs Claude Code 2.1.287 or later, and the numbers appear after its first answer. From 50% on, the title bar shows the limit too. It turns orange at 80% and red at 95%. If the limit is used up while an agent waits in a terminal, you get a notification when it has reset and you are in another app.</p>
 <h3>How full the context is</h3><p>The title bar shows how much a conversation takes up of what the model can keep in mind, such as <code>128k of 1M tokens</code>. It turns orange at 80% and red at 95%, so that you can compact it or start anew before the agent does that at a bad moment. The size of the whole context is known for Codex, and for Claude Code with “Claude Code plan limits” turned on.</p>
 <p>The service remembers a conversation with Claude for 5 minutes or an hour after each answer. If you write later, it has to read all of it again, which is slower and costs more. When 10 minutes or less are left while a long conversation waits for you, the title bar says until when it is cached.</p>
 <h3>Keep old conversations</h3><p>Claude Code deletes old conversations, after 30 days unless you change it. <kbd>⌥⌘R</kbd> tells you when some may go within 7 days. To keep them, raise <code>cleanupPeriodDays</code> in the settings of Claude Code. Settings of a project or an organization go before yours.</p>
@@ -145,7 +145,7 @@
 <p>“Ask me” and “Only look” protect from mistakes, not from an agent that wants to get around it: programs on this Mac can use your open login in other ways too. The agent can also read every file that you can read there, including those with passwords.</p>
 <p><b>Agent › What Agents Did on Servers…</b> lists what was run or refused in the last 30 days, with the time and the result. Passwords are hidden as far as they can be told. A command that the agent stops waiting for may go on running on the server.</p>
 <h3>Passwords and keys</h3><p>If the text you send seems to hold a password or key, the app asks first and can hide it. This covers selections, output and review comments, not what you paste or type, or what the agent reads itself. It is a guess and can miss some.</p>
-<p>thedott.dev never answers a permission question for you.</p>
+<p>TheDott never answers a permission question for you.</p>
 </section>
 
 <section id="changes">
@@ -353,7 +353,9 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 
 <section id="new">
 <h2>What’s new</h2>
-<p>The app doesn’t look for updates by itself. <b>thedott.dev › About thedott.dev</b> shows which version you have.</p>
+<p>The app doesn’t look for updates by itself. <b>TheDott › About TheDott</b> shows which version you have.</p>
+<h3>0.9.10</h3>
+<ul><li><b>Name</b>: the app is called TheDott now, and is <code>TheDott.app</code> in Applications. Your hosts, settings and history stay as they are. If you still have <code>thedott.dev.app</code>, move it to the Trash.</li></ul>
 <h3>0.9.9</h3>
 <ul><li><b>Recap</b>: says when Claude stopped because of an error or a usage limit, and keeps the commands and files of turns that you went back from in Gemini CLI and Qwen Code.</li>
 <li><b>Agent setup</b>: shows which MCP servers of a project Claude Code still asks about, and that Codex ignores the hooks of a project you don’t trust.</li>
@@ -456,7 +458,7 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 </main>
 </div>
 <footer>
-  <p>thedott.dev is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
+  <p>TheDott is an independent project. Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, OpenCode, Kubernetes and Terraform belong to their owners, who have no part in this app.</p>
   <p><a href="../">Home</a></p>
 </footer>
 </body>

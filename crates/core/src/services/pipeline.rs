@@ -299,7 +299,7 @@ pub(crate) fn problem(failure: Failure, program: &str, host: &str) -> Problem {
     let text = match failure {
         Failure::Missing => {
             let detail = format!(
-                "This asks through {program}, the command-line program of the service, because thedott.dev doesn’t go \
+                "This asks through {program}, the command-line program of the service, because TheDott doesn’t go \
                  online itself. Install it and log in."
             );
             return Problem::new(format!("{program} isn’t installed"), detail, Some(format!("brew install {program}")));

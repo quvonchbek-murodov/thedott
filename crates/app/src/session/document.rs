@@ -198,12 +198,21 @@ impl Document {
         let editor = self.editor.read(cx);
         // Programs such as `kubectl edit secret` have files changed that must not stay anywhere.
         let is_kept = self.is_dirty() && self.waiting.is_empty() && editor.text().len() <= LONGEST_DRAFT;
-        is_kept.then(|| Draft { text: editor.value(), info: self.info })
+        is_kept.then(|| Draft {
+            text: editor.value(),
+            info: self.info,
+            is_latin1: self.is_latin1,
+            has_crlf: self.has_crlf,
+        })
     }
 
     pub fn restore(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         if self.picture.is_some() || draft.text == self.saved_text {
             return;
+        }
+        // The file is gone or can’t be read, so it doesn’t say how it was written.
+        if self.saved_text.is_empty() {
+            (self.is_latin1, self.has_crlf) = (draft.is_latin1, draft.has_crlf);
         }
         // Saving asks first then.
         self.is_outdated = self.info != draft.info;

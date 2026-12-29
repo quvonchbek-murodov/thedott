@@ -63,6 +63,8 @@ pub struct Draft {
     pub text: SharedString,
     /// The file that was changed, so that a newer one isn’t replaced without a question.
     pub info: FileInfo,
+    pub is_latin1: bool,
+    pub has_crlf: bool,
 }
 
 impl SavedWindow {

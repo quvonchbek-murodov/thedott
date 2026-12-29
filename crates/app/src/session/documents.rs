@@ -6,7 +6,7 @@ use futures::future::{Either, select};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use thedott_core::models::FileInfo;
-use thedott_core::models::file_item::{file_name, join};
+use thedott_core::models::file_item::{file_name, join, parent};
 use thedott_core::services::file_to_edit::FileToEdit;
 use thedott_core::services::{FileError, FileService, LocalFileService};
 
@@ -514,6 +514,13 @@ impl Session {
                                 files.create_directories_above(&path)?;
                                 // A file with secrets must not come back readable for everybody.
                                 let permissions = opened_info.permissions & 0o777;
+                                let there = files.list(parent(&path)).unwrap_or_default();
+                                // A link stays one, and what it leads to comes back.
+                                if there.iter().any(|item| item.is_symlink && item.path == path) {
+                                    files.write(&path, &[])?;
+                                    files.set_permissions(&path, permissions | 0o600)?;
+                                    return files.write(&path, &contents);
+                                }
                                 if permissions != 0 {
                                     return files.receive(&path, &mut contents.as_slice(), permissions);
                                 }

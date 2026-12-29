@@ -38,6 +38,15 @@ impl FileTree {
     }
 
     pub fn show(&mut self, directory: String, files: Option<Arc<dyn FileService>>, cx: &mut Context<Self>) {
+        let is_same = match (&self.files, &files) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        // A path can be there on both servers, and what is deleted would be another file.
+        if !is_same {
+            self.children.clear();
+            self.errors.clear();
+        }
         self.files = files;
         self.root = Some(directory);
         self.refresh(cx);

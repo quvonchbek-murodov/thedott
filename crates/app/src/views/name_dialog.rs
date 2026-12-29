@@ -53,7 +53,9 @@ impl NameDialog {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.input.read(cx).value().trim().to_string();
+        let typed = self.input.read(cx).value();
+        // A name that was there before may have spaces around it.
+        let name = if typed == self.question.name { typed.to_string() } else { typed.trim().to_string() };
         if name.is_empty() {
             return;
         }

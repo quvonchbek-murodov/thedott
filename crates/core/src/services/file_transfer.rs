@@ -107,17 +107,23 @@ impl Upload {
                 is_special: false,
             });
         }
+        // A link that leads nowhere would be replaced too. Not every folder may be listed.
+        let there = files.list(&directory).unwrap_or_default();
+        let is_link = |name: &str| there.iter().any(|item| item.is_symlink && item.name() == name);
+        // Most disks of a Mac ignore case.
+        let is_same =
+            |one: &str, other: &str| one == other || files.is_local() && one.to_lowercase() == other.to_lowercase();
         let mut conflicts = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let name = item.name();
-            if items[..index].iter().any(|other| other.name() == name) {
+            if items[..index].iter().any(|other| is_same(other.name(), name)) {
                 let message =
                     format!("Several of these are named “{name}”, and only one of them can be in the folder.");
                 return Err(FileError::Message(message));
             }
             match files.info(&join(&directory, name)) {
                 Ok(_) => conflicts.push(name.to_string()),
-                Err(error) if error.is_missing() => {}
+                Err(error) if error.is_missing() => conflicts.extend(is_link(name).then(|| name.to_string())),
                 // Something may be there that would be replaced.
                 Err(error) => return Err(naming(name, error)),
             }
@@ -178,18 +184,18 @@ pub struct Downloaded {
 }
 
 /// Copies a file or folder into a folder on this Mac, under a new name if its own is taken.
-/// Leaves nothing behind if it fails.
+/// Leaves nothing behind if it fails, and if the app ends before it is done, the name says so.
 pub fn download(
     files: &dyn FileService,
     item: &FileItem,
     directory: &Path,
     progress: &TransferProgress,
 ) -> Result<Downloaded> {
-    let path = available_path(directory, item.name());
+    let unfinished = available_path(directory, &format!("{}.part", item.name()));
     let mut plan = Plan::default();
-    plan.add(files, item, path.to_string_lossy().into(), progress)?;
+    plan.add(files, item, unfinished.to_string_lossy().into(), progress)?;
     let mut has_started = false;
-    let result = (|| {
+    let result: Result<PathBuf> = (|| {
         for Step { item, destination } in &plan.steps {
             progress.check()?;
             if item.is_directory {
@@ -206,20 +212,21 @@ pub fn download(
                 plan.skipped += 1;
                 continue;
             }
-            let file = fs::File::create_new(destination)?;
+            let file = fs::File::create_new(destination).map_err(|error| naming(&item.path, error.into()))?;
             has_started = true;
             files.send(&item.path, &mut Counted { file, progress }).map_err(|error| naming(&item.path, error))?;
         }
-        Ok(())
-    })();
-    if let Err(error) = result {
+        let path = available_path(directory, item.name());
         if has_started {
-            // The path was free when this began, so everything in it came from this download.
-            let _ = if item.is_directory { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+            fs::rename(&unfinished, &path)?;
         }
-        return Err(error);
+        Ok(path)
+    })();
+    if result.is_err() && has_started {
+        // The path was free when this began, so everything in it came from this download.
+        let _ = if item.is_directory { fs::remove_dir_all(&unfinished) } else { fs::remove_file(&unfinished) };
     }
-    Ok(Downloaded { path, skipped: plan.skipped })
+    Ok(Downloaded { path: result?, skipped: plan.skipped })
 }
 
 struct Step {

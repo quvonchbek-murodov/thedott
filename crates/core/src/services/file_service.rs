@@ -207,9 +207,7 @@ impl FileService for LocalFileService {
     fn write(&self, path: &str, contents: &[u8]) -> Result<()> {
         match file_saving::save(Path::new(path), contents) {
             // It was deleted after it was opened, and what is written here may be all that is left of it.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok(fs::File::create_new(path)?.write_all(contents)?)
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(fs::write(path, contents)?),
             result => Ok(result?),
         }
     }

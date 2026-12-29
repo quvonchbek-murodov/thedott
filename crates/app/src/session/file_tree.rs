@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui_kit::Context;
 use thedott_core::models::FileItem;
+use thedott_core::models::file_item::parent;
 use thedott_core::services::FileService;
 
 /// The folder shown in the file panel and the folders opened inside it.
@@ -54,12 +55,17 @@ impl FileTree {
     /// Reloads the folders on screen.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
-        let prefix = format!("{}/", root.trim_end_matches('/'));
-        let open: Vec<String> = self.expanded.iter().filter(|path| path.starts_with(&prefix)).cloned().collect();
+        let open: Vec<String> = self.expanded.iter().filter(|path| self.is_shown(path, &root)).cloned().collect();
         self.load(root, cx);
         for directory in open {
             self.load(directory, cx);
         }
+    }
+
+    /// Whether every folder between this one and the root is open.
+    fn is_shown(&self, path: &str, root: &str) -> bool {
+        let above = parent(path);
+        above == root || above != path && self.expanded.contains(above) && self.is_shown(above, root)
     }
 
     pub fn rows(&self, shows_hidden: bool) -> Vec<Row> {
@@ -111,8 +117,14 @@ impl FileTree {
                         this.children.insert(directory, items);
                     }
                     Err(error) => {
-                        this.children.remove(&directory);
-                        this.errors.insert(directory, error.to_string());
+                        if error.is_missing() && this.root.as_ref() != Some(&directory) {
+                            this.expanded.remove(&directory);
+                        }
+                        let had_items = this.children.remove(&directory).is_some();
+                        let text = error.to_string();
+                        if this.errors.insert(directory, text.clone()) == Some(text) && !had_items {
+                            return;
+                        }
                     }
                 }
                 cx.notify();

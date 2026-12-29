@@ -163,7 +163,10 @@ fn failure(errors: &[u8]) -> FileError {
     // What git says after its reason is only advice.
     let reason = lines.clone().find(|line| line.starts_with("fatal: ")).or_else(|| lines.next_back());
     FileError::Message(match reason {
-        Some(reason) => reason.trim_start_matches("fatal: ").trim_start_matches("error: ").into(),
+        Some(reason) => {
+            let reason = reason.trim_start_matches("fatal: ").trim_start_matches("error: ");
+            in_plain_words(reason).unwrap_or(reason).into()
+        }
         None => "The command failed without saying why.".into(),
     })
 }
@@ -171,4 +174,20 @@ fn failure(errors: &[u8]) -> FileError {
 /// A script as a command that any login shell can pass on.
 pub(crate) fn encoded(script: &str) -> String {
     format!("exec sh -c 'S=$(printf %s {} | base64 -d) || exit 2; eval \"$S\"'", BASE64_STANDARD.encode(script))
+}
+
+/// What Git says most often, for people who don’t know its words.
+fn in_plain_words(reason: &str) -> Option<&'static str> {
+    if reason.starts_with("not a git repository") {
+        Some("This folder isn’t part of a Git project.")
+    } else if reason.starts_with("detected dubious ownership") {
+        Some(
+            "This project belongs to another user, so Git doesn’t trust it. Run “git status” in the terminal to see the \
+             command that changes this.",
+        )
+    } else if reason.ends_with("git: not found") || reason.ends_with("git: command not found") {
+        Some("Git isn’t installed here.")
+    } else {
+        None
+    }
 }

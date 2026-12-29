@@ -4,6 +4,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 const FOLDER: &str = "thedott.dev";
 
@@ -24,14 +25,37 @@ pub fn support() -> PathBuf {
 pub fn read_json<T: DeserializeOwned + Default>(file: &Path) -> T {
     let contents = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return T::default(),
-        contents => contents.ok(),
+        contents => contents.unwrap_or_default(),
     };
-    contents.and_then(|contents| serde_json::from_slice(&contents).ok()).unwrap_or_else(|| {
-        let file = target(file);
-        // Without this copy, the app still works.
-        let _ = fs::rename(&file, file.with_extension("json.unreadable"));
-        T::default()
-    })
+    if let Ok(content) = serde_json::from_slice(&contents) {
+        return content;
+    }
+    let file = target(file);
+    let copy = file.with_extension("json.unreadable");
+    // Without this copy, the app still works.
+    match serde_json::from_slice(&contents).ok().and_then(readable_part) {
+        Some(content) => {
+            let _ = fs::copy(&file, copy);
+            content
+        }
+        None => {
+            let _ = fs::rename(&file, copy);
+            T::default()
+        }
+    }
+}
+
+/// Leaves out single entries that another version of the app wrote, or a mistake by hand, so that not all are lost.
+fn readable_part<T: DeserializeOwned>(content: Value) -> Option<T> {
+    let is_readable = |part| serde_json::from_value::<T>(part).is_ok();
+    let rest = match content {
+        Value::Object(entries) => {
+            entries.into_iter().filter(|(key, value)| is_readable(json!({ key: value }))).collect()
+        }
+        Value::Array(items) => items.into_iter().filter(|item| is_readable(json!([item]))).collect(),
+        _ => return None,
+    };
+    serde_json::from_value(rest).ok()
 }
 
 /// Writes a file that only the user can read. It is written beside the original and then swapped in,

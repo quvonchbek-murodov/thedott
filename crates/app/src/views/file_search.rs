@@ -212,7 +212,7 @@ impl Render for FileSearch {
             let text = match &self.problem {
                 Some(problem) => format!("The search failed: {problem}"),
                 None if self.searching.is_some() => "Searching…".into(),
-                None if self.query(cx).trim().chars().count() < SHORTEST => "Type what to look for".into(),
+                None if self.query(cx).trim().chars().count() < SHORTEST => "Type two letters or more".into(),
                 None => "Nothing matches".into(),
             };
             rows.push(palette::empty(text, cx));

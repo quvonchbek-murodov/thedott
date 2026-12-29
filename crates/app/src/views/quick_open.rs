@@ -338,7 +338,8 @@ impl QuickOpen {
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_lowercase();
-        let (query, line) = split_line(query.trim());
+        let whole = query.trim();
+        let (query, line) = split_line(whole);
         let chosen = self.matches.get(self.selected).copied();
         let mut ranked: Vec<_> = self
             .candidates
@@ -348,11 +349,13 @@ impl QuickOpen {
             .filter(|(_, candidate)| match (&candidate.choice, line) {
                 (Choice::Line(_), line) => line.is_some() && query.is_empty(),
                 (Choice::File(..), Some(_)) => !query.is_empty(),
-                (_, Some(_)) => false,
+                // Hosts have ports, which look the same.
+                (_, Some(_)) => !query.is_empty(),
                 (choice, None) => !query.is_empty() || !is_only_searched(choice),
             })
             .filter_map(|(index, candidate)| {
                 let (name, path) = (&candidate.name_key, &candidate.path_key);
+                let query = if matches!(candidate.choice, Choice::File(..) | Choice::Line(_)) { query } else { whole };
                 let rank = match candidate.choice {
                     // The path is a list of words here.
                     Choice::Command(_) | Choice::ProjectCommand(_) | Choice::Snippet(_) => {

@@ -608,7 +608,9 @@ fn pools(text: &str) -> Vec<Disk> {
         let pool = device.split('/').next().unwrap_or_default();
         let has_own_folder = || [format!("/{pool}"), format!("/mnt/{pool}")].iter().any(|folder| folder == path);
         let is_pool = !pool.is_empty() && !device.contains([':', '@']) && (device != pool || has_own_folder());
-        if !is_pool || path.starts_with("/boot") {
+        // Some systems call what they keep in memory `dev` and `run`.
+        let is_in_memory = ["/dev", "/run"].contains(&path);
+        if !is_pool || is_in_memory || path.starts_with("/boot") {
             continue;
         }
         let (all_used, _, shortest) = pools.entry(pool).or_insert((0, free, path));

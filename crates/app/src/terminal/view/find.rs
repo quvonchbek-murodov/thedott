@@ -38,6 +38,8 @@ pub(in crate::terminal) struct Finding {
     starts: Vec<Place>,
     is_counted: bool,
     counting: Option<Task<()>>,
+    /// Whether the program has printed something since counting began.
+    is_outdated: bool,
     /// How long to wait before counting again.
     pause: Duration,
 }
@@ -48,7 +50,14 @@ impl Finding {
         let is_special = |c: char| c.is_ascii_punctuation() && !matches!(c, '<' | '>');
         let pattern: String = text.chars().flat_map(|c| [is_special(c).then_some('\\'), Some(c)]).flatten().collect();
         let pattern = RegexSearch::new(&pattern).ok().filter(|_| !text.is_empty())?;
-        Some(Self { pattern, starts: Vec::new(), is_counted: false, counting: None, pause: COUNTING_PAUSE })
+        Some(Self {
+            pattern,
+            starts: Vec::new(),
+            is_counted: false,
+            counting: None,
+            is_outdated: false,
+            pause: COUNTING_PAUSE,
+        })
     }
 
     /// The matches on the screen, from top to bottom.
@@ -164,7 +173,9 @@ impl TerminalView {
 
     /// Counts again after the program has printed something.
     pub(super) fn update_matches(&mut self, cx: &mut Context<Self>) {
-        if self.finding.as_ref().is_some_and(|finding| finding.counting.is_none()) {
+        let Some(finding) = &mut self.finding else { return };
+        finding.is_outdated = finding.counting.is_some();
+        if !finding.is_outdated {
             self.count_matches(false, cx);
         }
     }
@@ -176,6 +187,8 @@ impl TerminalView {
         let pause = if selects { Duration::ZERO } else { finding.pause };
         finding.counting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(pause).await;
+            // Fails only if the terminal has closed.
+            let _ = this.update(cx, |this, _| this.finding.iter_mut().for_each(|finding| finding.is_outdated = false));
             let started = Instant::now();
             let (mut starts, mut end) = (Vec::new(), usize::MAX);
             while end > 0 && starts.len() < MOST_COUNTED {
@@ -204,6 +217,9 @@ impl TerminalView {
                     (finding.starts, finding.is_counted, finding.counting) = (starts, true, None);
                 }
                 this.show_found(cx);
+                if this.finding.as_ref().is_some_and(|finding| finding.is_outdated) {
+                    this.count_matches(false, cx);
+                }
             });
         }));
     }

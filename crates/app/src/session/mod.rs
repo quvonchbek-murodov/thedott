@@ -434,11 +434,24 @@ impl Session {
     }
 
     /// Takes over what the user has changed about the host, for the next login.
-    pub fn refresh_host(&mut self, cx: &App) {
-        if let SessionKind::Ssh(host) = &mut self.kind
-            && let Some(saved) = self.stores.hosts.read(cx).hosts().iter().find(|saved| saved.id == host.id)
-        {
-            *host = saved.clone();
+    pub fn refresh_host(&mut self, cx: &mut App) {
+        let SessionKind::Ssh(host) = &mut self.kind else { return };
+        let saved = self.stores.hosts.read(cx).hosts().iter().find(|saved| saved.id == host.id).cloned();
+        let Some(saved) = saved else { return };
+        let old = std::mem::replace(host, saved);
+        let (before, now) = (old.full_name(), host.full_name());
+        // Only the way there is new, so its files are still the same ones.
+        if old.summary() == host.summary() && before != now {
+            for document in &self.documents {
+                document.update(cx, |document, _| {
+                    if document.server.as_ref() == Some(&before) {
+                        document.server = Some(now.clone());
+                    }
+                });
+            }
+            for document in self.unopened.iter_mut().filter(|document| document.server.as_ref() == Some(&before)) {
+                document.server = Some(now.clone());
+            }
         }
     }
 

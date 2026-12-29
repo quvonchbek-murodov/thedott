@@ -548,6 +548,9 @@ impl Review {
                     (Err(error), _) => this.problem = Some(error.to_string()),
                     (Ok(_), None) => {}
                 }
+                if this.is_outdated {
+                    this.refresh(cx);
+                }
                 cx.notify();
             });
         }));

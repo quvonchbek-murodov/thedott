@@ -128,7 +128,8 @@ impl AttemptsDialog {
                     outcome.files.values().fold((0, 0), |(added, removed), file| (added + file.0, removed + file.1));
                 let files = outcome.files.len();
                 let files = if files == 1 { "1 file".into() } else { format!("{files} files") };
-                (format!("{files}, +{added} −{removed}"), muted)
+                let removed = if removed > 0 { format!(" −{removed}") } else { String::new() };
+                (format!("{files}, +{added}{removed}"), muted)
             }
         };
         let check = check.or((!is_at_home).then_some(("Its terminal is in another folder", muted)));

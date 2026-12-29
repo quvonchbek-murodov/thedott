@@ -215,7 +215,7 @@ impl Monitor {
 }
 
 /// Waits until it is time to look again, which is soon after the user has come back to the app.
-pub(super) async fn pause(interval: Duration, cx: &mut AsyncApp) {
+pub async fn pause(interval: Duration, cx: &mut AsyncApp) {
     for _ in 0..TIMES_LONGER {
         cx.background_executor().timer(interval).await;
         if cx.update(|cx| cx.active_window().is_some()) {

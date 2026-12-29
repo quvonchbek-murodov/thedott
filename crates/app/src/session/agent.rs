@@ -218,12 +218,15 @@ impl Session {
                 });
                 let (size, limits, command) = looked.await;
                 let goes_on = this.update(cx, |this, cx| {
+                    let before = (this.context_size(cx), this.limits(cx));
                     this.context_size = size.map(|size| (process, size));
                     let is_used_up = limits.iter().any(Limit::is_used_up);
                     let has_reset = !is_used_up && this.has_reset(process);
                     this.limits = Some((process, limits));
                     this.continue_command = command.map(|command| (process, command));
-                    cx.notify();
+                    if before != (this.context_size(cx), this.limits(cx)) {
+                        cx.notify();
+                    }
                     let is_working =
                         this.program_status(cx).is_some_and(|status| status.state == ProgramState::Working);
                     if has_reset && !is_working {

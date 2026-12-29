@@ -74,6 +74,8 @@ impl Session {
                     self.receive_dropped(paths, window, cx);
                 }
             }
+            // Nothing here changes with it.
+            TerminalViewEvent::Printed => return,
             TerminalViewEvent::ReadOutput(prompt) => self.show_log(*prompt, window, cx),
             TerminalViewEvent::Send(text) => cx.emit(SessionEvent::Send(text.clone())),
             TerminalViewEvent::StatusChanged(previous) => self.status_changed(*previous, cx),

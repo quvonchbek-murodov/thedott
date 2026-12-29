@@ -7,7 +7,7 @@ use thedott_core::models::SshHost;
 use thedott_core::services::login_problems::{self, LoginProblem};
 use thedott_core::services::ssh_command_parser;
 
-use super::{Session, SessionEvent, SessionKind, SessionStatus};
+use super::{Session, SessionEvent, SessionKind, SessionStatus, pause};
 use crate::terminal::FinishedCommand;
 
 /// How `ssh` ends when the connection itself failed, rather than the last command.
@@ -169,7 +169,7 @@ impl Session {
         self.watching = Some(cx.spawn(async move |this, cx| {
             let background = cx.background_executor().clone();
             loop {
-                background.timer(CHECK_INTERVAL).await;
+                pause(CHECK_INTERVAL, cx).await;
                 let Ok(files) = this.update(cx, |this, _| {
                     // Behind a file that is being copied, an answer may take long.
                     this.files.clone().filter(|_| !this.is_transferring())

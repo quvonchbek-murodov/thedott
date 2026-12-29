@@ -55,7 +55,7 @@ use documents::OpenRequest;
 pub use file_tree::{FileTree, Row};
 use kubernetes::Kubernetes;
 pub use log::{Log, LogTimeline};
-pub use monitor::Monitor;
+pub use monitor::{Monitor, pause};
 pub use queue::Hold;
 use queue::Queue;
 pub use reconnect::ATTEMPTS as RECONNECT_ATTEMPTS;

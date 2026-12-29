@@ -38,6 +38,8 @@ use crate::settings::Settings;
 const TURN: Duration = Duration::from_millis(8);
 
 pub enum TerminalViewEvent {
+    /// What a program printed is there to be read.
+    Printed,
     Shell {
         event: ShellEvent,
         is_server: bool,
@@ -80,6 +82,8 @@ pub struct TerminalView {
     pub(super) focus: FocusHandle,
     pub(super) emulator: Option<Emulator>,
     pub(super) records: BTreeMap<u64, CommandRecord>,
+    /// Whether it was drawn since it last asked for that.
+    pub(super) is_drawn: bool,
     /// Text being composed, for example an accent waiting for its letter.
     pub(super) composing: String,
     pub(super) hovered_link: Option<Link>,
@@ -157,6 +161,7 @@ impl TerminalView {
             focus: cx.focus_handle(),
             emulator: None,
             records: BTreeMap::new(),
+            is_drawn: false,
             composing: String::new(),
             hovered_link: None,
             block_with_pointer_on_actions: None,
@@ -241,7 +246,11 @@ impl TerminalView {
                 self.awaits_echo = false;
                 self.update_picks();
                 self.update_matches(cx);
-                cx.notify();
+                cx.emit(TerminalViewEvent::Printed);
+                // The whole window is drawn again for this, also if nobody can see the terminal.
+                if std::mem::take(&mut self.is_drawn) {
+                    cx.notify();
+                }
             }
             EmulatorEvent::Status(report) => self.update_statuses(|statuses| statuses.apply(report), cx),
             EmulatorEvent::Resume(report) => {
@@ -258,9 +267,12 @@ impl TerminalView {
                 }
                 // Agents put a sign for their state in front, which the status shows already.
                 let task = task.trim_start_matches(|c: char| !c.is_alphanumeric());
-                self.program_title = task.chars().filter(|c| !c.is_control()).take(TITLE_LIMIT).collect();
+                let task = task.chars().filter(|c| !c.is_control()).take(TITLE_LIMIT).collect();
                 self.window_title = title.chars().take(TITLE_LIMIT).collect();
-                cx.notify();
+                if self.program_title != task {
+                    self.program_title = task;
+                    cx.notify();
+                }
             }
             EmulatorEvent::Reset => self.update_statuses(ProgramStatuses::reset, cx),
             EmulatorEvent::Copy(text) if !text.is_empty() => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -345,6 +357,7 @@ impl TerminalView {
         // The Mac stays awake until the last part is done, also if the program itself has failed or asks something.
         if !is_same || self.is_working() != was_working {
             cx.emit(TerminalViewEvent::StatusChanged(previous.map(|status| status.state)));
+            cx.notify();
         }
     }
 }

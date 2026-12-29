@@ -9,7 +9,7 @@ use thedott_core::services::secrets;
 
 use super::{Session, SessionEvent};
 use crate::prompt;
-use crate::terminal::TerminalView;
+use crate::terminal::{TerminalView, TerminalViewEvent};
 
 /// Output can come much faster than anyone reads.
 const PAUSE: Duration = Duration::from_millis(400);
@@ -105,6 +105,12 @@ impl Log {
         })
         .detach();
         cx.observe(&terminal, |this, _, cx| this.read(cx)).detach();
+        cx.subscribe(&terminal, |this, _, event: &TerminalViewEvent, cx| {
+            if matches!(event, TerminalViewEvent::Printed) {
+                this.read(cx);
+            }
+        })
+        .detach();
         let command = terminal.read(cx).command_at(prompt).map(|(command, _)| command.to_string());
         let list = ListState::new(0, ListAlignment::Top, px(400.0));
         list.set_follow_mode(FollowMode::Tail);

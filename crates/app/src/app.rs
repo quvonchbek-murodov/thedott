@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -25,6 +25,9 @@ use crate::window_frame::WindowFrame;
 use crate::{actions, global_shortcut, menus, prompt, quit_request, terminal, theme, window_frame};
 
 type OpenWindow = (AnyWindowHandle, WeakEntity<Workspace>);
+
+/// How often the history of commands is saved.
+const HISTORY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How long the app may take to come to the front.
 const UNTIL_SHOWN: Duration = Duration::from_millis(400);
@@ -294,6 +297,7 @@ fn show_terminal(tag: SharedString, cx: &mut App) {
 /// and when the app quits.
 fn keep_saved(cx: &mut App) {
     cx.spawn(async move |cx| {
+        let mut history_saved = Instant::now();
         loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             // Writing waits for the disk, which would make typing stutter.
@@ -320,6 +324,11 @@ fn keep_saved(cx: &mut App) {
                     });
                 }
             }
+            // All of it is written again after each command.
+            if history_saved.elapsed() < HISTORY_INTERVAL {
+                continue;
+            }
+            history_saved = Instant::now();
             let history = cx.update(|cx| cx.global::<Windows>().stores.history.clone());
             let Some(unsaved) = history.read_with(cx, |history, _| history.unsaved()) else { continue };
             let saving = cx.background_executor().spawn(async move { unsaved.save().map(|()| unsaved) });
@@ -424,6 +433,8 @@ fn open_window(saved: Option<SavedWindow>, cx: &mut App) {
         }),
         // The desktop shows softly through the sidebar.
         window_background: WindowBackgroundAppearance::Blurred,
+        // Beside another app, a program that prints a lot doesn’t have to look smooth.
+        inactive_frame_interval: Some(Duration::from_millis(100)),
         ..TitleBar::window_options()
     };
     let stores = cx.global::<Windows>().stores.clone();

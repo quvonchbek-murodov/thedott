@@ -11,7 +11,7 @@ use gpui_kit::*;
 use thedott_core::services::cluster::Cluster;
 use thedott_core::services::kubectl::{Context as ClusterContext, Glance, Kubectl};
 
-use super::{Session, SessionEvent};
+use super::{Session, SessionEvent, pause};
 
 const INTERVAL: Duration = Duration::from_secs(10);
 /// A big cluster isn’t kept busy for more than one part in this many of the time.
@@ -154,7 +154,7 @@ impl ClusterMonitor {
                     }
                     break;
                 }
-                let timer = cx.background_executor().timer(rest);
+                let timer = Box::pin(pause(rest, cx));
                 if let Either::Right(_) = select(timer, woken.next()).await {
                     break;
                 }

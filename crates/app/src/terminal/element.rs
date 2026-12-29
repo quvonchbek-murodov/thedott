@@ -263,6 +263,7 @@ fn draw(
     window: &mut Window,
     cx: &mut Context<TerminalView>,
 ) -> Option<Drawing> {
+    view.is_drawn = true;
     let base_font = font(cx.theme().mono_font_family.clone());
     let font_size = cx.theme().mono_font_size;
     let text_system = window.text_system().clone();

@@ -30,7 +30,7 @@ use crate::actions::*;
 use crate::app;
 use crate::prompt;
 use crate::saved_state::{SavedTerminal, SavedWindow};
-use crate::session::{Session, SessionEvent, SessionKind, SessionStatus};
+use crate::session::{Session, SessionEvent, SessionKind, SessionStatus, pause};
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::terminal::{FinishedCommand, TerminalView};
@@ -105,7 +105,7 @@ impl Workspace {
         .detach();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(LOOK_INTERVAL).await;
+                pause(LOOK_INTERVAL, cx).await;
                 let looked = this.update_in(cx, |this, window, cx| {
                     for session in this.visible() {
                         // Behind another app, only what runs here is likely to change anything.

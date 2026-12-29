@@ -735,6 +735,8 @@ impl Review {
         self.message.update(cx, |input, cx| {
             if input.value().trim().is_empty() {
                 input.set_value(suggestion.to_string(), window, cx);
+                // Typing replaces it.
+                input.select_all(window, cx);
             }
             input.focus(window, cx);
         });

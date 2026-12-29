@@ -14,6 +14,8 @@ use crate::views::worktrees_dialog::{WorktreesDialog, WorktreesDialogEvent};
 
 /// How many ignored files are named before a worktree is deleted.
 const IGNORED_SHOWN: usize = 4;
+/// How much of a command that would be stopped is shown.
+const COMMAND_SHOWN: usize = 60;
 const NOT_DELETED: &str = "The worktree couldn’t be deleted";
 
 /// The folders that agents were given to work in.
@@ -122,7 +124,10 @@ impl Workspace {
                 }
             };
             let sessions = sessions.await;
-            let detail = without_disguises(&losses(&contents, sessions.len()));
+            let command = |session: &Entity<Session>, cx: &App| session.read(cx).running_program(cx).map(String::from);
+            let running = cx.update(|_, cx| sessions.iter().map(|session| command(session, cx)).collect::<Vec<_>>());
+            let Ok(running) = running else { return false };
+            let detail = without_disguises(&losses(&contents, &running));
             let question = format!("Delete the folder {}?", without_disguises(&path));
             let answers = [PromptButton::new("Delete"), PromptButton::cancel("Cancel")];
             let answer =
@@ -131,12 +136,16 @@ impl Workspace {
             if answer.await != Ok(0) {
                 return false;
             }
-            for session in &sessions {
-                // Files that are open here may be from other folders, and something may be running.
+            for (session, known) in sessions.iter().zip(&running) {
+                // Files that are open here may be from other folders, and something else may be running by now.
                 let confirming = cx.update(|window, cx| {
-                    let needs_confirmation = session.read(cx).needs_confirmation(cx);
-                    needs_confirmation
-                        .then(|| session.update(cx, |session, cx| session.confirm_close(true, window, cx)))
+                    let state = session.read(cx);
+                    let asks_about_command = state.has_unopened_draft() || command(session, cx) != *known;
+                    let is_needed =
+                        state.has_unfinished_files(cx) || asks_about_command && state.needs_confirmation(cx);
+                    is_needed.then(|| {
+                        session.update(cx, |session, cx| session.confirm_close(asks_about_command, window, cx))
+                    })
                 });
                 if let Ok(Some(confirming)) = confirming
                     && !confirming.await
@@ -168,8 +177,8 @@ impl Workspace {
     }
 }
 
-/// What the user has to know before a worktree is deleted.
-fn losses(contents: &Contents, terminals: usize) -> String {
+/// What the user has to know before a worktree is deleted. `running` has the command of each terminal in it.
+fn losses(contents: &Contents, running: &[Option<String>]) -> String {
     let changes = match contents.has_changes {
         true => "It has changes that aren’t committed, and they will be lost.",
         false => "All changes in it are committed.",
@@ -187,10 +196,13 @@ fn losses(contents: &Contents, terminals: usize) -> String {
         let more = if contents.ignored.len() > IGNORED_SHOWN { " and more" } else { "" };
         text += &format!(" Files that git ignores are deleted as well: {shown}{more}.");
     }
-    match terminals {
-        0 => {}
-        1 => text += " The terminal in it closes.",
-        _ => text += &format!(" The {terminals} terminals in it close."),
-    }
+    let commands = running.iter().flatten().map(|command| command.chars().take(COMMAND_SHOWN).collect::<String>());
+    let commands = commands.map(|command| format!("“{command}”")).collect::<Vec<_>>().join(" and ");
+    text += &match running.len() {
+        0 => return text,
+        1 => " The terminal in it closes".into(),
+        terminals => format!(" The {terminals} terminals in it close"),
+    };
+    text += &if commands.is_empty() { ".".into() } else { format!(", which stops {commands}.") };
     text
 }

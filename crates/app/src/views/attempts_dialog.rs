@@ -200,16 +200,15 @@ impl AttemptsDialog {
                 .into_iter()
                 .take(MOST_FILES)
                 .map(|name| {
-                    let counts = outcomes.iter().map(|files| {
-                        let count = files.and_then(|files| files.get(name));
-                        div().flex_1().min_w_0().flex().gap_1().children(count.map(|(added, removed)| {
-                            div()
-                                .flex()
-                                .gap_1()
-                                .child(div().text_color(green).child(format!("+{added}")))
-                                .child(div().text_color(red).child(format!("−{removed}")))
-                        }))
-                    });
+                    let counts =
+                        outcomes.iter().map(|files| {
+                            let count = files.and_then(|files| files.get(name));
+                            div().flex_1().min_w_0().flex().gap_1().children(count.map(|(added, removed)| {
+                                div().flex().gap_1().child(div().text_color(green).child(format!("+{added}"))).children(
+                                    (*removed > 0).then(|| div().text_color(red).child(format!("−{removed}"))),
+                                )
+                            }))
+                        });
                     div()
                         .flex_none()
                         .h_7()

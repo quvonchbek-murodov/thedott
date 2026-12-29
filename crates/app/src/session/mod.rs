@@ -613,7 +613,7 @@ impl Session {
     }
 
     pub fn needs_confirmation(&self, cx: &App) -> bool {
-        self.has_unfinished_files(cx) || self.running_program(cx).is_some() || self.unopened_draft().is_some()
+        self.has_unfinished_files(cx) || self.running_program(cx).is_some() || self.has_unopened_draft()
     }
 
     pub fn has_unfinished_files(&self, cx: &App) -> bool {
@@ -622,6 +622,10 @@ impl Session {
 
     pub fn has_undecided_files(&self, cx: &App) -> bool {
         self.documents.iter().any(|document| document.read(cx).is_undecided())
+    }
+
+    pub fn has_unopened_draft(&self) -> bool {
+        self.unopened_draft().is_some()
     }
 
     /// A file with text that was typed last time, never saved, and can’t be shown yet.

@@ -261,7 +261,7 @@ impl Workspace {
                                     .gap_1()
                                     .text_size(theme::SMALL_TEXT)
                                     .child(div().text_color(green).child(format!("+{added}")))
-                                    .child(div().text_color(red).child(format!("−{removed}")))
+                                    .children((removed > 0).then(|| div().text_color(red).child(format!("−{removed}"))))
                             }))
                     }))
                     .children(unfinished_git)

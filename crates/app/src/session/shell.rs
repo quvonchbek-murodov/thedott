@@ -96,7 +96,7 @@ impl Session {
                 }
                 self.ended(*status, window, cx);
                 // A closed local shell has nothing left to show; a server tab stays so the user can reconnect.
-                let has_text = !self.documents.is_empty() || self.unopened_draft().is_some();
+                let has_text = !self.documents.is_empty() || self.has_unopened_draft();
                 if matches!(self.kind, SessionKind::Local) && !has_text {
                     cx.emit(SessionEvent::Finished);
                 }

@@ -176,6 +176,10 @@ impl Upload {
     }
 }
 
+/// How much of a name is kept while a file is on its way. No disk of a Mac takes more than 255 bytes, and one character
+/// can be four.
+const LONGEST_START: usize = 60;
+
 /// What a finished download left on this Mac.
 pub struct Downloaded {
     pub path: PathBuf,
@@ -191,7 +195,9 @@ pub fn download(
     directory: &Path,
     progress: &TransferProgress,
 ) -> Result<Downloaded> {
-    let unfinished = available_path(directory, &format!("{}.part", item.name()));
+    // There has to be room for the ending.
+    let start: String = item.name().chars().take(LONGEST_START).collect();
+    let unfinished = available_path(directory, &format!("{start}.part"));
     let mut plan = Plan::default();
     plan.add(files, item, unfinished.to_string_lossy().into(), progress)?;
     let mut has_started = false;

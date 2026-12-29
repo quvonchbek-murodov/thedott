@@ -147,6 +147,7 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
         };
         // Those that start another pipeline and wait for it are listed on their own.
         let triggers = ask_at::<Vec<Job>>(place, &format!("projects/{project}/pipelines/{}/bridges", latest.id));
+        let is_whole_list = triggers.is_ok() && jobs.len() < PAGE;
         let triggers = triggers.unwrap_or_else(|failure| {
             pipeline
                 .notes
@@ -169,7 +170,8 @@ pub(crate) fn look_up(place: &Place) -> Result<Pipeline, Problem> {
         pipeline.checks.extend(triggers.into_iter().map(|job| Check { log: None, ..check(job, &project) }));
         // One that can’t even start has no jobs.
         if latest.status == "failed" && pipeline.checks.iter().all(|check| check.state != CheckState::Failed) {
-            let detail = "Failed, but none of its jobs did. .gitlab-ci.yml may have a mistake.".into();
+            let why = if is_whole_list { ", but none of its jobs did. .gitlab-ci.yml may have a mistake." } else { "" };
+            let detail = format!("Failed{why}");
             pipeline.checks.push(Check { detail, ..whole(latest) });
         }
         pipeline.checks.sort_by_key(|check| check.state);

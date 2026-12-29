@@ -517,9 +517,15 @@ impl Session {
                                 let there = files.list(parent(&path)).unwrap_or_default();
                                 // A link stays one, and what it leads to comes back.
                                 if there.iter().any(|item| item.is_symlink && item.path == path) {
-                                    files.write(&path, &[])?;
-                                    files.set_permissions(&path, permissions | 0o600)?;
-                                    return files.write(&path, &contents);
+                                    match files.write(&path, &[]) {
+                                        // Its folder is gone as well, so the file takes the place of the link.
+                                        Err(error) if error.is_missing() => {}
+                                        result => {
+                                            result?;
+                                            files.set_permissions(&path, permissions | 0o600)?;
+                                            return files.write(&path, &contents);
+                                        }
+                                    }
                                 }
                                 if permissions != 0 {
                                     return files.receive(&path, &mut contents.as_slice(), permissions);

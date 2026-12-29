@@ -101,17 +101,13 @@ fi
 
 /// Goes with the script above, after what chooses the Docker of the shell. Another one is no stand-in for that.
 const CONTAINERS: &str = r#"
-state=
+state=; socket=/var/run/docker.sock
 for tool in docker podman; do
   command -v $tool >/dev/null 2>&1 || continue
-  { problem=$(limited $tool ps -a --format "$tool	{{.Names}}	{{.Image}}	{{.Status}}" 2>&1 >&3); } 3>&1
-  status=$?
-  [ $status = 0 ] && { state=; break; }
+  limited $tool ps -a --format "$tool	{{.Names}}	{{.Image}}	{{.Status}}" 2>/dev/null && { state=; break; }
+  case $? in 124 | 137 | 143) state=no-answer ;; esac
+  [ $tool = docker ] && [ -S $socket ] && [ ! -w $socket ] && state=not-allowed
   [ -z "$DOCKER_HOST$DOCKER_CONTEXT" ] || { state=no-answer; break; }
-  case $status:$problem in
-    124:* | 137:* | 143:*) state=no-answer ;;
-    *"permission denied"*) state=not-allowed ;;
-  esac
 done
 echo "$state"
 "#;
@@ -121,7 +117,7 @@ pub(super) const LIMITED: &str = r#"
 limited() (
   timeout 3 true 2>/dev/null && exec timeout 3 "$@"
   "$@" & asked=$!
-  { sleep 3; kill $asked; sleep 1; kill -9 $asked; } >/dev/null 2>&1 3>&- & limit=$!
+  { sleep 3; kill $asked; sleep 1; kill -9 $asked; } >/dev/null 2>&1 & limit=$!
   wait $asked; status=$?
   kill $limit
   exit $status

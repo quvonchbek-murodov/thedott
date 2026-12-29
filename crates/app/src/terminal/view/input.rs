@@ -9,7 +9,7 @@ use gpui_kit::base::input::{Copy, Paste, SelectAll};
 use gpui_kit::*;
 use thedott_core::services::{ProgramState, ProgramStatuses, risky_commands, shell_integration};
 
-use super::super::emulator::typed_command;
+use super::super::emulator::{typed_command, typed_input};
 use super::super::keys;
 use super::{TerminalView, TerminalViewEvent};
 use crate::prompt;
@@ -42,13 +42,21 @@ impl TerminalView {
         self.write(format!("{EMPTY_LINE}{}\r", without_controls(command)), cx);
     }
 
-    fn typed_command(&self) -> Option<String> {
-        typed_command(&self.emulator.as_ref()?.term.lock())
+    /// The command on screen that the shell still waits for. Return may have been pressed already, to choose what
+    /// completes it.
+    fn shown_command(&self) -> Option<String> {
+        if !self.awaits_command || self.is_covered() {
+            return None;
+        }
+        let term = self.emulator.as_ref()?.term.lock();
+        // Not every shell tells when it runs a command, but then the cursor isn’t behind the command any more.
+        let is_waiting = !self.has_submitted || typed_input(&term).is_some();
+        is_waiting.then(|| typed_command(&term)).flatten()
     }
 
     /// Runs what has been typed, if it is still this command.
     pub fn submit(&mut self, command: &str, cx: &mut Context<Self>) {
-        let is_shown = self.is_at_prompt() && self.typed_command().as_deref() == Some(command);
+        let is_shown = self.shown_command().as_deref() == Some(command);
         if is_shown || (self.awaits_command && self.typed == command) {
             self.write("\r", cx);
         }
@@ -56,10 +64,9 @@ impl TerminalView {
 
     /// The line that Return would send to the shell and why it is risky, if it is.
     fn risky_line(&self) -> Option<(String, &'static str)> {
-        let shown = if self.is_at_prompt() { self.typed_command() } else { None };
         // The screen doesn’t show what was typed on a slow connection yet, and further lines of a command have no mark.
         let typed = (self.awaits_command && (self.awaits_echo || self.has_submitted)).then(|| self.typed.clone());
-        let mut lines = [shown, typed].into_iter().flatten();
+        let mut lines = [self.shown_command(), typed].into_iter().flatten();
         lines.find_map(|line| risky_commands::risk(&line).map(|risk| (line, risk)))
     }
 

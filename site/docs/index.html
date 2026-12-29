@@ -357,6 +357,9 @@ printf '\e]7501;state=done:app=deploy\e\\'</code></pre>
 <li>Names of containers are no longer cut off for their state, “What agents get” names agents without anything in one line, and “Run on several hosts” leads to adding a host while there are none.</li>
 <li><kbd>⇧⌘]</kbd> and <kbd>⇧⌘[</kbd> go to the next and previous terminal, as do <kbd>⌃Tab</kbd> and <kbd>⌃⇧Tab</kbd>. Quick open lists the commands you used last first.</li>
 <li>Searching with several words works in the timeline, recent changes, pull requests and conversations, and quick open leaves out commands that hardly fit.</li>
+<li>On protected hosts, a risky command picked from the shell’s history with a tool like <code>fzf</code> is asked about too.</li>
+<li>In Bash, the prompt starts on a line of its own after output without a final line break, so <kbd>⇧⌘C</kbd> copies the right text. <kbd>⌘K</kbd> while a command runs no longer clears its result once it is done.</li>
+<li><b>Reconnect</b> on a server that has stopped answering marks the command as cut off, goes back to the folder you were in and offers to continue an agent.</li>
 <li>For agents: messages in the queue go out once you have erased what you had begun to type, a question that follows another one at once is notified too, and the branch in the title is current after each turn. After a restart of the app, an agent that is still at work keeps the Mac awake again.</li>
 <li>Git’s usual refusals, such as in a folder without a project, are explained in plain words.</li>
 <li>Quick open understands <code>main.rs:42</code> and <code>:42</code>.</li></ul>

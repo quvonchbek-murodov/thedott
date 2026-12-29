@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use thedott_core::services::coding_agents;
 use thedott_core::services::runbook::{self, PastStep};
 use thedott_core::services::shell_events::ShellEvent;
 
@@ -68,8 +69,13 @@ impl TerminalView {
     /// Whether the shell waits for a command. Without the shell's reports there is no telling.
     pub fn is_at_prompt(&self) -> bool {
         // Some shells can't report that a command has started, but a full-screen program is easy to notice.
+        self.awaits_command && !self.has_submitted && !self.is_covered()
+    }
+
+    /// Whether a full-screen program is in front.
+    pub(super) fn is_covered(&self) -> bool {
         let is_covered = |emulator: &Emulator| emulator.term.lock().mode().contains(TermMode::ALT_SCREEN);
-        self.awaits_command && !self.has_submitted && !self.emulator.as_ref().is_some_and(is_covered)
+        self.emulator.as_ref().is_some_and(is_covered)
     }
 
     pub fn is_at_prompt_on(&self, is_server: bool) -> bool {
@@ -235,16 +241,22 @@ impl TerminalView {
         })
     }
 
-    /// Whether there is any output. This is asked for each frame, and reading all of it would make typing slow.
+    /// Whether there is any output of a command on screen. This is asked for each frame, so it only looks there.
     fn has_output(&self, prompt: u64) -> bool {
         let Some(emulator) = &self.emulator else { return false };
         let term = emulator.term.lock();
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return false;
         }
-        let Some((start, end)) = self.output_rows(&term, prompt) else { return false };
-        let mut rows = (start.0..=end.0).map(|line| &term.grid()[Line(line)]);
-        rows.any(|row| (0..term.columns()).any(|column| !row[Column(column)].c.is_whitespace()))
+        let offset = term.grid().display_offset() as i32;
+        let (first, last) = (-offset, term.screen_lines() as i32 - 1 - offset);
+        let own = (first..=last).rev().find(|line| prompt_at(&term, Line(*line)) == Some(prompt));
+        // What is left of a command that has begun further up is its output.
+        let Some(own) = own else { return true };
+        let next = (own + 1..=last).find(|line| prompt_at(&term, Line(*line)).is_some());
+        let mut rows = (own + 1..next.unwrap_or(last + 1)).map(|line| &term.grid()[Line(line)]);
+        let goes_on_below = next.is_none() && offset > 0;
+        goes_on_below || rows.any(|row| (0..term.columns()).any(|column| !row[Column(column)].c.is_whitespace()))
     }
 
     /// Like `output`, without a last line that is still being printed.
@@ -317,9 +329,21 @@ impl TerminalView {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        use alacritty_terminal::vte::ansi::{ClearMode, Handler};
         let Some(emulator) = &self.emulator else { return };
+        // Most programs don’t read Control-L, and the shell would clear what they have printed once they end.
+        let only_prints = self.running_command().is_some_and(|command| coding_agents::agent_in(command).is_none());
+        if only_prints && !self.is_covered() {
+            let mut term = emulator.term.lock();
+            // Its last line may be a question, or still be printed.
+            let cursor = term.grid().cursor.point;
+            let rows = Line(0)..Line(term.screen_lines() as i32);
+            term.grid_mut().scroll_up(&rows, cursor.line.0 as usize);
+            term.goto(0, cursor.column.0);
+            term.clear_screen(ClearMode::Saved);
+            return cx.notify();
+        }
         {
-            use alacritty_terminal::vte::ansi::{ClearMode, Handler};
             let mut term = emulator.term.lock();
             term.clear_screen(ClearMode::All);
             term.clear_screen(ClearMode::Saved);

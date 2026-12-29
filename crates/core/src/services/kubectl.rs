@@ -51,7 +51,7 @@ const FIND: &str = "command -v kubectl >/dev/null 2>&1 || { echo thedott-no-kube
 /// Asks for one thing after the other and stops if the cluster doesn’t answer. Without the right to see something, there
 /// may still be more to see. On a server, only `timeout` can end a login that hangs.
 const ASK: &str = r#"
-wait=; command -v timeout >/dev/null 2>&1 && wait="timeout 20"
+wait=; timeout 20 true 2>/dev/null && wait="timeout 20"
 ask() {
   printf '\001%s\n' "$1"
   { said=$($wait kubectl --context="$CONTEXT" --request-timeout=10s get --raw "$2" 2>&1 >&3 3>&- </dev/null); status=$?; } 3>&1

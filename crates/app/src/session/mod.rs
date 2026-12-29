@@ -117,6 +117,8 @@ pub struct Session {
     files: Option<Arc<dyn FileService>>,
     /// The server `files` belongs to, or `None` for this Mac.
     server: Option<String>,
+    /// Whether the user of the server may do everything.
+    is_root: bool,
     files_error: Option<&'static str>,
     documents: Vec<Entity<Document>>,
     active_document: Option<Entity<Document>>,
@@ -242,6 +244,7 @@ impl Session {
             tree: cx.new(|_| FileTree::default()),
             files: None,
             server: None,
+            is_root: false,
             files_error: None,
             documents: Vec::new(),
             active_document: None,
@@ -744,6 +747,7 @@ impl Session {
         self.forget_cluster();
         let (files, connection) = (self.files.take(), self.connection.take());
         self.server = None;
+        self.is_root = false;
         self.server_directory = None;
         self.finding_branch = None;
         self.starting = None;
@@ -826,6 +830,8 @@ impl Session {
                     Ok((files, home)) => {
                         this.files = Some(Arc::new(files));
                         this.server = Some(server);
+                        // The name may only be in the user’s SSH settings.
+                        this.is_root = home == "/root" || this.host().is_some_and(|host| host.user == "root");
                         let directory = this.server_directory.clone().unwrap_or(home);
                         this.show_directory(directory, cx);
                         this.watch_server(cx);

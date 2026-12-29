@@ -43,7 +43,10 @@ impl Workspace {
             }
             this.show(index, window, cx);
             match next {
-                Next::Run(command) => this.propose_command(command.clone(), window, cx),
+                Next::Run(command) => {
+                    let command = origin.read(cx).for_user(command.clone());
+                    this.propose_command(command, window, cx);
+                }
                 Next::Open(path) => origin.update(cx, |session, cx| session.open(path.clone(), None, window, cx)),
             }
         })

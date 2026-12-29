@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -59,11 +59,12 @@ const SYSTEM_TIMERS: [&str; 13] = [
 
 /// Where the programs are that a login without a terminal may not find.
 pub(super) const PATHS: &str = "PATH=$PATH:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin; export PATH\n";
-/// Works on Linux and macOS with what comes with them, and leaves out what isn’t there.
+/// Works on Linux and macOS with what comes with them, and leaves out what isn’t there. The `timeout` of an old BusyBox
+/// expects something else, so it is tried first.
 const LOOK: &str = r#"
 LC_ALL=C; export LC_ALL
 part() { printf '\001%s\n' "$1"; }
-wait=; command -v timeout >/dev/null 2>&1 && wait="timeout 3"
+wait=; timeout 3 true 2>/dev/null && wait="timeout 3"
 part processors; getconf _NPROCESSORS_ONLN
 part disks; $wait df -Pk 2>/dev/null
 part processes; ps -axo pid=,user=,pcpu=,rss=,args= 2>/dev/null | cut -c1-400
@@ -102,7 +103,7 @@ done
 /// Runs a question to Docker that may never be answered, such as by one on another computer. macOS has no `timeout`.
 pub(super) const LIMITED: &str = r#"
 limited() (
-  command -v timeout >/dev/null 2>&1 && exec timeout 3 "$@"
+  timeout 3 true 2>/dev/null && exec timeout 3 "$@"
   "$@" & asked=$!
   { sleep 3; kill $asked; sleep 1; kill -9 $asked; } >/dev/null 2>&1 & limit=$!
   wait $asked; status=$?
@@ -578,19 +579,53 @@ fn mac_memory(text: &str) -> Option<Space> {
 fn disks(text: &str, read_only: &str) -> Vec<Disk> {
     let mut devices = read_only.lines().map(String::from).collect();
     let mut disks: Vec<Disk> = text.lines().skip(1).filter_map(|line| disk(line, &mut devices)).collect();
+    let pools = pools(text);
+    // The system can be in one, which then says more than its own file system.
+    disks.retain(|disk| pools.iter().all(|pool| pool.path != disk.path));
+    disks.extend(pools);
     disks.sort_by(|a, b| b.space.fraction().total_cmp(&a.space.fraction()));
     disks
 }
 
-pub(super) fn disk(line: &str, devices: &mut HashSet<String>) -> Option<Disk> {
-    // The device and the path may have spaces, so the numbers are looked for from the percent sign on.
+/// The device, what is used and free in KB, and the path. The device and the path may have spaces, so the numbers are
+/// looked for from the percent sign on.
+fn disk_row(line: &str) -> Option<(&str, u64, u64, &str)> {
     let (before, path) = line.split_once("% ")?;
-    let path = path.trim();
     let mut numbers = before.split_whitespace().rev().skip(1);
-    let free: u64 = numbers.next()?.parse().ok()?;
-    let used: u64 = numbers.next()?.parse().ok()?;
-    let device = before.split_whitespace().next()?;
-    let is_stored = device.starts_with("/dev/") || device.contains(":/") || path == "/";
+    let free = numbers.next()?.parse().ok()?;
+    let used = numbers.next()?.parse().ok()?;
+    Some((before.split_whitespace().next()?, used, free, path.trim()))
+}
+
+/// The pools of ZFS. Each can have many file systems, such as `tank/home`, which share what is free.
+fn pools(text: &str) -> Vec<Disk> {
+    let mut pools: BTreeMap<&str, (u64, u64, &str)> = BTreeMap::new();
+    for (device, used, free, path) in text.lines().skip(1).filter_map(disk_row) {
+        let pool = device.split('/').next().unwrap_or_default();
+        let has_own_folder = || [format!("/{pool}"), format!("/mnt/{pool}")].iter().any(|folder| folder == path);
+        let is_pool = !pool.is_empty() && !device.contains([':', '@']) && (device != pool || has_own_folder());
+        if !is_pool || path.starts_with("/boot") {
+            continue;
+        }
+        let (all_used, _, shortest) = pools.entry(pool).or_insert((0, free, path));
+        *all_used += used;
+        if path.len() < shortest.len() {
+            *shortest = path;
+        }
+    }
+    let filled = pools.into_values().filter(|(used, free, _)| used + free > 0);
+    filled
+        .map(|(used, free, path)| Disk {
+            path: path.into(),
+            space: Space { used: used * 1024, total: (used + free) * 1024 },
+        })
+        .collect()
+}
+
+pub(super) fn disk(line: &str, devices: &mut HashSet<String>) -> Option<Disk> {
+    let (device, used, free, path) = disk_row(line)?;
+    let is_stored =
+        ["/dev/", "//"].iter().any(|start| device.starts_with(start)) || device.contains(":/") || path == "/";
     let is_system = ["/dev/loop", "/dev/fuse"].iter().any(|prefix| device.starts_with(prefix))
         || ["/snap/", "/boot/efi"].iter().any(|prefix| path.starts_with(prefix))
         || (path.starts_with("/System/Volumes/") && path != "/System/Volumes/Data");

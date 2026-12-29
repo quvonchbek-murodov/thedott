@@ -56,7 +56,7 @@ impl BrokenProgram {
             }
         };
         let script = format!(
-            "{PATHS}{}wait=; command -v timeout >/dev/null 2>&1 && wait='timeout 5'\n\
+            "{PATHS}{}wait=; timeout 5 true 2>/dev/null && wait='timeout 5'\n\
              $wait {state} 2>/dev/null\nprintf '\\001'\n$wait {log} | tail -c {LOG_LIMIT}\nexit 0",
             environment.docker_script()
         );

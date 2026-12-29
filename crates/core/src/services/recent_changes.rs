@@ -23,7 +23,7 @@ const SHOWN_NAMES: usize = 3;
 const LOOK: &str = r#"
 LC_ALL=C; export LC_ALL
 part() { printf '\001%s\n' "$1"; }
-wait=; command -v timeout >/dev/null 2>&1 && wait="timeout 6"
+wait=; timeout 6 true 2>/dev/null && wait="timeout 6"
 changed() {
   if [ -r /proc/stat ]; then $wait find "$@" -type f -mtime -30 -exec stat -c '%Y %U %n' {} + 2>/dev/null
   else find "$@" -type f -mtime -30 -exec stat -f '%m %Su %N' {} + 2>/dev/null; fi | sort -rn | uniq | head -n 2000

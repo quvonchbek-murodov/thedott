@@ -299,11 +299,10 @@ impl Session {
 
     /// The command as the user of the shell needs it. `root` may do everything, and small servers have no `sudo`.
     pub fn for_user(&self, command: String) -> String {
-        let is_root = self.host().is_some_and(|host| host.user == "root");
-        match command.strip_prefix("sudo ") {
-            Some(rest) if is_root => rest.into(),
-            _ => command,
+        if !self.is_root {
+            return command;
         }
+        command.strip_prefix("sudo ").unwrap_or(&command).replace("&& sudo ", "&& ")
     }
 
     /// Puts a command at the prompt for the user to check and run.

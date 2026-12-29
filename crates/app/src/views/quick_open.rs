@@ -108,6 +108,15 @@ fn other_words(name: &str) -> &'static str {
         "New agent task" => "claude codex gemini worktree start",
         "Run on several hosts" => "servers ssh parallel",
         "Settings" => "preferences theme font",
+        "New terminal" => "tab shell",
+        "Split terminal" => "pane side by side",
+        "Next messages for the agent" => "queue prompts later after",
+        "Check after each turn" => "tests lint verify command",
+        "Go to waiting terminal" => "question blocked permission next agent",
+        "Copy commands as runbook" => "document steps markdown",
+        "Toggle files" => "explorer tree sftp",
+        "Bigger text" | "Smaller text" => "zoom font size",
+        "Clear terminal" => "empty reset screen",
         _ => "",
     }
 }

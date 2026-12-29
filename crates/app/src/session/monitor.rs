@@ -15,9 +15,9 @@ use super::Session;
 use crate::prompt;
 
 const INTERVAL: Duration = Duration::from_secs(3);
-/// After this long without being drawn, it is out of sight.
-const HIDDEN_AFTER: Duration = Duration::from_secs(10);
-/// How many looks are remembered, which is five minutes.
+/// How many times longer the pauses are while the user works in another app. Each look costs a server something too.
+const TIMES_LONGER: usize = 5;
+/// How many looks are remembered, which is five minutes or more.
 const HISTORY: usize = 100;
 
 /// Keeps looking at how this Mac or a server is doing, as long as that is on screen.
@@ -36,6 +36,7 @@ pub struct Monitor {
     /// Agents that still run on this Mac without a terminal.
     leftovers: Vec<Leftover>,
     last_drawn: Instant,
+    last_look: Option<Instant>,
     /// What is only looked at once an hour may have changed.
     looks_at_all: bool,
     _looking: Task<()>,
@@ -47,8 +48,7 @@ impl Monitor {
         let is_local = connection.is_none();
         let looking = cx.spawn(async move |this, cx| {
             loop {
-                let state =
-                    this.read_with(cx, |this, _| (this.environment.clone(), this.last_drawn.elapsed() < HIDDEN_AFTER));
+                let state = this.read_with(cx, |this, _| (this.environment.clone(), this.is_shown()));
                 let Ok((environment, is_shown)) = state else { return };
                 if is_shown {
                     if this.update(cx, |this, _| std::mem::take(&mut this.looks_at_all)).unwrap_or_default() {
@@ -69,6 +69,7 @@ impl Monitor {
                     });
                     let (memory, leftovers) = look.await;
                     let shown = this.update(cx, |this, cx| {
+                        this.last_look = Some(Instant::now());
                         this.terminal_memory = memory;
                         this.leftovers = leftovers;
                         match result {
@@ -87,7 +88,7 @@ impl Monitor {
                         return;
                     }
                 }
-                cx.background_executor().timer(INTERVAL).await;
+                pause(INTERVAL, cx).await;
             }
         });
         Self {
@@ -101,6 +102,7 @@ impl Monitor {
             terminal_memory: HashMap::new(),
             leftovers: Vec::new(),
             last_drawn: Instant::now(),
+            last_look: None,
             looks_at_all: false,
             _looking: looking,
         }
@@ -158,6 +160,11 @@ impl Monitor {
         cx.notify();
     }
 
+    /// Drawing follows each look, so if that hasn’t happened, it is out of sight.
+    fn is_shown(&self) -> bool {
+        self.last_look.is_none_or(|look| self.last_drawn >= look)
+    }
+
     /// Has to be called whenever it is drawn, or it stops looking. `terminals` are those of this Mac, by a process in
     /// each.
     pub fn mark_drawn(&mut self, terminals: Vec<(EntityId, i32)>) {
@@ -204,6 +211,16 @@ impl Monitor {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
+    }
+}
+
+/// Waits until it is time to look again, which is soon after the user has come back to the app.
+pub(super) async fn pause(interval: Duration, cx: &mut AsyncApp) {
+    for _ in 0..TIMES_LONGER {
+        cx.background_executor().timer(interval).await;
+        if cx.update(|cx| cx.active_window().is_some()) {
+            return;
+        }
     }
 }
 

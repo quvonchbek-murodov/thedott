@@ -9,13 +9,11 @@ use thedott_core::services::kubectl::Environment;
 use thedott_core::services::user_tool::Problem;
 
 use super::Session;
-use super::monitor::open_port;
+use super::monitor::{open_port, pause};
 
 const INTERVAL: Duration = Duration::from_secs(5);
 /// Docker may be starting. If it isn’t installed, asking takes longer.
 const INTERVAL_AFTER_PROBLEM: Duration = Duration::from_secs(20);
-/// After this long without being drawn, it is out of sight.
-const HIDDEN_AFTER: Duration = Duration::from_secs(12);
 
 /// Keeps looking at the containers that the shell works with, as long as they are on screen.
 pub struct DockerMonitor {
@@ -29,6 +27,7 @@ pub struct DockerMonitor {
     is_looking: bool,
     is_measuring: bool,
     last_drawn: Instant,
+    last_look: Option<Instant>,
     _looking: Task<()>,
     _measuring: Task<()>,
     _comparing: Task<()>,
@@ -47,6 +46,7 @@ impl DockerMonitor {
             is_looking: false,
             is_measuring: false,
             last_drawn: Instant::now(),
+            last_look: None,
             _looking: Task::ready(()),
             _measuring: Task::ready(()),
             _comparing: Task::ready(()),
@@ -86,13 +86,13 @@ impl DockerMonitor {
 
     async fn keep_looking(this: WeakEntity<Self>, cx: &mut AsyncApp) -> anyhow::Result<()> {
         loop {
-            let (docker, is_shown) =
-                this.read_with(cx, |this, _| (this.docker.clone(), this.last_drawn.elapsed() < HIDDEN_AFTER))?;
+            let (docker, is_shown) = this.read_with(cx, |this, _| (this.docker.clone(), this.is_shown()))?;
             let mut interval = INTERVAL;
             if is_shown {
                 let looking = docker.clone();
                 let found = cx.background_executor().spawn(async move { looking.look() }).await;
                 let is_running = this.update(cx, |this, cx| {
+                    this.last_look = Some(Instant::now());
                     this.is_looking = false;
                     (this.problem, this.found) = match found {
                         Ok(found) => (None, Some(found)),
@@ -112,7 +112,7 @@ impl DockerMonitor {
                     interval = INTERVAL_AFTER_PROBLEM;
                 }
             }
-            cx.background_executor().timer(interval).await;
+            pause(interval, cx).await;
         }
     }
 
@@ -166,6 +166,11 @@ impl DockerMonitor {
 
     pub fn is_on_server(&self) -> bool {
         self.docker.connection.is_some()
+    }
+
+    /// Drawing follows each look, so if that hasn’t happened, it is out of sight.
+    fn is_shown(&self) -> bool {
+        self.last_look.is_none_or(|look| self.last_drawn >= look)
     }
 
     /// Has to be called whenever it is drawn, or it stops looking.

@@ -51,6 +51,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Show Editor", ShowEditor),
             MenuItem::action("Show Terminal", ShowTerminal),
+            MenuItem::action("Go to Files", ShowFiles),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", BiggerText),
             MenuItem::action("Smaller Text", SmallerText),

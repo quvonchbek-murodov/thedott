@@ -17,12 +17,28 @@ use super::name_dialog::NameQuestion;
 use super::review_pane::kind_letter;
 use super::sidebar::dragged_row;
 use super::workspace::Workspace;
-use crate::actions::ToggleHiddenFiles;
+use crate::actions::{ShowTerminal, ToggleHiddenFiles};
 use crate::session::{Row, Session, SessionStatus, Transfer};
 use crate::settings::Settings;
 use crate::stores::Stores;
 use crate::ui::{empty_state, icon_button};
 use crate::{app, prompt, theme};
+
+actions!(files, [PreviousFile, NextFile, CloseFolder, OpenFolder, OpenFile, RenameFile, DeleteFile, LeaveFiles]);
+
+pub fn bind_keys(cx: &mut App) {
+    let context = Some("Files");
+    cx.bind_keys([
+        KeyBinding::new("up", PreviousFile, context),
+        KeyBinding::new("down", NextFile, context),
+        KeyBinding::new("left", CloseFolder, context),
+        KeyBinding::new("right", OpenFolder, context),
+        KeyBinding::new("enter", OpenFile, context),
+        KeyBinding::new("f2", RenameFile, context),
+        KeyBinding::new("cmd-backspace", DeleteFile, context),
+        KeyBinding::new("escape", LeaveFiles, context),
+    ]);
+}
 
 /// The files of the terminal in front.
 pub struct FilesPanel {
@@ -35,6 +51,7 @@ pub struct FilesPanel {
     selected: Option<String>,
     scroll: UniformListScrollHandle,
     shown_root: Option<String>,
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,7 +129,7 @@ impl Place {
 }
 
 impl FilesPanel {
-    pub fn new(workspace: WeakEntity<Workspace>, stores: Stores) -> Self {
+    pub fn new(workspace: WeakEntity<Workspace>, stores: Stores, cx: &mut Context<Self>) -> Self {
         Self {
             workspace,
             stores,
@@ -122,6 +139,7 @@ impl FilesPanel {
             selected: None,
             scroll: UniformListScrollHandle::new(),
             shown_root: None,
+            focus: cx.focus_handle(),
             _subscriptions: Vec::new(),
         }
     }
@@ -261,13 +279,91 @@ impl FilesPanel {
         }
     }
 
-    fn rows(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        range.filter_map(|index| Some(self.row(index, self.rows.get(index)?.clone(), cx))).collect()
+    /// Shows the files, and lets the keyboard move among them.
+    pub fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Settings::update(cx, |settings| settings.shows_files = true);
+        if self.selected_index().is_none() {
+            self.select(0, cx);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
-    fn row(&self, index: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
+    fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows.iter().position(|row| matches!(row, Row::Item { item, .. } if item.path == *selected))
+    }
+
+    fn selected_item(&self) -> Option<FileItem> {
+        match self.rows.get(self.selected_index()?)? {
+            Row::Item { item, .. } => Some(item.clone()),
+            Row::Error { .. } => None,
+        }
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Row::Item { item, .. }) = self.rows.get(index) {
+            self.selected = Some(item.path.clone());
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    /// Selects the nearest row above or below. What says that a folder can’t be read is passed over.
+    fn step(&mut self, is_down: bool, cx: &mut Context<Self>) {
+        let is_item = |index: &usize| matches!(self.rows[*index], Row::Item { .. });
+        let next = match self.selected_index() {
+            None => (0..self.rows.len()).find(is_item),
+            Some(current) if is_down => (current + 1..self.rows.len()).find(is_item),
+            Some(current) => (0..current).rev().find(is_item),
+        };
+        if let Some(next) = next {
+            self.select(next, cx);
+        }
+    }
+
+    /// Opens or closes the selected folder. Moves into it, or to the folder around it, if it already is.
+    fn turn(&mut self, opens: bool, cx: &mut Context<Self>) {
+        let Some(index) = self.selected_index() else { return self.step(true, cx) };
+        let Some(Row::Item { item, is_expanded, .. }) = self.rows.get(index).cloned() else { return };
+        if item.is_directory && is_expanded != opens {
+            self.toggle(&item.path, cx);
+        } else if opens && item.is_directory {
+            self.step(true, cx);
+        } else if !opens {
+            let folder = parent(&item.path);
+            let above = self.rows.iter().position(|row| matches!(row, Row::Item { item, .. } if item.path == folder));
+            if let Some(above) = above {
+                self.select(above, cx);
+            }
+        }
+    }
+
+    fn toggle(&self, folder: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            let tree = session.read(cx).tree.clone();
+            tree.update(cx, |tree, cx| tree.toggle(folder, cx));
+        }
+    }
+
+    fn open(&mut self, item: &FileItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = Some(item.path.clone());
+        if item.is_directory {
+            self.toggle(&item.path, cx);
+        } else if let Some(session) = &self.session {
+            session.update(cx, |session, cx| session.open(item.path.clone(), None, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let has_keyboard = self.focus.is_focused(window);
+        range.filter_map(|index| Some(self.row(index, self.rows.get(index)?.clone(), has_keyboard, cx))).collect()
+    }
+
+    fn row(&self, index: usize, row: Row, has_keyboard: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
+        let (hover, active, muted, ring) = (theme.list_hover, theme.list_active, theme.muted_foreground, theme.ring);
         // The list gives each row the width of its text, unless the row asks for all of it.
         let slot = |row: AnyElement| div().w_full().h(px(26.0)).px_1p5().child(row).into_any_element();
         let line =
@@ -288,6 +384,8 @@ impl FilesPanel {
         let row = line(depth)
             .id(index)
             .rounded(px(6.0))
+            .border_1()
+            .border_color(if is_selected && has_keyboard { ring } else { transparent_black() })
             .when(is_selected, |row| row.bg(active))
             .when(!is_selected, |row| row.hover(|style| style.bg(hover)))
             .when(item.name().starts_with('.'), |row| row.text_color(muted))
@@ -317,17 +415,7 @@ impl FilesPanel {
                     cx.notify();
                 })
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.selected = Some(item.path.clone());
-                let Some(session) = this.session.clone() else { return };
-                if item.is_directory {
-                    let tree = session.read(cx).tree.clone();
-                    tree.update(cx, |tree, cx| tree.toggle(&item.path, cx));
-                } else {
-                    session.update(cx, |session, cx| session.open(item.path.clone(), None, window, cx));
-                }
-                cx.notify();
-            }));
+            .on_click(cx.listener(move |this, _, window, cx| this.open(&item, window, cx)));
         slot(row.into_any_element())
     }
 
@@ -698,7 +786,33 @@ impl Render for FilesPanel {
                     .flex_1()
                     .min_h_0()
                     // Runs before a row's own handler, which then names the item.
-                    .capture_any_mouse_down(cx.listener(|this, _, _, _| this.menu_item = None))
+                    .capture_any_mouse_down(cx.listener(|this, _, window, _| {
+                        this.menu_item = None;
+                        // The keyboard stays where it is, which is mostly the terminal.
+                        window.prevent_default();
+                    }))
+                    .track_focus(&self.focus)
+                    .key_context("Files")
+                    .on_action(cx.listener(|this, _: &PreviousFile, _, cx| this.step(false, cx)))
+                    .on_action(cx.listener(|this, _: &NextFile, _, cx| this.step(true, cx)))
+                    .on_action(cx.listener(|this, _: &CloseFolder, _, cx| this.turn(false, cx)))
+                    .on_action(cx.listener(|this, _: &OpenFolder, _, cx| this.turn(true, cx)))
+                    .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
+                        if let Some(item) = this.selected_item() {
+                            this.open(&item, window, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &RenameFile, window, cx| {
+                        if let Some(item) = this.selected_item() {
+                            this.rename(item, window, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &DeleteFile, window, cx| {
+                        if let Some(item) = this.selected_item() {
+                            this.delete(item, window, cx);
+                        }
+                    }))
+                    .on_action(|_: &LeaveFiles, window, cx| window.dispatch_action(Box::new(ShowTerminal), cx))
                     .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(highlight))
                     // A row under the pointer takes the files first.
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {

@@ -20,7 +20,7 @@ use crate::saved_state::{self, SavedWindow};
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::stores::Stores;
-use crate::views::{Workspace, palette};
+use crate::views::{Workspace, files_panel, palette};
 use crate::window_frame::WindowFrame;
 use crate::{actions, global_shortcut, menus, prompt, quit_request, terminal, theme, window_frame};
 
@@ -66,6 +66,7 @@ pub fn run() {
         prompt::init(cx);
         terminal::bind_keys(cx);
         palette::bind_keys(cx);
+        files_panel::bind_keys(cx);
         let stores = Stores::new(cx);
         cx.set_global(Windows { stores, open: Vec::new(), saved: Vec::new(), saves: 0, is_quitting: false });
         actions::bind_keys(cx);

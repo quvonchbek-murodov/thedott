@@ -130,7 +130,7 @@ impl Workspace {
             workspace.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true)
         });
         let this = cx.weak_entity();
-        let files_panel = cx.new(|_| FilesPanel::new(this, stores.clone()));
+        let files_panel = cx.new(|cx| FilesPanel::new(this, stores.clone(), cx));
         let mut this = Self {
             sessions: Vec::new(),
             active: 0,
@@ -774,6 +774,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowTerminal, window, cx| {
                 if let Some(session) = this.uncovered_session() {
                     session.update(cx, |session, cx| session.focus_terminal(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
+                if this.dialog.is_none() {
+                    this.files_panel.update(cx, |panel, cx| panel.take_keyboard(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &PreviousCommand, _, cx| {

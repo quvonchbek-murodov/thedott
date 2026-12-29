@@ -10,7 +10,7 @@ mod conversation_search;
 mod docker_pane;
 mod editor_pane;
 mod file_search;
-mod files_panel;
+pub mod files_panel;
 mod host_command_dialog;
 mod host_editor;
 mod log_pane;

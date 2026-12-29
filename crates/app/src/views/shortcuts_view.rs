@@ -80,6 +80,7 @@ fn window() -> Vec<Shortcut> {
         ("Toggle hidden files", Box::new(ToggleHiddenFiles)),
         ("Show editor", Box::new(ShowEditor)),
         ("Show terminal", Box::new(ShowTerminal)),
+        ("Go to files", Box::new(ShowFiles)),
         ("Bigger text", Box::new(BiggerText)),
         ("Smaller text", Box::new(SmallerText)),
         ("Default text size", Box::new(DefaultTextSize)),

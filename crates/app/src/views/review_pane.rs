@@ -152,7 +152,11 @@ impl ReviewPane {
                     .label("Discard all…")
                     .disabled(count == 0 || review.is_loading())
                     .on_click(discard)
-            }))
+            }));
+        let ends = div()
+            .flex_none()
+            .flex()
+            .gap_2()
             .child(
                 icon_button("refresh-changes", IconName::RefreshCw, "Refresh")
                     .on_click(move |_, _, cx| refreshed.update(cx, |review, cx| review.refresh(cx))),
@@ -163,16 +167,14 @@ impl ReviewPane {
                     session.focus_terminal(window, cx);
                 });
             }));
-        div()
-            .flex_none()
+        let rest = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x_2()
             .gap_y_1()
-            .p_1p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(self.bases(cx))
             .children(self.earlier_turns(cx))
             .child(
@@ -193,7 +195,17 @@ impl ReviewPane {
                     })
                     .child(counts(added, removed, cx)),
             )
-            .child(buttons)
+            .child(buttons);
+        div()
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap_2()
+            .p_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(rest)
+            .child(ends)
     }
 
     fn commits(&self, history: &History, cx: &App) -> AnyElement {
@@ -278,6 +290,7 @@ impl ReviewPane {
         };
         div()
             .w(px(220.0))
+            .max_w(relative(0.35))
             .flex_none()
             .h_full()
             .border_r_1()

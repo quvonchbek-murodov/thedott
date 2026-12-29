@@ -19,7 +19,7 @@ use crate::views::sidebar::DraggedTerminal;
 
 /// The middle of the window: one terminal or two side by side, below the file being edited.
 impl Workspace {
-    pub(super) fn center(&self, active: &Entity<Session>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn center(&self, active: &Entity<Session>, window_height: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let terminals = match self.pair(active).cloned() {
             None => self.terminal_card(active, false, cx),
             Some([left, right]) => {
@@ -53,7 +53,8 @@ impl Workspace {
             .child(resizable_panel().size_range(px(120.0)..Pixels::MAX).child(div().size_full().pb_1().child(above)))
             .child(
                 resizable_panel()
-                    .size(px(280.0))
+                    // In a low window, both can still be read.
+                    .size(px(280.0).min(window_height * 0.4))
                     .size_range(px(80.0)..Pixels::MAX)
                     .child(div().size_full().pt_1().child(terminals)),
             )

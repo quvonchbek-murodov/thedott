@@ -640,7 +640,7 @@ impl Render for Workspace {
         let Some(entity) = self.session().cloned() else { return div() };
         let settings = Settings::get(cx).clone();
         let title_bar = self.title_bar(&entity, window.viewport_size().width, cx);
-        let center = self.center(&entity, cx);
+        let center = self.center(&entity, window.viewport_size().height, cx);
         // Over a dialog, because an agent waits for the answer.
         let (question, question_above) = match (self.question(cx), &self.dialog) {
             (question, None) => (question, None),
